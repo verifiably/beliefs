@@ -35,7 +35,7 @@ from beliefs.errors import (
 )
 from beliefs.profile import compile_profile
 
-A, B, C, D = (character * 32 for character in "abcd")
+A, B, C, D, E, F = (character * 32 for character in "abcdef")
 
 
 def writer_with_resolver(root, profile, *, authority=FULL):
@@ -721,3 +721,254 @@ def test_a_project_only_input_refuses_a_shared_root_and_names_its_kind(tmp_path,
     with pytest.raises(ProjectNotResolvable, match="question") as caught:
         resolve_project(resolver, CoordinationAddress(A))
     assert caught.value.tips == (C, D)
+
+
+# --- coordination v4: a project's inclusion of a shared view (beliefs-2cb65d) ---
+
+
+def _inclusion_content(target, *, status="included", name="included view"):
+    return content_for("inclusion", name=name, target=str(target), status=status)
+
+
+def _project_and_view(writer, shared=V4_SHARED):
+    project = writer.mint_coordination("project", content=content_for("project"))
+    view = writer.mint_coordination("question", content=content_for("question"))
+    return (
+        coordination_revision(project, shared_view_kinds=shared).address,
+        coordination_revision(view, shared_view_kinds=shared).address,
+    )
+
+
+def test_the_pair_address_is_derived_from_the_canonical_ordered_pair():
+    from beliefs.coordination import inclusion_address
+    from beliefs.identity import v1
+
+    project, view = CoordinationAddress(A), CoordinationAddress(B)
+    local = v1.digest("science.inclusion-address.v1", [f"coord:{A}", f"coord:{B}"])[:32]
+    assert inclusion_address(project, view) == CoordinationAddress(A, local)
+    assert inclusion_address(view, project) != inclusion_address(project, view)
+    for bad in (CoordinationAddress(A, revision=C), CoordinationAddress(A, C)):
+        with pytest.raises(ValueError):
+            inclusion_address(bad, view)
+        with pytest.raises(ValueError):
+            inclusion_address(project, bad)
+
+
+def test_inclusion_is_an_ordinary_coordination_kind_and_not_a_view():
+    from beliefs import coordination
+    from beliefs.permit import KIND_ACTS, RequiredCapabilities
+
+    assert "inclusion" in coordination.ORDINARY_COORDINATION_KINDS
+    assert "inclusion" in coordination.COORDINATION_KINDS
+    assert "inclusion" not in coordination.VIEW_KINDS
+    assert "inclusion" in RequiredCapabilities.coordination().permit.kinds
+    assert KIND_ACTS["inclusion"] == frozenset({"corpus-write"})
+
+
+def test_an_inclusion_mints_at_its_pair_address_and_reads_back(tmp_path, base_contract):
+    from beliefs.coordination import inclusion_address
+
+    writer, resolver, _profile = v4_writer(tmp_path, base_contract)
+    project, view = _project_and_view(writer)
+    inclusion = writer.mint_coordination("inclusion", project=project, content=_inclusion_content(view))
+    revision = coordination_revision(inclusion, shared_view_kinds=V4_SHARED)
+    assert revision.address == inclusion_address(project, view)
+    facet = inclusion.facets[stored.COORDINATION_FACET]
+    assert (facet["target"], facet["status"]) == (str(view), "included")
+    assert resolver.resolve(revision.address) == inclusion
+
+
+def test_a_v3_project_owns_an_inclusion_written_by_a_v4_writer(tmp_path, base_contract):
+    v3 = coordination_profile(base_contract, version=3)
+    v4 = coordination_profile(base_contract, version=4)
+    old = mounted_root(tmp_path / "v3", v3)
+    new = mounted_root(tmp_path / "v4", v4)
+    resolver = CoordinationResolver({old: v3, new: v4})
+    old_writer = CorpusWriter(old, DefaultExecutor, authority=FULL, coordination_resolver=resolver, profile=v3)
+    new_writer = CorpusWriter(new, DefaultExecutor, authority=FULL, coordination_resolver=resolver, profile=v4)
+    project = coordination_revision(
+        old_writer.mint_coordination("project", content=content_for("project")), shared_view_kinds=()
+    ).address
+    view = coordination_revision(
+        new_writer.mint_coordination("question", content=content_for("question")), shared_view_kinds=V4_SHARED
+    ).address
+    inclusion = new_writer.mint_coordination("inclusion", project=project, content=_inclusion_content(view))
+    assert resolver.resolve(coordination_revision(inclusion, shared_view_kinds=V4_SHARED).address) == inclusion
+    with pytest.raises(ValidationRefused, match="not declared"):
+        old_writer.mint_coordination("inclusion", project=project, content=_inclusion_content(view))
+
+
+@pytest.mark.parametrize(
+    "case", ["missing", "pinned", "scoped", "project", "divergent", "status", "repeat", "malformed-target"]
+)
+def test_an_inclusion_genesis_refuses_every_bad_target_and_repeat(tmp_path, base_contract, case):
+    from beliefs.errors import CoordinationAddressOccupied, InclusionTargetRefused
+
+    profile = coordination_profile(base_contract, version=4)
+    left = mounted_root(tmp_path / "left", profile)
+    right = mounted_root(tmp_path / "right", profile)
+    resolver = CoordinationResolver({left: profile, right: profile})
+    writer = CorpusWriter(left, DefaultExecutor, authority=FULL, coordination_resolver=resolver, profile=profile)
+    project, view = _project_and_view(writer)
+    task = writer.mint_coordination("task", project=project, content=content_for("task"))
+    content, expected = _inclusion_content(view), InclusionTargetRefused
+    if case == "missing":
+        content = _inclusion_content(CoordinationAddress(D))
+    elif case == "pinned":
+        content["target"] = f"{view}@{A}"
+        expected = ValidationRefused
+    elif case == "scoped":
+        content = _inclusion_content(coordination_revision(task, shared_view_kinds=V4_SHARED).address)
+        expected = ValidationRefused
+    elif case == "project":
+        content = _inclusion_content(project)
+    elif case == "divergent":
+        raw_add(right, raw_coordination_node("question", view.root, D, shared=True))
+    elif case == "status":
+        content = _inclusion_content(view, status="withdrawn")
+        expected = ValidationRefused
+    elif case == "repeat":
+        writer.mint_coordination("inclusion", project=project, content=_inclusion_content(view))
+        expected = CoordinationAddressOccupied
+    else:
+        content["target"] = "question:not-an-address"
+        expected = ValidationRefused
+    before = _stored_ids(left)
+    with pytest.raises(expected) as caught:
+        writer.mint_coordination("inclusion", project=project, content=content)
+    if case == "divergent":
+        assert caught.value.tips == tuple(sorted(tip.node.uid for tip in resolver.tips(view))) and len(caught.value.tips) == 2
+    assert _stored_ids(left) == before
+
+
+def test_an_inclusion_requires_a_standing_owner_project(tmp_path, base_contract):
+    writer, _resolver, _profile = v4_writer(tmp_path, base_contract)
+    _project, view = _project_and_view(writer)
+    with pytest.raises(ProjectNotResolvable):
+        writer.mint_coordination("inclusion", project=CoordinationAddress(D), content=_inclusion_content(view))
+    with pytest.raises(ProjectNotResolvable, match="question"):
+        writer.mint_coordination("inclusion", project=view, content=_inclusion_content(view))
+
+
+def test_an_inclusion_revision_keeps_its_target_and_admits_both_statuses(tmp_path, base_contract):
+    from beliefs.coordination import inclusion_address
+    from beliefs.errors import InclusionTargetRefused
+
+    writer, resolver, _profile = v4_writer(tmp_path, base_contract)
+    project, view = _project_and_view(writer)
+    _other_project, other_view = _project_and_view(writer)
+    first = writer.mint_coordination("inclusion", project=project, content=_inclusion_content(view))
+    address = inclusion_address(project, view)
+    withdrawn = writer.revise_coordination(
+        "inclusion", address, predecessors=(first.uid,), content=_inclusion_content(view, status="withdrawn")
+    )
+    again = writer.revise_coordination(
+        "inclusion", address, predecessors=(withdrawn.uid,), content=_inclusion_content(view)
+    )
+    assert resolver.resolve(address) == again
+    for content, error in (
+        (_inclusion_content(other_view), InclusionTargetRefused),
+        (_inclusion_content(view, status="paused"), ValidationRefused),
+    ):
+        with pytest.raises(error):
+            writer.revise_coordination("inclusion", address, predecessors=(again.uid,), content=content)
+    # moving the pair to another view's address: its predecessors belong to this pair
+    with pytest.raises(PredecessorMismatch):
+        writer.revise_coordination(
+            "inclusion",
+            inclusion_address(project, other_view),
+            predecessors=(again.uid,),
+            content=_inclusion_content(view),
+        )
+
+
+def test_two_disconnected_geneses_share_one_pair_address_and_repair_after_the_target_is_gone(
+    tmp_path, base_contract
+):
+    from beliefs.coordination import inclusion_address
+
+    profile = coordination_profile(base_contract, version=4)
+    owner = mounted_root(tmp_path / "owner", profile)
+    held = mounted_root(tmp_path / "held", profile)
+    left = mounted_root(tmp_path / "left", profile)
+    right = mounted_root(tmp_path / "right", profile)
+    setup = CoordinationResolver({owner: profile, held: profile})
+    project = coordination_revision(
+        CorpusWriter(owner, DefaultExecutor, authority=FULL, coordination_resolver=setup, profile=profile)
+        .mint_coordination("project", content=content_for("project")),
+        shared_view_kinds=V4_SHARED,
+    ).address
+    view = coordination_revision(
+        CorpusWriter(held, DefaultExecutor, authority=FULL, coordination_resolver=setup, profile=profile)
+        .mint_coordination("question", content=content_for("question")),
+        shared_view_kinds=V4_SHARED,
+    ).address
+    tips = []
+    for side in (left, right):
+        resolver = CoordinationResolver({owner: profile, held: profile, side: profile})
+        writer = CorpusWriter(side, DefaultExecutor, authority=FULL, coordination_resolver=resolver, profile=profile)
+        tips.append(writer.mint_coordination("inclusion", project=project, content=_inclusion_content(view)))
+    address = inclusion_address(project, view)
+    combined = CoordinationResolver({owner: profile, left: profile, right: profile})  # the target's root is gone
+    assert combined.resolve(view) is None
+    assert combined.resolve(address) == CoordinationRefused("divergent-view", tuple(tip.uid for tip in tips))
+    writer = CorpusWriter(left, DefaultExecutor, authority=FULL, coordination_resolver=combined, profile=profile)
+    repair = writer.revise_coordination(
+        "inclusion",
+        address,
+        predecessors=tuple(tip.uid for tip in tips),
+        content=_inclusion_content(view, status="withdrawn"),
+    )
+    assert combined.resolve(address) == repair
+    assert repair.facets[stored.COORDINATION_FACET]["status"] == "withdrawn"
+
+
+def test_a_stored_inclusion_whose_pair_does_not_derive_its_address_is_malformed(tmp_path, base_contract):
+    from beliefs.errors import CoordinationHistoryMalformed
+
+    profile = coordination_profile(base_contract, version=4)
+    root = mounted_root(tmp_path, profile)
+    raw = raw_coordination_node("inclusion", A, C, local=D, target=f"coord:{B}", status="included")
+    raw_add(root, raw)
+    with pytest.raises(CoordinationHistoryMalformed, match="pair"):
+        CoordinationResolver({root: profile}).resolve(CoordinationAddress(A, D))
+
+
+def test_a_forced_pair_digest_collision_refuses_on_the_combined_read(tmp_path, base_contract, monkeypatch):
+    from beliefs import coordination
+    from beliefs.errors import CoordinationHistoryMalformed
+
+    profile = coordination_profile(base_contract, version=4)
+    left = mounted_root(tmp_path / "left", profile)
+    right = mounted_root(tmp_path / "right", profile)
+    monkeypatch.setattr(coordination, "_pair_local", lambda project, target: D)
+    for side, target, uid in ((left, B, C), (right, E, F)):
+        raw_add(side, raw_coordination_node("inclusion", A, uid, local=D, target=f"coord:{target}", status="included"))
+    with pytest.raises(CoordinationHistoryMalformed, match="target"):
+        CoordinationResolver({left: profile, right: profile}).resolve(CoordinationAddress(A, D))
+
+
+def test_an_insufficient_permit_refuses_an_inclusion_and_the_ordinary_one_admits_it(tmp_path, base_contract):
+    from authority import ACTOR, lacking
+
+    from beliefs.errors import PermitExceeded
+    from beliefs.permit import Authority, RequiredCapabilities
+
+    profile = coordination_profile(base_contract, version=4)
+    setup, resolver = writer_with_resolver(tmp_path, profile)
+    project, view = _project_and_view(setup)
+    narrow = CorpusWriter(
+        tmp_path, DefaultExecutor, authority=lacking(kinds=("inclusion",)), coordination_resolver=resolver, profile=profile
+    )
+    before = _stored_ids(tmp_path)
+    with pytest.raises(PermitExceeded):
+        narrow.mint_coordination("inclusion", project=project, content=_inclusion_content(view))
+    assert _stored_ids(tmp_path) == before
+    ordinary = CorpusWriter(
+        tmp_path,
+        DefaultExecutor,
+        authority=Authority(RequiredCapabilities.coordination().permit, ACTOR),
+        coordination_resolver=resolver,
+        profile=profile,
+    )
+    assert ordinary.mint_coordination("inclusion", project=project, content=_inclusion_content(view)).kind == "inclusion"

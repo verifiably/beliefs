@@ -464,3 +464,83 @@ def test_each_writer_admits_only_its_own_form(durable_mixed_coordination_roots):
     assert coordination_revision(task, shared_view_kinds=profiles[4].coordination_shared_view_kinds).address.root == (
         project_address.root
     )
+
+
+def _world_inputs(world, corpus_root, bindings):
+    corpus_id = load_manifest(corpus_root).corpus_id
+    built = epoch.build_epoch(world, coverage=frozenset({corpus_id}), bindings=bindings)
+    maps = {
+        member: built.members[member]
+        for member in (
+            "address-map.yaml",
+            "producers-map.yaml",
+            "retraction-discovery-map.yaml",
+            "coreference-map.yaml",
+            "producer-snapshot.yaml",
+        )
+    }
+    snapshot = derive.producer_snapshot(yaml.safe_load(built.members["producer-snapshot.yaml"])).identity()
+    return built, maps, built.documents["certification-receipt.yaml"]["inventory"], snapshot
+
+
+def test_shared_view_and_inclusion_writes_move_no_world_map_or_belief_input(durable_v4_coordination_world):
+    """W18 at v4: each new kind of act leaves the world index and the belief input digest
+    alone; only the corpus state (and so the epoch's packaging identity) moves."""
+    from beliefs.coordination import inclusion_address
+
+    world, corpus_root, profile = durable_v4_coordination_world
+    shared = profile.coordination_shared_view_kinds
+    bindings = shipped_bindings(world)
+    resolver = CoordinationResolver({corpus_root: profile})
+    writer = open_corpus(corpus_root, authority=FULL, coordination_resolver=resolver, profile=profile)
+    project = coordination_revision(
+        writer.mint_coordination("project", content=content_for("project")), shared_view_kinds=shared
+    ).address
+    ordinary = belief_scenario()
+    pin = ordinary["context"].pins["c1"]
+    pinned = {
+        "c1": CorpusPins(
+            pin.science_contract,
+            {**pin.domains, "coordination": "coordination:" + profile.activated_contracts["coordination"]},
+        )
+    }
+
+    def belief(snapshot):
+        return evaluate(
+            **{**ordinary, "context": replace(ordinary["context"], producer_snapshot_identity=snapshot, pins=pinned)}
+        )
+
+    state = {}
+
+    def act(name, perform):
+        before = _world_inputs(world, corpus_root, bindings)
+        result = perform()
+        after = _world_inputs(world, corpus_root, bindings)
+        assert before[0].packaging_identity != after[0].packaging_identity, name
+        assert before[1] == after[1] and before[2] == after[2] and before[3] == after[3], name
+        assert belief(before[3]) == belief(after[3]), name
+        state[name] = result
+        return result
+
+    question = act("mint shared", lambda: writer.mint_coordination("question", content=content_for("question")))
+    view = coordination_revision(question, shared_view_kinds=shared).address
+    act(
+        "revise shared",
+        lambda: writer.revise_coordination(
+            "question", view, predecessors=(question.uid,), content=content_for("question", name="reworded")
+        ),
+    )
+    inclusion_content = content_for("inclusion", target=str(view), status="included")
+    included = act(
+        "mint inclusion", lambda: writer.mint_coordination("inclusion", project=project, content=inclusion_content)
+    )
+    act(
+        "withdraw inclusion",
+        lambda: writer.revise_coordination(
+            "inclusion",
+            inclusion_address(project, view),
+            predecessors=(included.uid,),
+            content={**inclusion_content, "status": "withdrawn"},
+        ),
+    )
+    assert set(state) == {"mint shared", "revise shared", "mint inclusion", "withdraw inclusion"}

@@ -12,6 +12,7 @@ from nodes.core.node import Node
 
 from beliefs import stored
 from beliefs.errors import MalformedRecord
+from beliefs.identity import v1
 from beliefs.sealed import sealed
 
 if TYPE_CHECKING:
@@ -21,6 +22,8 @@ if TYPE_CHECKING:
 
 __all__ = [
     "COORDINATION_KINDS",
+    "INCLUSION_KIND",
+    "INCLUSION_STATUSES",
     "ORDINARY_COORDINATION_KINDS",
     "PUBLICATION_KINDS",
     "VIEW_KINDS",
@@ -35,6 +38,8 @@ __all__ = [
     "bounds",
     "coordination_facet_malformed",
     "coordination_revision",
+    "inclusion_address",
+    "inclusion_target",
     "publication_revision",
     "inventory",
     "present_records",
@@ -44,7 +49,10 @@ __all__ = [
 ]
 
 VIEW_KINDS = ("project", "question", "hypothesis", "topic", "theme")
-ORDINARY_COORDINATION_KINDS = (*VIEW_KINDS, "task", "decision", "note")
+INCLUSION_KIND = "inclusion"
+"""A project's explicit placement of one owner-free view (coordination v4 on)."""
+INCLUSION_STATUSES = ("included", "withdrawn")
+ORDINARY_COORDINATION_KINDS = (*VIEW_KINDS, "task", "decision", "note", INCLUSION_KIND)
 PUBLICATION_KINDS = ("publication", "publication-binding")
 """Minted only by the publish doors."""
 COORDINATION_KINDS = (*ORDINARY_COORDINATION_KINDS, *PUBLICATION_KINDS)
@@ -93,6 +101,28 @@ class CoordinationAddress:
         if self.local is not None:
             value += f"/{self.local}"
         return value if self.revision is None else f"{value}@{self.revision}"
+
+
+_INCLUSION_ADDRESS_DOMAIN = "science.inclusion-address.v1"
+
+
+def _root_address(value: object, role: str) -> CoordinationAddress:
+    if type(value) is not CoordinationAddress or value.local is not None or value.revision is not None:
+        raise ValueError(f"an inclusion's {role} is a canonical unpinned root address, not {value!r}")
+    return value
+
+
+def _pair_local(project: CoordinationAddress, target: CoordinationAddress) -> str:
+    return v1.digest(_INCLUSION_ADDRESS_DOMAIN, [str(project), str(target)])[:32]
+
+
+def inclusion_address(project: CoordinationAddress, target: CoordinationAddress) -> CoordinationAddress:
+    """The one address of `project`'s inclusion of `target`: `coord:P/L`, L the first 32 hex
+    digits of `v1.digest("science.inclusion-address.v1", [str(P), str(V)])`. Domain, spelling and
+    order are contract; no caller supplies its own local id."""
+    project = _root_address(project, "project")
+    target = _root_address(target, "target")
+    return CoordinationAddress(project.root, _pair_local(project, target))
 
 
 CoordinationRefusalReason = Literal["divergent-view", "predecessor-not-standing"]
@@ -218,7 +248,29 @@ def coordination_revision(node: Node, *, shared_view_kinds: Collection[str]) -> 
         predecessors.append(relation.target)
     if len(predecessors) != len(set(predecessors)):
         raise MalformedRecord(f"{node.id}: coordination predecessors must be distinct")
+    if node.kind == INCLUSION_KIND:
+        _require_stored_pair(node, facet, address)
     return CoordinationRevision(node=node, address=address, predecessors=tuple(sorted(predecessors)))
+
+
+def inclusion_target(revision: CoordinationRevision) -> CoordinationAddress:
+    """The view a decoded inclusion names, read from its bytes; never looked up."""
+    if revision.node.kind != INCLUSION_KIND:
+        raise ValueError(f"{revision.node.id} is not an inclusion")
+    return CoordinationAddress.parse(revision.node.facets[stored.COORDINATION_FACET]["target"])
+
+
+def _require_stored_pair(node: Node, facet: Mapping[str, object], address: CoordinationAddress) -> None:
+    """An inclusion's address derives from its owner and target; its target is a root
+    address and its status one of the two. Read from the bytes, without the target."""
+    try:
+        target = _root_address(CoordinationAddress.parse(facet.get("target")), "target")  # type: ignore[arg-type]
+    except ValueError as caught:
+        raise MalformedRecord(f"{node.id}: an inclusion target must be a canonical unpinned root address") from caught
+    if facet.get("status") not in INCLUSION_STATUSES:
+        raise MalformedRecord(f"{node.id}: an inclusion status is one of {', '.join(INCLUSION_STATUSES)}")
+    if address.local != _pair_local(CoordinationAddress(address.root), target):
+        raise MalformedRecord(f"{node.id}: an inclusion's pair address does not derive from its project and target")
 
 
 def publication_revision(node: Node) -> CoordinationRevision:

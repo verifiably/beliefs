@@ -106,6 +106,21 @@ ordinary writes. Each runs these steps in order, except `delete` (below):
 4. Build one `nodes` write plan and submit it as one engine transaction. The
    transaction applies completely or not at all.
 
+The write root's own coordination pin chooses the address family of a coordination
+write. Under a pin that shares a kind (`question`, `hypothesis`, `topic`, `theme` from
+v4), `mint_coordination` takes no owning project and draws one root `V`, and
+`revise_coordination` reads its predecessors at `coord:V` without resolving a project.
+Under an earlier pin those kinds are minted under a resolvable project at `coord:P/L`
+and revised there. Each pin refuses the other form with `CoordinationShapeRefused`
+before any effect. A genesis refuses an address the mounted history already holds,
+whatever kind holds it (`CoordinationAddressOccupied`). An `inclusion` is minted
+`included` under a standing project, at the pair address of its target, and only when
+the target resolves to one standing owner-free view (`InclusionTargetRefused`, with
+the tips of a divergent one). Its revisions and repairs keep the minted target, which
+is compared with every predecessor and need not resolve, and set `included` or
+`withdrawn`. Every supplied predecessor must be a standing tip at its address, and a
+damaged history at that address refuses (`CoordinationHistoryMalformed`).
+
 An `analysis-spec` is also refused unless every register it cites is a held
 `assumptions-register` describing an activated domain contract at its pinned
 identity (`RegisterNotCurrent`, [records.md](records.md#specs-runs-and-assessments)).

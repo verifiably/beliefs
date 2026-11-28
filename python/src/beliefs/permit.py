@@ -44,7 +44,17 @@ COMMAND_REACHABLE_FAMILIES: frozenset[str] = frozenset({"corpus-write", "run", "
 """The families a write class may map to, as data."""
 
 _CORPUS_WRITE = frozenset({"corpus-write"})
-_ORDINARY_COORDINATION_KINDS = ("project", "question", "hypothesis", "topic", "theme", "task", "decision", "note")
+_ORDINARY_COORDINATION_KINDS = (
+    "project",
+    "question",
+    "hypothesis",
+    "topic",
+    "theme",
+    "task",
+    "decision",
+    "note",
+    "inclusion",
+)
 _COORDINATION_KINDS = (*_ORDINARY_COORDINATION_KINDS, "publication", "publication-binding")
 
 KIND_ACTS: Mapping[str, frozenset[str]] = MappingProxyType(

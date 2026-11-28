@@ -142,8 +142,19 @@ def durable_mixed_coordination_roots(work_directory, base_contract):
 
 
 @pytest.fixture()
+def durable_v4_coordination_world(work_directory, durable_mixed_coordination_roots):
+    """A world admitting one durable corpus pinning coordination v4."""
+    roots, profiles = durable_mixed_coordination_roots
+    yield from _coordination_world(work_directory, roots[4], profiles[4])
+
+
+@pytest.fixture()
 def durable_coordination_world(work_directory, durable_coordination_roots):
     (corpus_root, _), profile = durable_coordination_roots
+    yield from _coordination_world(work_directory, corpus_root, profile)
+
+
+def _coordination_world(work_directory, corpus_root, profile):
     world_root = work_directory / f"coordination-world-{os.getpid()}-{next(_counter)}"
     config = WorldConfig(world_root, "e" * 32, (corpus_root,))
     try:

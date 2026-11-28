@@ -1499,6 +1499,15 @@ class ProjectNotResolvable(WriteRefused):
         self.tips = tuple(sorted(set(tips)))
 
 
+class InclusionTargetRefused(WriteRefused):
+    """An inclusion's target cannot be included: at genesis it does not resolve to one
+    standing owner-free view; on revision it differs from its predecessors' fixed target."""
+
+    def __init__(self, message: str, *, tips: tuple[str, ...] = ()) -> None:
+        super().__init__(message)
+        self.tips = tuple(sorted(set(tips)))
+
+
 class CoordinationAddressOccupied(WriteRefused):
     """A coordination genesis would take an address the mounted history already holds,
     whatever kind holds it: coordination addresses share one namespace across kinds."""

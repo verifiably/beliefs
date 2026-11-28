@@ -68,6 +68,8 @@ from beliefs.consulted import CorpusPins
 from beliefs.contract.domain import DECLARATION_FAMILIES, DomainContract, check_succession
 from beliefs.coordination import (
     COORDINATION_KINDS,
+    INCLUSION_KIND,
+    INCLUSION_STATUSES,
     PUBLICATION_KINDS,
     VIEW_KINDS,
     CoordinationAddress,
@@ -75,6 +77,8 @@ from beliefs.coordination import (
     CoordinationRevision,
     coordination_facet_malformed,
     coordination_revision,
+    inclusion_address,
+    inclusion_target,
     standing_tips,
     stored_id_address,
 )
@@ -125,6 +129,7 @@ from beliefs.errors import (
     CoordinationAddressOccupied,
     CoordinationHistoryMalformed,
     CoordinationShapeRefused,
+    InclusionTargetRefused,
     RecordAlreadyMinted,
     RecordError,
     RegisterNotCurrent,
@@ -2799,6 +2804,20 @@ class CoordinationResolver:
             at_address.setdefault(revision.address, []).append(revision)
         for address, found in at_address.items():
             kinds = {revision.node.kind for revision in found}
+            targets = {inclusion_target(revision) for revision in found if revision.node.kind == INCLUSION_KIND}
+            if len(targets) > 1:
+                odd = next(revision for revision in found if inclusion_target(revision) != inclusion_target(found[0]))
+                defects.append(
+                    _CoordinationDefect(
+                        holders[odd.node.uid],
+                        odd.node.id,
+                        odd.node.uid,
+                        frozenset({INCLUSION_KIND}),
+                        frozenset({address}),
+                        f"{address}: inclusion revisions at one pair address name different targets "
+                        f"{sorted(str(target) for target in targets)}",
+                    )
+                )
             if len(kinds) > 1:
                 first = found[0].node.kind
                 odd = next(revision for revision in found if revision.node.kind != first)
@@ -3327,6 +3346,9 @@ class CorpusWriter:
 
             if kind == "project" or kind in shared:
                 address = CoordinationAddress(secrets.token_hex(16))
+            elif kind == INCLUSION_KIND:
+                assert project is not None
+                address = self._inclusion_genesis_address(project, validated)
             else:
                 assert project is not None
                 address = CoordinationAddress(project.root, secrets.token_hex(16))
@@ -3383,6 +3405,7 @@ class CorpusWriter:
             predecessor_ids = set(predecessor_values)
             assert self._coordination_resolver is not None
             predecessor_nodes: list[Node] = []
+            predecessor_revisions: list[CoordinationRevision] = []
             for predecessor_id in sorted(predecessor_ids):
                 predecessor = self._coordination_resolver.revision_record(predecessor_id)
                 if predecessor is None:
@@ -3392,9 +3415,12 @@ class CorpusWriter:
                         f"revision {predecessor.node.uid} belongs to {predecessor.node.kind} {predecessor.address}, not {kind} {address}"
                     )
                 predecessor_nodes.append(predecessor.node)
+                predecessor_revisions.append(predecessor)
             standing = self._coordination_resolver.tips(address)
             if predecessor_ids - {revision.node.uid for revision in standing}:
                 raise PredecessorNotStanding("every supplied predecessor must be a standing tip at commit")
+            if kind == INCLUSION_KIND:
+                self._require_fixed_target(address, validated, predecessor_revisions)
             if kind != "project" and kind not in shared:
                 self._resolve_coordination_project(CoordinationAddress(address.root))
             new_revision_identity = secrets.token_hex(16)
@@ -3410,6 +3436,40 @@ class CorpusWriter:
             self._refuse_rendering(candidate)
             return self._corpus.add(candidate)
 
+    def _inclusion_genesis_address(self, project: CoordinationAddress, content: Mapping[str, object]) -> CoordinationAddress:
+        """A first inclusion: status `included`, and a target that resolves to one standing
+        owner-free view in the mounted history. Its address is the pair's, never drawn."""
+        if content["status"] != "included":
+            raise ValidationRefused("an inclusion is minted included; withdrawal revises it")
+        target = CoordinationAddress.parse(cast(str, content["target"]))
+        assert self._coordination_resolver is not None
+        tips = self._coordination_resolver.tips(target)
+        if not tips:
+            raise InclusionTargetRefused(f"{target}: no shared view stands at the inclusion's target")
+        if len(tips) > 1:
+            raise InclusionTargetRefused(
+                f"{target}: the inclusion's target is divergent", tips=tuple(tip.node.uid for tip in tips)
+            )
+        (tip,) = tips
+        if tip.node.kind not in VIEW_KINDS or tip.node.kind == "project":
+            raise InclusionTargetRefused(f"{target}: resolves to a {tip.node.kind}, not a shared view")
+        return inclusion_address(project, target)
+
+    @staticmethod
+    def _require_fixed_target(
+        address: CoordinationAddress, content: Mapping[str, object], predecessors: Sequence[CoordinationRevision]
+    ) -> None:
+        """Every revision and repair carries the target the pair was minted with; the address
+        is recomputed from the bytes, so the target need not resolve."""
+        target = CoordinationAddress.parse(cast(str, content["target"]))
+        if inclusion_address(CoordinationAddress(address.root), target) != address:
+            raise InclusionTargetRefused(f"{address}: is not the inclusion address of {target}")
+        moved = sorted(
+            revision.node.uid for revision in predecessors if inclusion_target(revision) != target
+        )
+        if moved:
+            raise InclusionTargetRefused(f"{address}: an inclusion's target is fixed; {moved} name another")
+
     def _resolve_coordination_project(self, project: CoordinationAddress) -> Node:
         assert self._coordination_resolver is not None
         resolved_project = self._coordination_resolver.resolve(project)
@@ -3418,7 +3478,7 @@ class CorpusWriter:
         if isinstance(resolved_project, CoordinationRefused):
             raise ProjectNotResolvable(f"{project}: project is divergent", tips=resolved_project.tips)
         if resolved_project.kind != "project":
-            raise ProjectNotResolvable(f"{project}: address does not resolve to a project")
+            raise ProjectNotResolvable(f"{project}: resolves to a {resolved_project.kind}, not a project")
         return resolved_project
 
     def _coordination_write_profile(self) -> ProfileSpec:
@@ -3478,6 +3538,15 @@ class CorpusWriter:
             if len(addresses) != len(set(addresses)):
                 raise ValidationRefused("note about must not repeat an address")
             validated["about"] = sorted(addresses)
+        if kind == INCLUSION_KIND:
+            try:
+                target = CoordinationAddress.parse(validated["target"])  # type: ignore[arg-type]
+            except (TypeError, ValueError) as caught:
+                raise ValidationRefused("an inclusion target is a canonical coordination address") from caught
+            if target.local is not None or target.revision is not None:
+                raise ValidationRefused("an inclusion target is an unpinned owner-free root address")
+            if validated["status"] not in INCLUSION_STATUSES:
+                raise ValidationRefused(f"an inclusion status is one of {', '.join(INCLUSION_STATUSES)}")
         if "query" in validated:
             try:
                 query = self._coordination_query(validated, profile, kind_spec.query_versions)

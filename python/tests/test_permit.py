@@ -331,7 +331,7 @@ def test_every_ordinary_route_naming_publish_still_refuses(build):
 def test_the_coordination_requirement_excludes_the_publication_kinds():
     kinds = RequiredCapabilities.coordination().permit.kinds
     assert not kinds & {"publication", "publication-binding"}
-    assert len(kinds) == 8
+    assert len(kinds) == 9 and "inclusion" in kinds
 
 
 @pytest.mark.parametrize(
