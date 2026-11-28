@@ -113,9 +113,12 @@ v4), `mint_coordination` takes no owning project and draws one root `V`, and
 Under an earlier pin those kinds are minted under a resolvable project at `coord:P/L`
 and revised there. Each pin refuses the other form with `CoordinationShapeRefused`
 before any effect. A genesis refuses an address the mounted history already holds,
-whatever kind holds it (`CoordinationAddressOccupied`). An `inclusion` is minted
-`included` under a standing project, at the pair address of its target, and only when
-the target resolves to one standing owner-free view (`InclusionTargetRefused`, with
+whatever kind holds it (`CoordinationAddressOccupied`). Each write reduces the
+mounted history once under the write root's lock, decoding every revision under
+its holder's pin. The write uses that history for its address and predecessor
+checks. An `inclusion` is minted `included` under a standing project, at the pair
+address of its target, and only when the target resolves to one standing owner-free
+view (`InclusionTargetRefused`, with
 the tips of a divergent one). Its revisions and repairs keep the minted target, which
 is compared with every predecessor and need not resolve, and set `included` or
 `withdrawn`. Every supplied predecessor must be a standing tip at its address, and a
