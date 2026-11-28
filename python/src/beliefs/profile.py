@@ -127,6 +127,7 @@ __all__ = [
     "shipped_assumptions_register",
     "shipped_base",
     "shipped_base_contract",
+    "SHIPPED_COORDINATION_VERSIONS",
     "shipped_coordination",
     "shipped_domain_contract",
 ]
@@ -153,15 +154,18 @@ def shipped_base_contract() -> BaseContract:
     return parse_base_contract(parse_document(text, source=source), source=source)
 
 
+SHIPPED_COORDINATION_VERSIONS = (1, 2, 3, 4)
+
+
 def shipped_coordination(version: int = 2) -> CoordinationContract:
-    """The coordination contract carried by this package: versions 1–3, each parsed against its
+    """The coordination contract carried by this package: versions 1–4, each parsed against its
     immediate predecessor. The default is normalised before the cache, so `shipped_coordination()` and
     `shipped_coordination(2)` are one object."""
     if type(version) is not int:
         # `True in (1, 2)` holds and `@cache` would conflate True with 1
         raise ProfileError(f"a coordination contract version is an exact int, not {version!r}")
-    if version not in (1, 2, 3):
-        raise ProfileError(f"this package ships coordination contract versions 1, 2 and 3, not {version!r}")
+    if version not in SHIPPED_COORDINATION_VERSIONS:
+        raise ProfileError(f"this package ships coordination contract versions 1, 2, 3 and 4, not {version!r}")
     return _shipped_coordination(version)
 
 
@@ -713,6 +717,8 @@ class ProfileSpec:
     coordination_address_root: str | None
     coordination_query_kinds: frozenset[str]
     coordination_query_relations: frozenset[str]
+    coordination_shared_view_kinds: frozenset[str]
+    """The coordination kinds this pin mints and revises at one owner-free root (v4 on)."""
 
     base_contract_identity: str
     """Unconditional: a derivation reading no base-profile facet at all
@@ -778,6 +784,8 @@ class ProfileSpec:
                     "relations": sorted(self.coordination_query_relations),
                 },
             }
+            if self.coordination_shared_view_kinds:
+                coordination["shared_view_kinds"] = sorted(self.coordination_shared_view_kinds)
         return _projection(
             self.claim_grammar,
             self.estimand_grammar,
@@ -1525,6 +1533,9 @@ def compile_profile(
         coordination_query_kinds=(frozenset(coordination.query_kinds) if coordination is not None else frozenset()),
         coordination_query_relations=(
             frozenset(coordination.query_relations) if coordination is not None else frozenset()
+        ),
+        coordination_shared_view_kinds=(
+            frozenset(coordination.shared_view_kinds) if coordination is not None else frozenset()
         ),
         base_contract_identity=base.content_identity,
         activated_contracts=MappingProxyType(activated_contracts),

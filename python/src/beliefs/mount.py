@@ -9,6 +9,7 @@ from beliefs.contract.coordination import CoordinationContract
 from beliefs.contract.domain import DomainContract
 from beliefs.errors import MountPinUnresolved, ShippedDomainNotFound, UnparsedContract
 from beliefs.profile import (
+    SHIPPED_COORDINATION_VERSIONS,
     ProfileSpec,
     compile_profile,
     shipped_base_contract,
@@ -41,7 +42,7 @@ def compile_mount_profile(root: Path, *, available: Iterable[DomainContract] = (
             coordination = next(
                 (
                     c
-                    for c in (shipped_coordination(1), shipped_coordination(2), shipped_coordination(3))
+                    for c in (shipped_coordination(version) for version in SHIPPED_COORDINATION_VERSIONS)
                     if c.content_identity == identity
                 ),
                 None,

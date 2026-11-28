@@ -155,7 +155,7 @@ def test_an_unknown_version_is_refused():
     from beliefs.errors import ProfileError
 
     with pytest.raises(ProfileError):
-        shipped_coordination(4)
+        shipped_coordination(5)
 
 
 def test_a_bool_version_is_refused_not_conflated_with_one():
@@ -163,3 +163,165 @@ def test_a_bool_version_is_refused_not_conflated_with_one():
 
     with pytest.raises(ProfileError, match="exact int"):
         shipped_coordination(True)
+
+
+# --- coordination v4: shared view identity (beliefs-2cb65d) ---------------------
+
+SHARED = ("hypothesis", "question", "theme", "topic")
+HISTORICAL = {
+    1: ("c440b93fe673240e51361a7ad837a8c27a1d385ed6ea7bebbfc6993eb0d84b8f",
+        "da318b52b7a5504e3d71a868b2bfa84d0c9c7cf215644bf279252d1a5fe1170a"),
+    2: ("b23866284ae160f7e7322cbb3c63adcbc84f5f894e6f30f5468c76dc8434993d",
+        "f1c1bcabf7a19492d55178edae1c875893b1122275aa7f32962901ab27b50b07"),
+    3: ("b1a0e81e2837e50f0b6bd83091d93a6eea0f667d7ade699d5f7981ab76ba4124",
+        "f1c1bcabf7a19492d55178edae1c875893b1122275aa7f32962901ab27b50b07"),
+}
+"""Content and compiled-profile identities computed at beliefs 6d993df, before v4."""
+
+
+def _v4_document():
+    from importlib import resources
+
+    from beliefs.contract.document import parse_document
+
+    source = "beliefs/contracts/coordination/v4/CONTRACT.yaml"
+    text = resources.files("beliefs").joinpath("contracts/coordination/v4/CONTRACT.yaml").read_text(encoding="utf-8")
+    return parse_document(text, source=source)
+
+
+def _v3_document():
+    from importlib import resources
+
+    from beliefs.contract.document import parse_document
+
+    source = "beliefs/contracts/coordination/v3/CONTRACT.yaml"
+    text = resources.files("beliefs").joinpath("contracts/coordination/v3/CONTRACT.yaml").read_text(encoding="utf-8")
+    return parse_document(text, source=source)
+
+
+@pytest.mark.parametrize("version", (1, 2, 3))
+def test_historical_contract_and_profile_identities_are_unchanged(version):
+    contract = shipped_coordination(version)
+    profile = compile_profile(shipped_base_contract(), [], coordination=contract)
+    assert (contract.content_identity, profile.compiled_identity) == HISTORICAL[version]
+    assert contract.shared_view_kinds == ()
+    assert profile.coordination_shared_view_kinds == frozenset()
+    assert "shared_view_kinds" not in contract.schema_projection()
+
+
+def test_the_default_shipped_coordination_is_still_v2():
+    assert shipped_coordination() is shipped_coordination(2)
+
+
+def test_v4_succeeds_v3_and_shares_exactly_the_four_view_kinds():
+    v3, v4 = shipped_coordination(3), shipped_coordination(4)
+    assert v4.version == 4 and v4.predecessor == v3.content_identity
+    assert v4.shared_view_kinds == SHARED
+    assert v4.address_root == v3.address_root == "project"
+    assert set(v4.kinds) - set(v3.kinds) == {"inclusion"}
+    assert v4.kinds["inclusion"].fields == tuple(sorted(("name", "body", "author", "at", "target", "status")))
+    assert v4.kinds["inclusion"].query_versions == ()
+    for name in v3.kinds:
+        assert v4.kinds[name] == v3.kinds[name]
+    assert v4.query_kinds == v3.query_kinds and v4.query_relations == v3.query_relations
+    assert v4.schema_projection()["shared_view_kinds"] == list(SHARED)
+    profile = compile_profile(shipped_base_contract(), [], coordination=v4)
+    assert profile.coordination_shared_view_kinds == frozenset(SHARED)
+    assert profile.compiled_identity != HISTORICAL[3][1]
+
+
+def test_v4_compiled_identity_is_its_projection_digest():
+    from beliefs.identity import v1
+    from beliefs.profile import PROFILE_DOMAIN
+
+    profile = compile_profile(shipped_base_contract(), [], coordination=shipped_coordination(4))
+    assert v1.digest(PROFILE_DOMAIN, profile.projection()) == profile.compiled_identity
+    assert profile.projection()["coordination"]["shared_view_kinds"] == list(SHARED)
+
+
+def test_the_shipped_v4_parses_by_exact_identity_through_the_ordinary_reader():
+    v3 = shipped_coordination(3)
+    parsed = coordination_contract(_v4_document(), v3)
+    assert parsed.content_identity == shipped_coordination(4).content_identity
+
+
+@pytest.mark.parametrize(
+    "declaration, match",
+    [
+        (None, "shared_view_kinds"),
+        (["question", "hypothesis", "topic"], "exactly"),
+        (["question", "hypothesis", "topic", "theme", "task"], "exactly"),
+        (["question", "hypothesis", "topic", "theme", "theme"], "duplicate"),
+        (["question", "hypothesis", "topic", "milestone"], "declared|exactly"),
+        ("question", "list"),
+    ],
+    ids=["missing", "partial", "excess", "duplicate", "undeclared", "not-a-list"],
+)
+def test_v4_requires_exactly_the_four_shared_view_kinds(declaration, match):
+    document = _v4_document()
+    if declaration is None:
+        del document["shared_view_kinds"]
+    else:
+        document["shared_view_kinds"] = declaration
+    with pytest.raises(MalformedContract, match=match):
+        coordination_contract(document, shipped_coordination(3))
+
+
+def test_an_earlier_version_cannot_declare_shared_view_kinds():
+    document = _v3_document()
+    document["shared_view_kinds"] = list(SHARED)
+    with pytest.raises(MalformedContract, match="shared_view_kinds"):
+        coordination_contract(document, shipped_coordination(2))
+
+
+def test_v4_must_name_v3_as_its_predecessor():
+    v2 = shipped_coordination(2)
+    document = _v4_document()
+    document["lineage"] = {"successor": v2.content_identity}
+    with pytest.raises(SuccessionViolation):
+        coordination_contract(document, v2)
+    with pytest.raises(SuccessionViolation, match="different predecessor"):
+        coordination_contract(_v4_document(), v2)
+
+
+def _v5(v4, shared):
+    document = _v4_document()
+    document["version"] = 5
+    document["lineage"] = {"successor": v4.content_identity}
+    document["shared_view_kinds"] = shared
+    return document
+
+
+def test_a_later_successor_preserves_every_inherited_assignment():
+    v4 = shipped_coordination(4)
+    preserved = coordination_contract(_v5(v4, list(SHARED)), v4)
+    assert preserved.shared_view_kinds == SHARED
+
+
+@pytest.mark.parametrize(
+    "shared",
+    [["question", "hypothesis", "topic"], [*SHARED, "task"]],
+    ids=["drops-a-shared-kind", "shares-an-inherited-scoped-kind"],
+)
+def test_a_later_successor_refuses_either_direction_of_reassignment(shared):
+    v4 = shipped_coordination(4)
+    with pytest.raises(SuccessionViolation, match="shared"):
+        coordination_contract(_v5(v4, shared), v4)
+
+
+def test_a_later_successor_must_still_declare_its_shared_view_kinds():
+    v4 = shipped_coordination(4)
+    document = _v5(v4, list(SHARED))
+    del document["shared_view_kinds"]
+    with pytest.raises(MalformedContract, match="shared_view_kinds"):
+        coordination_contract(document, v4)
+
+
+def test_a_later_successor_may_add_a_new_shared_kind_under_the_existing_rules():
+    v4 = shipped_coordination(4)
+    document = _v5(v4, [*SHARED, "conjecture"])
+    document["kinds"]["conjecture"] = {
+        "fields": ["name", "body", "author", "at", "query"],
+        "query_versions": ["science.view-query.v1"],
+    }
+    assert "conjecture" in coordination_contract(document, v4).shared_view_kinds

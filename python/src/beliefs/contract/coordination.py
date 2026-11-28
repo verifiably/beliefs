@@ -24,6 +24,10 @@ _MINT = object()
 _NAME = re.compile(r"[a-z][a-z0-9-]*")
 _IDENTITY = re.compile(r"[0-9a-f]{64}")
 _ROOT_REQUIRED = frozenset({"contract", "version", "lineage", "address_root", "query_vocabulary", "kinds"})
+SHARED_VIEWS_VERSION = 4
+"""The release that first declares `shared_view_kinds`: the v3 → v4 edge is the only
+one at which inherited kinds acquire owner-free identity."""
+V4_SHARED_VIEW_KINDS = ("hypothesis", "question", "theme", "topic")
 
 
 @dataclass(frozen=True)
@@ -46,6 +50,8 @@ class CoordinationContract:
     query_kinds: tuple[str, ...]
     query_relations: tuple[str, ...]
     kinds: Mapping[str, CoordinationKindDecl]
+    shared_view_kinds: tuple[str, ...]
+    """Kinds minted and revised at one owner-free root address; empty before v4."""
     content_identity: str
 
     def __init__(self, *args: object, **kwargs: object) -> None:
@@ -65,6 +71,7 @@ class CoordinationContract:
         query_kinds: tuple[str, ...],
         query_relations: tuple[str, ...],
         kinds: dict[str, CoordinationKindDecl],
+        shared_view_kinds: tuple[str, ...],
         content_identity: str,
     ) -> CoordinationContract:
         if token is not _MINT:
@@ -81,13 +88,16 @@ class CoordinationContract:
             ("query_kinds", query_kinds),
             ("query_relations", query_relations),
             ("kinds", MappingProxyType({name: kinds[name] for name in sorted(kinds)})),
+            ("shared_view_kinds", shared_view_kinds),
             ("content_identity", content_identity),
         ):
             object.__setattr__(contract, name, value)
         return contract
 
     def schema_projection(self) -> dict[str, object]:
-        return {
+        """The compiled schema; `shared_view_kinds` appears only once declared, so the
+        projections (and compiled profile identities) of v1–v3 keep their original form."""
+        projection: dict[str, object] = {
             "address_root": self.address_root,
             "kinds": {name: self.kinds[name].projection() for name in sorted(self.kinds)},
             "query_vocabulary": {
@@ -95,6 +105,9 @@ class CoordinationContract:
                 "relations": sorted(self.query_relations),
             },
         }
+        if self.shared_view_kinds:
+            projection["shared_view_kinds"] = list(self.shared_view_kinds)
+        return projection
 
 
 def _mapping(value: object, where: str) -> dict[str, object]:
@@ -144,7 +157,7 @@ def parse_coordination_contract(
     if predecessor is not None and not isinstance(predecessor, CoordinationContract):
         raise UnparsedContract(f"predecessor is a {type(predecessor).__name__}, not a parsed CoordinationContract")
     root = _mapping(document, source)
-    _fields(root, _ROOT_REQUIRED, frozenset({"description"}), source)
+    _fields(root, _ROOT_REQUIRED, frozenset({"description", "shared_view_kinds"}), source)
     if root["contract"] != "coordination":
         raise MalformedContract(f"{source}: contract must be 'coordination'")
     version = root["version"]
@@ -189,6 +202,8 @@ def parse_coordination_contract(
             ),
         )
 
+    shared_view_kinds = _shared_view_kinds(root, version, kinds, source)
+
     contract = CoordinationContract._parsed(
         _MINT,
         version=version,
@@ -197,10 +212,34 @@ def parse_coordination_contract(
         query_kinds=query_kinds,
         query_relations=query_relations,
         kinds=kinds,
+        shared_view_kinds=shared_view_kinds,
         content_identity=v1.digest(COORDINATION_CONTRACT_DOMAIN, root),
     )
     check_coordination_succession(contract, predecessor)
     return contract
+
+
+def _shared_view_kinds(
+    root: dict[str, object], version: int, kinds: Mapping[str, CoordinationKindDecl], source: str
+) -> tuple[str, ...]:
+    """The declared owner-free kinds: absent before v4, required from v4, exactly the four
+    view kinds at v4, and always declared kinds other than `project`."""
+    where = f"{source}: shared_view_kinds"
+    if version < SHARED_VIEWS_VERSION:
+        if "shared_view_kinds" in root:
+            raise MalformedContract(f"{where}: first declared at version {SHARED_VIEWS_VERSION}, not version {version}")
+        return ()
+    if "shared_view_kinds" not in root:
+        raise MalformedContract(f"{where}: required from version {SHARED_VIEWS_VERSION}")
+    declared = _strings(root["shared_view_kinds"], where)
+    if version == SHARED_VIEWS_VERSION and declared != V4_SHARED_VIEW_KINDS:
+        raise MalformedContract(f"{where}: version {version} declares exactly {', '.join(V4_SHARED_VIEW_KINDS)}")
+    undeclared = sorted(set(declared) - set(kinds))
+    if undeclared:
+        raise MalformedContract(f"{where}: {undeclared} are not declared kinds")
+    if "project" in declared:
+        raise MalformedContract(f"{where}: a project is a root by its own rule, not a shared view")
+    return declared
 
 
 def check_coordination_succession(contract: CoordinationContract, predecessor: CoordinationContract | None) -> None:
@@ -216,6 +255,11 @@ def check_coordination_succession(contract: CoordinationContract, predecessor: C
         raise SuccessionViolation("coordination successor changes namespace")
     if predecessor.address_root != contract.address_root:
         raise SuccessionViolation("coordination successor changes address_root")
+    if contract.version != predecessor.version + 1:
+        raise SuccessionViolation(
+            f"coordination version {contract.version} must succeed version {contract.version - 1}, "
+            f"not version {predecessor.version}"
+        )
 
     dropped = set(predecessor.kinds) - set(contract.kinds)
     if dropped:
@@ -227,6 +271,7 @@ def check_coordination_succession(contract: CoordinationContract, predecessor: C
             raise SuccessionViolation(f"coordination successor changes fields for {name}")
         if not set(prior.query_versions) <= set(current.query_versions):
             raise SuccessionViolation(f"coordination successor drops query versions for {name}")
+    _check_shared_view_succession(contract, predecessor)
     if not set(predecessor.query_kinds) <= set(contract.query_kinds):
         raise SuccessionViolation("coordination successor drops query kinds")
     if not set(predecessor.query_relations) <= set(contract.query_relations):
@@ -238,3 +283,17 @@ def load_coordination_contract(path: Path, *, predecessor: CoordinationContract 
 
     document = load_document(path, source=str(path))
     return parse_coordination_contract(document, source=str(path), predecessor=predecessor)
+
+
+def _check_shared_view_succession(contract: CoordinationContract, predecessor: CoordinationContract) -> None:
+    """Only the v3 → v4 edge reassigns inherited kinds, and only to share the four view kinds;
+    from v4 on every inherited kind keeps its assignment in both directions."""
+    edge = contract.version == SHARED_VIEWS_VERSION
+    for name in sorted(predecessor.kinds):
+        was, now = name in predecessor.shared_view_kinds, name in contract.shared_view_kinds
+        if was == now or (edge and now and name in V4_SHARED_VIEW_KINDS):
+            continue
+        direction = "unshares" if was else "shares"
+        raise SuccessionViolation(
+            f"coordination successor {direction} the inherited kind {name}; shared view assignments are fixed after v4"
+        )
