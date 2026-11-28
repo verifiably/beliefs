@@ -544,3 +544,61 @@ def test_shared_view_and_inclusion_writes_move_no_world_map_or_belief_input(dura
         ),
     )
     assert set(state) == {"mint shared", "revise shared", "mint inclusion", "withdraw inclusion"}
+
+
+def _tree(root):
+    return {str(path.relative_to(root)): path.read_bytes() for path in sorted(root.rglob("*")) if path.is_file()}
+
+
+def _v3_history(durable_mixed_coordination_roots):
+    """A v3 root holding a project, a scoped question and a task, as a v3 writer leaves them."""
+    roots, profiles, resolver, v3, _v4 = mixed(durable_mixed_coordination_roots)
+    project = v3.mint_coordination("project", content=content_for("project"))
+    project_address = coordination_revision(project, shared_view_kinds=()).address
+    question = v3.mint_coordination("question", project=project_address, content=content_for("question"))
+    task = v3.mint_coordination("task", project=project_address, content=content_for("task"))
+    return roots, profiles, resolver, (project, question, task)
+
+
+def test_a_v4_writer_beside_v3_contents_leaves_their_bytes_and_identities(durable_mixed_coordination_roots):
+    from beliefs.coordination import inclusion_address
+    from beliefs.mount import compile_mount_profile
+
+    roots, profiles, resolver, held = _v3_history(durable_mixed_coordination_roots)
+    v3_bytes, v3_manifest = _tree(roots[3]), load_manifest(roots[3])
+    v4 = open_corpus(roots[4], authority=FULL, coordination_resolver=resolver, profile=profiles[4])
+    shared = profiles[4].coordination_shared_view_kinds
+    project_address = coordination_revision(held[0], shared_view_kinds=()).address
+    view = coordination_revision(
+        v4.mint_coordination("question", content=content_for("question")), shared_view_kinds=shared
+    ).address
+    v4.mint_coordination(
+        "inclusion", project=project_address, content=content_for("inclusion", target=str(view), status="included")
+    )
+    assert _tree(roots[3]) == v3_bytes and load_manifest(roots[3]) == v3_manifest
+    remounted = {root: compile_mount_profile(root) for root in (roots[3], roots[4])}
+    assert remounted[roots[3]].compiled_identity == profiles[3].compiled_identity
+    assert remounted[roots[4]].compiled_identity == profiles[4].compiled_identity
+    reader = CoordinationResolver(remounted)
+    for node in held:
+        address = coordination_revision(node, shared_view_kinds=()).address
+        assert reader.resolve(address) == node and reader.resolve(address.pinned(node.uid)) == node
+    assert reader.resolve(view).kind == "question"
+    assert reader.resolve(inclusion_address(project_address, view)).facets["coordination"]["target"] == str(view)
+    assert not corpus_check(open_corpus(roots[3], authority=FULL, profile=profiles[3]).read_view, profiles[3])
+
+
+def test_a_historical_scoped_view_revises_through_its_own_pin_beside_v4(durable_mixed_coordination_roots):
+    """The disposable branch: the same v3 history, its scoped question revised by the v3 writer
+    while a v4 root is mounted, and read back at its original address by both pins."""
+    from beliefs.mount import compile_mount_profile
+
+    roots, profiles, resolver, (_project, question, _task) = _v3_history(durable_mixed_coordination_roots)
+    v3 = open_corpus(roots[3], authority=FULL, coordination_resolver=resolver, profile=profiles[3])
+    address = coordination_revision(question, shared_view_kinds=()).address
+    revised = v3.revise_coordination(
+        "question", address, predecessors=(question.uid,), content=content_for("question", name="revised in v3")
+    )
+    reader = CoordinationResolver({root: compile_mount_profile(root) for root in (roots[3], roots[4])})
+    assert reader.resolve(address) == revised and reader.resolve(address.pinned(question.uid)) == question
+    assert address in reader.standing("question")

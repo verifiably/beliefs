@@ -795,7 +795,12 @@ directions; a new kind follows the ordinary succession rules. The schema project
 carries `shared_view_kinds` only once it is declared, so the content and compiled
 profile identities of versions 1 to 3 are unchanged. A corpus keeps the coordination
 pin it was created with: v4 joins a world by a new corpus beside older ones, each
-mounted under its own manifest, not by re-pinning one.
+mounted under its own manifest, not by re-pinning one. Publication under a v4 write
+root follows the version 3 rule at the exact v4 identity: its markers carry
+attributions, and the written root supplies the destination's coordination pin when
+the selected records' holders pin other versions. A publication's subject is a
+project or a view address an earlier publish door admits; an owner-free shared view
+is refused (`view-shared`), and no coordination record enters the published closure.
 
 ## Practices
 

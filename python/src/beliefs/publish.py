@@ -50,6 +50,7 @@ from beliefs.publication import (
     marker_record,
     marker_uid,
     publication_content_malformed,
+    require_publishable_view,
 )
 from beliefs.publication_arrival import require_publication_layout
 from beliefs.publication_doors import (
@@ -61,8 +62,8 @@ from beliefs.publication_doors import (
     unfinished_attempts,
 )
 from beliefs.publish_request import (
+    ATTRIBUTING_COORDINATION,
     PUBLISHING_COORDINATION,
-    V3_PIN,
     PublishRequest,
     Snapshot,
     TransportMark,
@@ -300,7 +301,7 @@ def _selected_attributions(
 
     carried = {ref: holders for ref, holders in holders_of.items() if all(replica(holder) for holder in holders)}
     carriers = tuple(sorted({holder for holders in carried.values() for holder in holders}))
-    if coordination_pin != V3_PIN:
+    if coordination_pin not in ATTRIBUTING_COORDINATION:
         if carriers:
             raise PublicationRefused("attribution-contract-unpinned", corpus_ids=carriers)
         return None
@@ -446,6 +447,7 @@ def publication_preview(
     if type(resolved) is CoordinationRefused:
         raise PublicationRefused("divergent-view", tips=resolved.tips)
     assert type(resolved) is Node
+    require_publishable_view(view, resolved)
     pinned = view.unpinned().pinned(resolved.uid)
     query = stored_query(resolved)
     published = current_epoch(world)
@@ -1004,7 +1006,9 @@ def _load(op: Path, opened: OpenedPublication) -> tuple[PublishRequest, Snapshot
     if snapshot.identity() != request.selection or snapshot.event_token != intent.event_token:
         return RequestCorrupt("snapshot-mismatch")
     coordination = request.pins.domains.get("coordination")
-    if coordination not in PUBLISHING_COORDINATION or (coordination == V3_PIN) != (snapshot.attributions is not None):
+    if coordination not in PUBLISHING_COORDINATION or (coordination in ATTRIBUTING_COORDINATION) != (
+        snapshot.attributions is not None
+    ):
         return RequestCorrupt("snapshot-pin-disagrees")
     return request, snapshot
 

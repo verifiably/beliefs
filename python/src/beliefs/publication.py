@@ -13,7 +13,7 @@ from nodes.core.node import Node
 
 from beliefs import stored
 from beliefs.coordination import CoordinationAddress, publication_revision
-from beliefs.errors import MalformedRecord
+from beliefs.errors import MalformedRecord, PublicationRefused
 from beliefs.identity import v1
 from beliefs.intents.publish import Destination, PublishIntent
 
@@ -26,6 +26,7 @@ __all__ = [
     "marker_address",
     "marker_consistent",
     "marker_record",
+    "require_publishable_view",
     "marker_uid",
     "publication_content_malformed",
 ]
@@ -207,12 +208,13 @@ def _attributions_malformed(value: object, selection: tuple[str, ...]) -> bool:
 
 
 def _marker_release_malformed(node: Node, coordination_pin: str | None) -> bool:
-    """A shape-validated marker is authorized only by its exact release pin."""
+    """A shape-validated marker is authorized only by an exact release pin: an attributed
+    marker by v3 or v4 (which inherits the v3 rule), an unattributed one by v2."""
     from beliefs.profile import shipped_coordination
 
     carried = "attributions" in node.facets[stored.COORDINATION_FACET]["published_from"]
-    expected = "coordination:" + shipped_coordination(3 if carried else 2).content_identity
-    return coordination_pin != expected
+    expected = {"coordination:" + shipped_coordination(version).content_identity for version in ((3, 4) if carried else (2,))}
+    return coordination_pin not in expected
 
 
 def publication_content_malformed(node: Node) -> bool:
@@ -296,3 +298,11 @@ def marker_consistent(node: Node) -> bool:
         and publication_revision(node).address == address
         and node.id == f"{MARKER_KIND}:{address.root}.{address.local}.{uid}"
     )
+
+
+def require_publishable_view(view: CoordinationAddress, resolved: Node) -> None:
+    """A publication's subject is a project or a view at an address a historical publish door
+    already admits. An owner-free shared view (a root address held by a kind other than
+    `project`) is never one: science publishes projects, and the shared trail stays unpublished."""
+    if view.local is None and resolved.kind != "project":
+        raise PublicationRefused("view-shared", refs=(str(view.unpinned()),), field=resolved.kind)
