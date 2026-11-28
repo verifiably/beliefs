@@ -439,3 +439,29 @@ def replace_relation(node, target):
     from nodes.core.relations import Relation
 
     return Relation(source=node.id, predicate=stored.SUPERSEDES, target=target)
+
+
+class TestCapturedTipFailures:
+    """Final review I2: a tip's own damage stays with the tip."""
+
+    def test_a_tip_without_a_query_is_refused_and_its_siblings_answer(self, tmp_path):
+        from beliefs.world.live import TipRefused, TipSelection, capture_coordination
+
+        queryless = _view(R3, W_)
+        del queryless.facets[stored.COORDINATION_FACET]["query"]
+        world, mounts, _roots = _setup(tmp_path, gamma=(queryless,))
+        capture = capture_coordination(world, mounts, KINDS)
+        assert capture.evaluate(R3) == TipRefused(R3, "query-malformed", ())
+        assert type(capture.evaluate(R2)) is TipSelection
+
+    def test_a_selected_record_with_a_damaged_stamp_refuses_only_the_tips_that_reach_it(self, tmp_path):
+        from beliefs.world.live import TipRefused, TipSelection, capture_coordination
+
+        (stale,) = datasets("d-stale")
+        del stale.facets[stored.SEMANTIC_IDENTITY_FACET]  # stored without its stamp
+        world, mounts, roots = _setup(tmp_path, gamma=(_view(R3, W_, clauses=[[{"kinds": ["dataset"]}]]),))
+        raw_write(roots[ALPHA], stale)
+        capture = capture_coordination(world, mounts, KINDS)
+        refused = capture.evaluate(R3)
+        assert type(refused) is TipRefused and refused.reason == "record-malformed"
+        assert type(capture.evaluate(R2)) is TipSelection

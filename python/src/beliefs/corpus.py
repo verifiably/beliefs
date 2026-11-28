@@ -2788,10 +2788,17 @@ class CoordinationResolver:
         return next((revision for revision in history.revisions if revision.node.uid == uid), None)
 
     def _at_address(self, address: CoordinationAddress) -> tuple[CoordinationRevision, ...]:
+        """The revisions at `address`, refusing when a defect names it, or when a defect that
+        names no address shares a kind with it (or the address has no revisions to say)."""
         history = self._history()
         unpinned = address.unpinned()
-        self._require_sound([defect for defect in history.defects if unpinned in defect.addresses])
-        return tuple(revision for revision in history.revisions if revision.address == unpinned)
+        found = tuple(revision for revision in history.revisions if revision.address == unpinned)
+        kinds = {revision.node.kind for revision in found}
+        self._require_sound([
+            defect for defect in history.defects
+            if unpinned in defect.addresses or (not defect.addresses and (not kinds or defect.kinds & kinds))
+        ])
+        return found
 
     def occupied(self, address: CoordinationAddress) -> bool:
         """Whether a genesis at `address` would meet mounted history of any kind: a root
@@ -2871,7 +2878,13 @@ def coordination_history(holdings: Iterable[tuple[Path, ProfileSpec, Iterable[No
     defects: list[_CoordinationDefect] = []
     for root, profile, records in holdings:
         for node in records:
-            if stored.COORDINATION_FACET not in node.facets or node.kind not in profile.coordination_kinds:
+            # by kind, never by facet: world and coordination kinds are disjoint, and a
+            # coordination record that lost its facet must still damage its history
+            if node.kind not in COORDINATION_KINDS:
+                continue
+            if node.kind not in profile.coordination_kinds:
+                defects.append(_CoordinationDefect.of_record(
+                    root, node, f"{node.id}: the holder's coordination pin does not declare a {node.kind}"))
                 continue
             try:
                 revision = coordination_revision(node, shared_view_kinds=profile.coordination_shared_view_kinds)

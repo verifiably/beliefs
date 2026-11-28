@@ -168,3 +168,48 @@ def test_the_writer_refuses_a_revision_based_on_a_falsely_standing_predecessor(t
     with pytest.raises(CoordinationHistoryMalformed):
         writer.revise_coordination("question", address, predecessors=(r1.uid,), content=content_for("question"))
     assert sorted(path.name for path in left.rglob("*.md")) == before
+
+
+@pytest.mark.parametrize("damage", ["facets-emptied", "facet-dropped-to-other"])
+def test_a_successor_whose_facet_is_gone_is_a_defect_not_a_skip(tmp_path, base_contract, damage):
+    """Final review I1: classify by kind before decoding; a coordination-kind record without
+    its facet must not let its predecessor read as standing."""
+    from beliefs.errors import CoordinationHistoryMalformed
+
+    v4 = coordination_profile(base_contract, version=4)
+    root = mounted_root(tmp_path, v4)
+    r1 = raw_coordination_node("question", A, C, shared=True)
+    r2 = raw_coordination_node("question", A, D, shared=True, supersedes=(r1.id,))
+    r2.facets = {} if damage == "facets-emptied" else {"display": {"statement": "x"}}
+    raw_add(root, r1, r2)
+    resolver = CoordinationResolver({root: v4})
+    for read in (lambda: resolver.tips(CoordinationAddress(A)), lambda: resolver.resolve(CoordinationAddress(A)),
+                 lambda: resolver.standing("question")):
+        with pytest.raises(CoordinationHistoryMalformed) as caught:
+            read()
+        assert caught.value.record == r2.id
+
+
+def test_a_coordination_kind_its_holder_does_not_declare_is_a_defect(tmp_path, base_contract):
+    from beliefs.errors import CoordinationHistoryMalformed
+
+    v3 = coordination_profile(base_contract, version=3)
+    root = mounted_root(tmp_path, v3)
+    stray = raw_coordination_node("inclusion", A, C, local=B, target=f"coord:{D}", status="included")
+    raw_add(root, stray)
+    with pytest.raises(CoordinationHistoryMalformed, match="does not declare"):
+        CoordinationResolver({root: v3}).resolve(CoordinationAddress(A, B))
+
+
+def test_an_unattributable_defect_refuses_lookups_of_its_kind(tmp_path, base_contract):
+    from beliefs.errors import CoordinationHistoryMalformed
+
+    v4 = coordination_profile(base_contract, version=4)
+    root = mounted_root(tmp_path, v4)
+    good = raw_coordination_node("question", A, C, shared=True)
+    nameless = raw_coordination_node("question", B, D, shared=True)
+    nameless.id = "question:no-address"
+    raw_add(root, good, nameless)
+    resolver = CoordinationResolver({root: v4})
+    with pytest.raises(CoordinationHistoryMalformed):
+        resolver.resolve(CoordinationAddress(A))

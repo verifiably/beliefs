@@ -34,9 +34,13 @@ from beliefs.errors import (
     CaptureDrift,
     ContractMismatch,
     CorpusStateMalformed,
+    MalformedRecord,
     ManifestMalformed,
     ResolutionRefused,
     SelectionRefused,
+    SemanticHashMissing,
+    SemanticHashStale,
+    ValidationRefused,
 )
 from beliefs.identity import v1
 from beliefs.profile import ProfileSpec
@@ -473,22 +477,26 @@ class CoordinationCapture:
         tip = self._tip_uids.get(uid)
         if tip is None:
             raise ValueError(f"{uid} is no captured standing tip")
-        if "query" not in tip.node.facets[stored.COORDINATION_FACET]:
-            raise ValueError(f"{tip.node.id} carries no query")
         if uid not in self._evaluated:
             self._evaluated[uid] = self._evaluate(tip)
         return self._evaluated[uid]
 
     def _evaluate(self, tip: CoordinationRevision) -> TipSelection | TipRefused:
         uid = tip.node.uid
+        facet = tip.node.facets[stored.COORDINATION_FACET]
+        if "query" not in facet:
+            return TipRefused(uid, "query-malformed", ())
         try:
-            query = parse_view_query(deepcopy(tip.node.facets[stored.COORDINATION_FACET]["query"]))
+            query = parse_view_query(deepcopy(facet["query"]))
         except (TypeError, ValueError):
             return TipRefused(uid, "query-malformed", ())
         try:
             denoted = _denoted(self._world, query)
         except SelectionRefused as refused:
             return TipRefused(uid, refused.reason, refused.refs)
+        except (MalformedRecord, SemanticHashMissing, SemanticHashStale, ValidationRefused):
+            # a selected world record the reader refuses: this tip's answer, not the read's
+            return TipRefused(uid, "record-malformed", ())
         return TipSelection(uid, tuple(denoted.selected))
 
     def _require_kind(self, kind: str) -> None:
