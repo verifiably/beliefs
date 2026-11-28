@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 from tempfile import mkdtemp
+from types import SimpleNamespace
 
 import pytest
 from authority import FULL
@@ -394,3 +395,128 @@ def test_an_evaluation_writes_nothing_durably(live_world):
     evaluate_live_query(world, DATASETS)
     assert {str(path): tree(path) for path in watched} == before
     assert {c: registry.corpus_state_identity(r) for c, r in roots.items()} == states
+
+
+# --- the coordination bound read over durable roots (beliefs-2cb65d) ---------------------------
+
+V4 = coordination_profile(None, version=4)
+
+
+@pytest.fixture()
+def v4_world(durable_world, scratch):
+    """Two admitted durable v4 corpora: ALPHA holds d-a and a project selecting datasets,
+    BETA holds d-b and a shared question selecting d-a. Both are session mounts."""
+    from coordination_fixtures import content_for
+
+    from beliefs.coordination import coordination_revision
+    from beliefs.corpus import CoordinationResolver
+    from beliefs.root import open_corpus
+
+    a, alpha, left = durable_world.corpus(V4)
+    b, beta, right = durable_world.corpus(V4)
+    left.add(datasets("d-a")[0])
+    right.add(datasets("d-b")[0])
+    mounts = {alpha: V4, beta: V4}
+    resolver = CoordinationResolver(mounts)
+    writers = {
+        root: open_corpus(root, authority=FULL, coordination_resolver=resolver, profile=V4) for root in (alpha, beta)
+    }
+    project = writers[alpha].mint_coordination(
+        "project", content=content_for("project", query=query([{"kinds": ["dataset"]}]).projection())
+    )
+    question = writers[beta].mint_coordination(
+        "question", content=content_for("question", query=query([{"addresses": [dataset_ref("d-a")]}]).projection())
+    )
+    config = WorldConfig(scratch / f"v4-world-{a[:8]}", "e" * 32, (alpha, beta))
+    init_world_root(config, authority=FULL)
+    world = open_world(config, authority=FULL)
+    for root in (alpha, beta):
+        world.admit(root, provenance=Fresh())
+    shared = V4.coordination_shared_view_kinds
+    return SimpleNamespace(
+        world=world,
+        mounts=mounts,
+        roots={a: alpha, b: beta},
+        writers=writers,
+        project=coordination_revision(project, shared_view_kinds=shared),
+        question=coordination_revision(question, shared_view_kinds=shared),
+        question_root=beta,
+    )
+
+
+def test_a_coordination_capture_reads_every_root_inside_its_hold_durably(v4_world, monkeypatch):
+    from beliefs.world.live import capture_coordination
+
+    roots = {root.resolve() for root in v4_world.roots.values()}
+    seen: list[tuple[str, Path, object]] = []
+    original_state = registry.corpus_state_identity
+    original_open = ReadView.opened_at.__func__
+    original_iter = ReadView.iter_stored
+
+    def state(root):
+        seen.append(("state", Path(root).resolve(), _operation_lock_for(root)._holder))
+        return original_state(root)
+
+    def opened(cls, root):
+        seen.append(("open", Path(root).resolve(), _operation_lock_for(root)._holder))
+        return original_open(cls, root)
+
+    def enumerated(self):
+        root = self._corpus.store.root
+        for node in original_iter(self):
+            seen.append(("enumerate", Path(root).resolve(), _operation_lock_for(root)._holder))
+            yield node
+
+    monkeypatch.setattr(registry, "corpus_state_identity", state)
+    monkeypatch.setattr(ReadView, "opened_at", classmethod(opened))
+    monkeypatch.setattr(ReadView, "iter_stored", enumerated)
+    capture = capture_coordination(v4_world.world, v4_world.mounts, ("project", "question"))
+    monkeypatch.undo()
+    calls = [call for call in seen if call[1] in roots]
+    assert {root: {kind for kind, path, _ in calls if path == root} for root in roots} == {
+        root: {"state", "open", "enumerate"} for root in roots
+    }
+    assert all(holder == "capture" for _, _, holder in calls), calls
+    assert capture.evaluate(v4_world.question.node.uid).selected == (dataset_ref("d-a"),)
+    with _operation_lock_for(next(iter(v4_world.roots.values()))), pytest.raises(BuildContended):
+        capture_coordination(v4_world.world, v4_world.mounts, ("project", "question"))
+
+
+def test_a_revision_after_the_capture_leaves_its_answers_and_stamp_durably(v4_world):
+    from coordination_fixtures import content_for
+
+    from beliefs.world.live import capture_coordination
+
+    capture = capture_coordination(v4_world.world, v4_world.mounts, ("project", "question"))
+    question = v4_world.question
+    first = (capture.stamp, capture.tips(question.address), capture.evaluate(question.node.uid))
+    v4_world.writers[v4_world.question_root].revise_coordination(
+        "question",
+        question.address,
+        predecessors=(question.node.uid,),
+        content=content_for("question", name="reworded", query=query([{"kinds": ["dataset"]}]).projection()),
+    )
+    assert (capture.stamp, capture.tips(question.address), capture.evaluate(question.node.uid)) == first
+    assert (capture.stamp, capture.tips(question.address), capture.evaluate(question.node.uid)) == first
+    later = capture_coordination(v4_world.world, v4_world.mounts, ("project", "question"))
+    assert later.stamp.mounted != capture.stamp.mounted and later.stamp.live != capture.stamp.live
+    (tip,) = later.tips(question.address)
+    assert tip.node.title == "reworded" and len(later.evaluate(tip.node.uid).selected) == 2
+
+
+def test_a_state_moving_inside_a_coordination_hold_discards_the_read_durably(v4_world, monkeypatch):
+    from beliefs.world.live import capture_coordination
+
+    first = min(v4_world.roots)
+    original = registry.corpus_state_identity
+    calls = {"n": 0}
+
+    def moving(root):
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raw_write(v4_world.roots[first], datasets("d-late")[0])
+        return original(root)
+
+    monkeypatch.setattr(registry, "corpus_state_identity", moving)
+    with pytest.raises(CaptureDrift):
+        capture_coordination(v4_world.world, v4_world.mounts, ("project", "question"))

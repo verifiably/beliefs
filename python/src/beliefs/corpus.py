@@ -2768,70 +2768,9 @@ class CoordinationResolver:
         return MappingProxyType({root: load_manifest(root).corpus_id for root in self._mounts})
 
     def _history(self) -> _CoordinationHistory:
-        """Every coordination revision over these mounts, each decoded under its holder's own
-        pin, with every record that cannot be decoded or that contradicts another kept as a
-        defect of the addresses it names, never skipped."""
-        by_uid: dict[str, CoordinationRevision] = {}
-        holders: dict[str, Path] = {}
-        defects: list[_CoordinationDefect] = []
-        for root, profile in self._mounts.items():
-            for node in ReadView.opened_at(root).iter_stored():
-                if stored.COORDINATION_FACET not in node.facets or node.kind not in profile.coordination_kinds:
-                    continue
-                try:
-                    revision = coordination_revision(node, shared_view_kinds=profile.coordination_shared_view_kinds)
-                except MalformedRecord as refused:
-                    defects.append(_CoordinationDefect.of_record(root, node, str(refused)))
-                    continue
-                previous = by_uid.get(node.uid)
-                if previous is not None and previous.node != node:
-                    defects.append(
-                        _CoordinationDefect(
-                            root,
-                            node.id,
-                            node.uid,
-                            frozenset({node.kind, previous.node.kind}),
-                            frozenset({revision.address, previous.address}),
-                            f"coordination revision {node.uid} has unequal stored copies",
-                        )
-                    )
-                    continue
-                by_uid[node.uid] = revision
-                holders.setdefault(node.uid, root)
-        revisions = tuple(sorted(by_uid.values(), key=lambda revision: (str(revision.address), revision.node.uid)))
-        at_address: dict[CoordinationAddress, list[CoordinationRevision]] = {}
-        for revision in revisions:
-            at_address.setdefault(revision.address, []).append(revision)
-        for address, found in at_address.items():
-            kinds = {revision.node.kind for revision in found}
-            targets = {inclusion_target(revision) for revision in found if revision.node.kind == INCLUSION_KIND}
-            if len(targets) > 1:
-                odd = next(revision for revision in found if inclusion_target(revision) != inclusion_target(found[0]))
-                defects.append(
-                    _CoordinationDefect(
-                        holders[odd.node.uid],
-                        odd.node.id,
-                        odd.node.uid,
-                        frozenset({INCLUSION_KIND}),
-                        frozenset({address}),
-                        f"{address}: inclusion revisions at one pair address name different targets "
-                        f"{sorted(str(target) for target in targets)}",
-                    )
-                )
-            if len(kinds) > 1:
-                first = found[0].node.kind
-                odd = next(revision for revision in found if revision.node.kind != first)
-                defects.append(
-                    _CoordinationDefect(
-                        holders[odd.node.uid],
-                        odd.node.id,
-                        odd.node.uid,
-                        frozenset(kinds),
-                        frozenset({address}),
-                        f"{address}: coordination revisions disagree on kind {sorted(kinds)}",
-                    )
-                )
-        return _CoordinationHistory(revisions, MappingProxyType(holders), tuple(defects))
+        return coordination_history(
+            (root, profile, ReadView.opened_at(root).iter_stored()) for root, profile in self._mounts.items()
+        )
 
     @staticmethod
     def _require_sound(defects: Sequence[_CoordinationDefect]) -> None:
@@ -2923,6 +2862,73 @@ class CoordinationResolver:
         return MappingProxyType(standing)
 
 
+def coordination_history(holdings: Iterable[tuple[Path, ProfileSpec, Iterable[Node]]]) -> _CoordinationHistory:
+    """Every coordination revision over these mounts, each decoded under its holder's own
+    pin, with every record that cannot be decoded or that contradicts another kept as a
+    defect of the addresses it names, never skipped."""
+    by_uid: dict[str, CoordinationRevision] = {}
+    holders: dict[str, Path] = {}
+    defects: list[_CoordinationDefect] = []
+    for root, profile, records in holdings:
+        for node in records:
+            if stored.COORDINATION_FACET not in node.facets or node.kind not in profile.coordination_kinds:
+                continue
+            try:
+                revision = coordination_revision(node, shared_view_kinds=profile.coordination_shared_view_kinds)
+            except MalformedRecord as refused:
+                defects.append(_CoordinationDefect.of_record(root, node, str(refused)))
+                continue
+            previous = by_uid.get(node.uid)
+            if previous is not None and previous.node != node:
+                defects.append(
+                    _CoordinationDefect(
+                        root,
+                        node.id,
+                        node.uid,
+                        frozenset({node.kind, previous.node.kind}),
+                        frozenset({revision.address, previous.address}),
+                        f"coordination revision {node.uid} has unequal stored copies",
+                    )
+                )
+                continue
+            by_uid[node.uid] = revision
+            holders.setdefault(node.uid, root)
+    revisions = tuple(sorted(by_uid.values(), key=lambda revision: (str(revision.address), revision.node.uid)))
+    at_address: dict[CoordinationAddress, list[CoordinationRevision]] = {}
+    for revision in revisions:
+        at_address.setdefault(revision.address, []).append(revision)
+    for address, found in at_address.items():
+        kinds = {revision.node.kind for revision in found}
+        targets = {inclusion_target(revision) for revision in found if revision.node.kind == INCLUSION_KIND}
+        if len(targets) > 1:
+            odd = next(revision for revision in found if inclusion_target(revision) != inclusion_target(found[0]))
+            defects.append(
+                _CoordinationDefect(
+                    holders[odd.node.uid],
+                    odd.node.id,
+                    odd.node.uid,
+                    frozenset({INCLUSION_KIND}),
+                    frozenset({address}),
+                    f"{address}: inclusion revisions at one pair address name different targets "
+                    f"{sorted(str(target) for target in targets)}",
+                )
+            )
+        if len(kinds) > 1:
+            first = found[0].node.kind
+            odd = next(revision for revision in found if revision.node.kind != first)
+            defects.append(
+                _CoordinationDefect(
+                    holders[odd.node.uid],
+                    odd.node.id,
+                    odd.node.uid,
+                    frozenset(kinds),
+                    frozenset({address}),
+                    f"{address}: coordination revisions disagree on kind {sorted(kinds)}",
+                )
+            )
+    return _CoordinationHistory(revisions, MappingProxyType(holders), tuple(defects))
+
+
 @final
 @dataclass(frozen=True)
 class _CoordinationDefect:
@@ -2953,6 +2959,13 @@ class _CoordinationHistory:
     revisions: tuple[CoordinationRevision, ...]
     holders: Mapping[str, Path]
     defects: tuple[_CoordinationDefect, ...]
+
+    def refusal(self, kinds: Collection[str]) -> CoordinationHistoryMalformed | None:
+        """The first defect damaging an inventory of `kinds`, as the read's refusal."""
+        damaging = [defect for defect in self.defects if defect.kinds & set(kinds)]
+        if not damaging:
+            return None
+        return min(damaging, key=lambda defect: (str(defect.holder), defect.record)).error()
 
 
 MismatchScope = Literal["none", "domains", "base", "malformed"]
