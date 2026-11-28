@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -12,6 +12,7 @@ from nodes.core.node import Node
 
 from beliefs import stored
 from beliefs.errors import MalformedRecord
+from beliefs.identity import v1
 from beliefs.sealed import sealed
 
 if TYPE_CHECKING:
@@ -21,6 +22,8 @@ if TYPE_CHECKING:
 
 __all__ = [
     "COORDINATION_KINDS",
+    "INCLUSION_KIND",
+    "INCLUSION_STATUSES",
     "ORDINARY_COORDINATION_KINDS",
     "PUBLICATION_KINDS",
     "VIEW_KINDS",
@@ -35,14 +38,21 @@ __all__ = [
     "bounds",
     "coordination_facet_malformed",
     "coordination_revision",
+    "inclusion_address",
+    "inclusion_target",
     "inventory",
     "present_records",
+    "publication_revision",
     "standing_at",
     "standing_tips",
+    "stored_id_address",
 ]
 
 VIEW_KINDS = ("project", "question", "hypothesis", "topic", "theme")
-ORDINARY_COORDINATION_KINDS = (*VIEW_KINDS, "task", "decision", "note")
+INCLUSION_KIND = "inclusion"
+"""A project's explicit placement of one owner-free view (coordination v4 on)."""
+INCLUSION_STATUSES = ("included", "withdrawn")
+ORDINARY_COORDINATION_KINDS = (*VIEW_KINDS, "task", "decision", "note", INCLUSION_KIND)
 PUBLICATION_KINDS = ("publication", "publication-binding")
 """Minted only by the publish doors."""
 COORDINATION_KINDS = (*ORDINARY_COORDINATION_KINDS, *PUBLICATION_KINDS)
@@ -56,13 +66,17 @@ _RFC3339 = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d
 @final
 @dataclass(frozen=True)
 class CoordinationAddress:
-    project: str
+    """`coord:<root>[/<local>][@<revision>]`. The root is a project's identity, a shared
+    view's identity (coordination v4 on), or the owning project of a scoped record; its kind
+    is the stored history's, never the shape's."""
+
+    root: str
     local: str | None = None
     revision: str | None = None
 
     def __post_init__(self) -> None:
         for name, value in (
-            ("project", self.project),
+            ("root", self.root),
             ("local", self.local),
             ("revision", self.revision),
         ):
@@ -77,16 +91,38 @@ class CoordinationAddress:
         return cls(*match.groups())
 
     def unpinned(self) -> CoordinationAddress:
-        return CoordinationAddress(self.project, self.local)
+        return CoordinationAddress(self.root, self.local)
 
     def pinned(self, revision: str) -> CoordinationAddress:
-        return CoordinationAddress(self.project, self.local, revision)
+        return CoordinationAddress(self.root, self.local, revision)
 
     def __str__(self) -> str:
-        value = f"coord:{self.project}"
+        value = f"coord:{self.root}"
         if self.local is not None:
             value += f"/{self.local}"
         return value if self.revision is None else f"{value}@{self.revision}"
+
+
+_INCLUSION_ADDRESS_DOMAIN = "science.inclusion-address.v1"
+
+
+def _root_address(value: object, role: str) -> CoordinationAddress:
+    if type(value) is not CoordinationAddress or value.local is not None or value.revision is not None:
+        raise ValueError(f"an inclusion's {role} is a canonical unpinned root address, not {value!r}")
+    return value
+
+
+def _pair_local(project: CoordinationAddress, target: CoordinationAddress) -> str:
+    return v1.digest(_INCLUSION_ADDRESS_DOMAIN, [str(project), str(target)])[:32]
+
+
+def inclusion_address(project: CoordinationAddress, target: CoordinationAddress) -> CoordinationAddress:
+    """The one address of `project`'s inclusion of `target`: `coord:P/L`, L the first 32 hex
+    digits of `v1.digest("science.inclusion-address.v1", [str(P), str(V)])`. Domain, spelling and
+    order are contract; no caller supplies its own local id."""
+    project = _root_address(project, "project")
+    target = _root_address(target, "target")
+    return CoordinationAddress(project.root, _pair_local(project, target))
 
 
 CoordinationRefusalReason = Literal["divergent-view", "predecessor-not-standing"]
@@ -136,31 +172,56 @@ class Anchor:
                 raise MalformedRecord(f"anchor {name} must be a 64-lowercase-hex entry digest")
 
 
-def coordination_revision(node: Node) -> CoordinationRevision:
+_OWNER_FIELDS = frozenset({"project", "local"})
+_IDENTITY_FIELDS = frozenset({"project", "local", "view_id"})
+
+
+def _hex(node: Node, facet: Mapping[str, object], field: str) -> str:
+    value = facet.get(field)
+    if not isinstance(value, str) or _HEX.fullmatch(value) is None:
+        raise MalformedRecord(f"{node.id}: coordination {field} must be 32 lowercase hexadecimal characters")
+    return value
+
+
+def _stored_address(node: Node, facet: Mapping[str, object], shared_view_kinds: Collection[str]) -> CoordinationAddress:
+    """The identity fields the holding pin admits for this kind, and only those:
+    a project carries `project`; a kind the pin shares carries `view_id`; every other
+    kind carries `project` and `local`."""
+    present = _IDENTITY_FIELDS & set(facet)
+    if node.kind == "project":
+        expected = frozenset({"project"})
+    elif node.kind in shared_view_kinds:
+        expected = frozenset({"view_id"})
+    else:
+        expected = _OWNER_FIELDS
+    if present != expected:
+        raise MalformedRecord(
+            f"{node.id}: under its holder's pin a {node.kind} carries the identity fields {sorted(expected)}, "
+            f"not {sorted(present)}"
+        )
+    if node.kind == "project":
+        return CoordinationAddress(_hex(node, facet, "project"))
+    if node.kind in shared_view_kinds:
+        return CoordinationAddress(_hex(node, facet, "view_id"))
+    return CoordinationAddress(_hex(node, facet, "project"), _hex(node, facet, "local"))
+
+
+def coordination_revision(node: Node, *, shared_view_kinds: Collection[str]) -> CoordinationRevision:
+    """Decode a stored coordination revision under its holder's pin: `shared_view_kinds` is the
+    holding root's compiled `coordination_shared_view_kinds` (empty before v4)."""
     if set(node.facets) != {stored.COORDINATION_FACET}:
         raise MalformedRecord(f"{node.id}: a coordination revision carries exactly the coordination facet")
     facet = node.facets[stored.COORDINATION_FACET]
     if not isinstance(facet, dict):
         raise MalformedRecord(f"{node.id}: the coordination facet must be a mapping")
-    for field in ("project", "author", "at"):
+    for field in ("author", "at"):
         if field not in facet:
             raise MalformedRecord(f"{node.id}: the coordination facet is missing {field!r}")
-
-    project = facet["project"]
-    local = facet.get("local")
-    if not isinstance(project, str) or _HEX.fullmatch(project) is None:
-        raise MalformedRecord(f"{node.id}: coordination project must be 32 lowercase hexadecimal characters")
-    if local is not None and (not isinstance(local, str) or _HEX.fullmatch(local) is None):
-        raise MalformedRecord(f"{node.id}: coordination local must be 32 lowercase hexadecimal characters")
-    address = CoordinationAddress(project=facet["project"], local=facet.get("local"))
+    address = _stored_address(node, facet, shared_view_kinds)
     if _HEX.fullmatch(node.uid) is None:
         raise MalformedRecord(f"{node.id}: revision uid must be 32 lowercase hexadecimal characters")
-    expected_id = (
-        f"{node.kind}:{address.project}.{node.uid}"
-        if address.local is None
-        else f"{node.kind}:{address.project}.{address.local}.{node.uid}"
-    )
-    if node.id != expected_id:
+    prefix = _node_prefix(node.kind, address)
+    if node.id != f"{prefix}{node.uid}":
         raise MalformedRecord(f"{node.id}: coordination node id does not match its address and revision")
     if not isinstance(facet["author"], str) or not facet["author"]:
         raise MalformedRecord(f"{node.id}: coordination author must be a non-empty string")
@@ -172,11 +233,6 @@ def coordination_revision(node: Node) -> CoordinationRevision:
     except ValueError as caught:
         raise MalformedRecord(f"{node.id}: coordination at must be a calendar timestamp") from caught
 
-    prefix = (
-        f"{node.kind}:{address.project}."
-        if address.local is None
-        else f"{node.kind}:{address.project}.{address.local}."
-    )
     predecessors: list[str] = []
     for relation in node.relations:
         if (
@@ -192,12 +248,58 @@ def coordination_revision(node: Node) -> CoordinationRevision:
         predecessors.append(relation.target)
     if len(predecessors) != len(set(predecessors)):
         raise MalformedRecord(f"{node.id}: coordination predecessors must be distinct")
+    if node.kind == INCLUSION_KIND:
+        _require_stored_pair(node, facet, address)
     return CoordinationRevision(node=node, address=address, predecessors=tuple(sorted(predecessors)))
 
 
-def coordination_facet_malformed(node: Node) -> bool:
+def inclusion_target(revision: CoordinationRevision) -> CoordinationAddress:
+    """The view a decoded inclusion names, read from its bytes; never looked up."""
+    if revision.node.kind != INCLUSION_KIND:
+        raise ValueError(f"{revision.node.id} is not an inclusion")
+    return CoordinationAddress.parse(revision.node.facets[stored.COORDINATION_FACET]["target"])
+
+
+def _require_stored_pair(node: Node, facet: Mapping[str, object], address: CoordinationAddress) -> None:
+    """An inclusion's address derives from its owner and target; its target is a root
+    address and its status one of the two. Read from the bytes, without the target."""
     try:
-        coordination_revision(node)
+        target = _root_address(CoordinationAddress.parse(facet.get("target")), "target")  # type: ignore[arg-type]
+    except ValueError as caught:
+        raise MalformedRecord(f"{node.id}: an inclusion target must be a canonical unpinned root address") from caught
+    if facet.get("status") not in INCLUSION_STATUSES:
+        raise MalformedRecord(f"{node.id}: an inclusion status is one of {', '.join(INCLUSION_STATUSES)}")
+    if address.local != _pair_local(CoordinationAddress(address.root), target):
+        raise MalformedRecord(f"{node.id}: an inclusion's pair address does not derive from its project and target")
+
+
+def publication_revision(node: Node) -> CoordinationRevision:
+    """A publication marker or binding: project-scoped under every pin that declares it,
+    since only the publish doors mint the publication kinds."""
+    if node.kind not in PUBLICATION_KINDS:
+        raise MalformedRecord(f"{node.id}: a {node.kind} is not a publication record")
+    return coordination_revision(node, shared_view_kinds=())
+
+
+def _node_prefix(kind: str, address: CoordinationAddress) -> str:
+    """`<kind>:<root>.` or `<kind>:<root>.<local>.`: the stored id less its revision."""
+    return f"{kind}:{address.root}." if address.local is None else f"{kind}:{address.root}.{address.local}."
+
+
+_STORED_ID = re.compile(r"[a-z][a-z0-9-]*:([0-9a-f]{32})(?:\.([0-9a-f]{32}))?\.[0-9a-f]{32}")
+
+
+def stored_id_address(record_id: str) -> CoordinationAddress | None:
+    """The address a stored coordination id (`<kind>:<root>[.<local>].<revision>`) names, read
+    from the id alone: how a record whose facet cannot be decoded is still attributed to the
+    history it damages."""
+    match = _STORED_ID.fullmatch(record_id) if type(record_id) is str else None
+    return None if match is None else CoordinationAddress(match.group(1), match.group(2))
+
+
+def coordination_facet_malformed(node: Node, *, shared_view_kinds: Collection[str]) -> bool:
+    try:
+        coordination_revision(node, shared_view_kinds=shared_view_kinds)
     except MalformedRecord:
         return True
     return False
@@ -427,21 +529,28 @@ def standing_at(
     position: str,
     anchors: Sequence[Anchor],
     seam: MomentSeam,
+    shared_view_kinds: Mapping[Path, Collection[str]] | None = None,
 ) -> tuple[CoordinationRevision, ...] | PositionRefused:
     """The standing tips of `address` at the intent's position: the
-    family's one tip rule over the chain's inventory at each root's bound."""
+    family's one tip rule over the chain's inventory at each root's bound.
+
+    Each root's records decode under its own pin, given as `shared_view_kinds`
+    (root → that pin's compiled shared kinds). A publication kind is project-scoped
+    under every pin, so its reads may omit the map."""
     from nodes.core.frontmatter import node_from_bytes
 
     from beliefs.publication import publication_content_malformed
 
     if kind not in COORDINATION_KINDS:
         raise ValueError(f"{kind!r} is not a coordination kind")
+    if shared_view_kinds is None and kind not in PUBLICATION_KINDS:
+        raise ValueError(f"reading {kind!r} at an intent position needs each root's shared view kinds")
     address = address.unpinned()
     found = bounds(mounts, written=written, position=position, anchors=anchors, seam=seam)
     if type(found) is PositionRefused:
         return found
     # `nodes`' `path_for_node_id` over the coordination id form
-    prefix = f"{kind}/{address.project}." if address.local is None else f"{kind}/{address.project}.{address.local}."
+    prefix = _node_prefix(kind, address).replace(":", "/", 1)
     by_uid: dict[str, CoordinationRevision] = {}
     for bound in found:
         records = present_records(bound, prefix, seam)
@@ -450,7 +559,11 @@ def standing_at(
         for path, data in records:
             try:
                 node = node_from_bytes(data)
-                revision = coordination_revision(node)
+                revision = (
+                    publication_revision(node)
+                    if shared_view_kinds is None
+                    else coordination_revision(node, shared_view_kinds=shared_view_kinds[bound.root])
+                )
             except (NodesValidationError, MalformedRecord):
                 return PositionRefused("revision-malformed", f"{bound.root}: {path}")
             if (

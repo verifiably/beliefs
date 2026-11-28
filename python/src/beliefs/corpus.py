@@ -68,13 +68,19 @@ from beliefs.consulted import CorpusPins
 from beliefs.contract.domain import DECLARATION_FAMILIES, DomainContract, check_succession
 from beliefs.coordination import (
     COORDINATION_KINDS,
+    INCLUSION_KIND,
+    INCLUSION_STATUSES,
     PUBLICATION_KINDS,
+    VIEW_KINDS,
     CoordinationAddress,
     CoordinationRefused,
     CoordinationRevision,
     coordination_facet_malformed,
     coordination_revision,
+    inclusion_address,
+    inclusion_target,
     standing_tips,
+    stored_id_address,
 )
 from beliefs.dataset import dataset_address
 from beliefs.dependencies import walk as walk_measurement_dependencies
@@ -90,7 +96,10 @@ from beliefs.errors import (
     CollisionRefused,
     CompositeError,
     ContractMismatch,
+    CoordinationAddressOccupied,
+    CoordinationHistoryMalformed,
     CoordinationKindUnsupported,
+    CoordinationShapeRefused,
     CoordinationUnavailable,
     CoreferenceEndpointRefused,
     CorpusRootRefused,
@@ -105,6 +114,7 @@ from beliefs.errors import (
     IdentifierMalformed,
     IdentityError,
     ImportRefused,
+    InclusionTargetRefused,
     KindNotMintedHere,
     LoneSurrogate,
     MalformedRecord,
@@ -2322,7 +2332,9 @@ def _record_findings(
             continue
         coordination_valid = True
         if not withhold_coordination and stored.COORDINATION_FACET in node.facets:
-            if coordination_facet_malformed(node) or _publication_content_malformed(
+            if coordination_facet_malformed(
+                node, shared_view_kinds=profile.coordination_shared_view_kinds
+            ) or _publication_content_malformed(
                 node,
                 ("coordination:" + profile.activated_contracts["coordination"])
                 if "coordination" in profile.activated_contracts
@@ -2339,7 +2351,7 @@ def _record_findings(
                 )
                 coordination_valid = False
             else:
-                revision = coordination_revision(node)
+                revision = coordination_revision(node, shared_view_kinds=profile.coordination_shared_view_kinds)
                 coordination_revisions.setdefault(revision.address, []).append(revision)
         base_valid = True
         if stored.semantic_hash_missing(node):
@@ -2755,27 +2767,53 @@ class CoordinationResolver:
 
         return MappingProxyType({root: load_manifest(root).corpus_id for root in self._mounts})
 
-    def _revisions(self) -> tuple[CoordinationRevision, ...]:
-        by_uid: dict[str, CoordinationRevision] = {}
-        for root, profile in self._mounts.items():
-            for node in ReadView.opened_at(root).iter_stored():
-                if stored.COORDINATION_FACET not in node.facets or node.kind not in profile.coordination_kinds:
-                    continue
-                if coordination_facet_malformed(node):
-                    continue
-                revision = coordination_revision(node)
-                previous = by_uid.get(node.uid)
-                if previous is not None and previous.node != node:
-                    raise MalformedRecord(f"coordination revision {node.uid} has unequal stored copies")
-                by_uid[node.uid] = revision
-        return tuple(sorted(by_uid.values(), key=lambda revision: (str(revision.address), revision.node.uid)))
+    def _history(self) -> _CoordinationHistory:
+        return coordination_history(
+            (root, profile, ReadView.opened_at(root).iter_stored()) for root, profile in self._mounts.items()
+        )
+
+    @staticmethod
+    def _require_sound(defects: Sequence[_CoordinationDefect]) -> None:
+        if defects:
+            raise min(defects, key=lambda defect: (str(defect.holder), defect.record)).error()
 
     def revision(self, uid: str) -> Node | None:
-        return next((revision.node for revision in self._revisions() if revision.node.uid == uid), None)
+        found = self.revision_record(uid)
+        return None if found is None else found.node
+
+    def revision_record(self, uid: str) -> CoordinationRevision | None:
+        """The revision `uid` decoded under its holder's pin; a damaged record refuses."""
+        history = self._history()
+        self._require_sound([defect for defect in history.defects if defect.uid == uid])
+        return next((revision for revision in history.revisions if revision.node.uid == uid), None)
 
     def _at_address(self, address: CoordinationAddress) -> tuple[CoordinationRevision, ...]:
-        revisions = tuple(revision for revision in self._revisions() if revision.address == address.unpinned())
-        return revisions
+        """The revisions at `address`, refusing when a defect names it, or when a defect that
+        names no address shares a kind with it (or the address has no revisions to say)."""
+        history = self._history()
+        unpinned = address.unpinned()
+        found = tuple(revision for revision in history.revisions if revision.address == unpinned)
+        kinds = {revision.node.kind for revision in found}
+        self._require_sound(
+            [
+                defect
+                for defect in history.defects
+                if unpinned in defect.addresses or (not defect.addresses and (not kinds or defect.kinds & kinds))
+            ]
+        )
+        return found
+
+    def occupied(self, address: CoordinationAddress) -> bool:
+        """Whether a genesis at `address` would meet mounted history of any kind: a root
+        address is occupied by anything held under that root."""
+        history = self._history()
+        unpinned = address.unpinned()
+        named = {revision.address for revision in history.revisions} | {
+            named for defect in history.defects for named in defect.addresses
+        }
+        if unpinned.local is None:
+            return any(candidate.root == unpinned.root for candidate in named)
+        return unpinned in named
 
     def tips(self, address: CoordinationAddress) -> tuple[CoordinationRevision, ...]:
         return standing_tips(self._at_address(address))
@@ -2805,23 +2843,150 @@ class CoordinationResolver:
         """Every address of `kind` over exactly these mounts, optionally within one
         project, in address order, each with what `resolve` returns for it: its tip,
         `divergent-view` with its tips, or None when no revision stands. Names are
-        content the kernel never consults; a caller matches them over this."""
+        content the kernel never consults; a caller matches them over this. A damaged
+        record of `kind` within the scope refuses the whole inventory."""
         if kind not in COORDINATION_KINDS:
             raise ValueError(f"{kind!r} is not a coordination kind")
-        if project is not None and project != CoordinationAddress(project.project):
+        if project is not None and project != CoordinationAddress(project.root):
             raise ValueError(f"{project} is not an unpinned project address")
+        history = self._history()
+
+        def in_scope(address: CoordinationAddress) -> bool:
+            return project is None or address.root == project.root
+
+        self._require_sound(
+            [
+                defect
+                for defect in history.defects
+                if kind in defect.kinds and (not defect.addresses or any(in_scope(a) for a in defect.addresses))
+            ]
+        )
         by_address: dict[CoordinationAddress, list[CoordinationRevision]] = {}
-        for revision in self._revisions():
-            if project is None or revision.address.project == project.project:
+        for revision in history.revisions:
+            if in_scope(revision.address):
                 by_address.setdefault(revision.address, []).append(revision)
         standing: dict[CoordinationAddress, Node | CoordinationRefused | None] = {}
         for address, revisions in by_address.items():
-            kinds = {revision.node.kind for revision in revisions}
-            if len(kinds) > 1:
-                raise MalformedRecord(f"{address}: coordination revisions disagree on kind {sorted(kinds)}")
-            if kinds == {kind}:
+            if {revision.node.kind for revision in revisions} == {kind}:
                 standing[address] = self._resolution(revisions)
         return MappingProxyType(standing)
+
+
+def coordination_history(holdings: Iterable[tuple[Path, ProfileSpec, Iterable[Node]]]) -> _CoordinationHistory:
+    """Every coordination revision over these mounts, each decoded under its holder's own
+    pin, with every record that cannot be decoded or that contradicts another kept as a
+    defect of the addresses it names, never skipped."""
+    by_uid: dict[str, CoordinationRevision] = {}
+    holders: dict[str, Path] = {}
+    defects: list[_CoordinationDefect] = []
+    for root, profile, records in holdings:
+        for node in records:
+            # by kind, never by facet: world and coordination kinds are disjoint, and a
+            # coordination record that lost its facet must still damage its history
+            if node.kind not in COORDINATION_KINDS:
+                continue
+            if node.kind not in profile.coordination_kinds:
+                defects.append(
+                    _CoordinationDefect.of_record(
+                        root, node, f"{node.id}: the holder's coordination pin does not declare a {node.kind}"
+                    )
+                )
+                continue
+            try:
+                revision = coordination_revision(node, shared_view_kinds=profile.coordination_shared_view_kinds)
+            except MalformedRecord as refused:
+                defects.append(_CoordinationDefect.of_record(root, node, str(refused)))
+                continue
+            previous = by_uid.get(node.uid)
+            if previous is not None and previous.node != node:
+                defects.append(
+                    _CoordinationDefect(
+                        root,
+                        node.id,
+                        node.uid,
+                        frozenset({node.kind, previous.node.kind}),
+                        frozenset({revision.address, previous.address}),
+                        f"coordination revision {node.uid} has unequal stored copies",
+                    )
+                )
+                continue
+            by_uid[node.uid] = revision
+            holders.setdefault(node.uid, root)
+    revisions = tuple(sorted(by_uid.values(), key=lambda revision: (str(revision.address), revision.node.uid)))
+    at_address: dict[CoordinationAddress, list[CoordinationRevision]] = {}
+    for revision in revisions:
+        at_address.setdefault(revision.address, []).append(revision)
+    for address, found in at_address.items():
+        kinds = {revision.node.kind for revision in found}
+        targets = {inclusion_target(revision) for revision in found if revision.node.kind == INCLUSION_KIND}
+        if len(targets) > 1:
+            odd = next(revision for revision in found if inclusion_target(revision) != inclusion_target(found[0]))
+            defects.append(
+                _CoordinationDefect(
+                    holders[odd.node.uid],
+                    odd.node.id,
+                    odd.node.uid,
+                    frozenset({INCLUSION_KIND}),
+                    frozenset({address}),
+                    f"{address}: inclusion revisions at one pair address name different targets "
+                    f"{sorted(str(target) for target in targets)}",
+                )
+            )
+        if len(kinds) > 1:
+            first = found[0].node.kind
+            odd = next(revision for revision in found if revision.node.kind != first)
+            defects.append(
+                _CoordinationDefect(
+                    holders[odd.node.uid],
+                    odd.node.id,
+                    odd.node.uid,
+                    frozenset(kinds),
+                    frozenset({address}),
+                    f"{address}: coordination revisions disagree on kind {sorted(kinds)}",
+                )
+            )
+    return _CoordinationHistory(revisions, MappingProxyType(holders), tuple(defects))
+
+
+@final
+@dataclass(frozen=True)
+class _CoordinationDefect:
+    holder: Path
+    record: str
+    uid: str
+    kinds: frozenset[str]
+    addresses: frozenset[CoordinationAddress]
+    """The histories the record damages: those its own id and its supersedes edges name."""
+    detail: str
+
+    @classmethod
+    def of_record(cls, holder: Path, node: Node, detail: str) -> _CoordinationDefect:
+        named = {stored_id_address(node.id)} | {
+            stored_id_address(relation.target) for relation in node.relations if relation.predicate == stored.SUPERSEDES
+        }
+        return cls(
+            holder, node.id, node.uid, frozenset({node.kind}), frozenset(a for a in named if a is not None), detail
+        )
+
+    def error(self) -> CoordinationHistoryMalformed:
+        return CoordinationHistoryMalformed(
+            f"{self.holder}: {self.record}: {self.detail}", holder=self.holder, record=self.record
+        )
+
+
+@final
+@dataclass(frozen=True)
+class _CoordinationHistory:
+    revisions: tuple[CoordinationRevision, ...]
+    holders: Mapping[str, Path]
+    defects: tuple[_CoordinationDefect, ...]
+
+    def refusal(self, kinds: Collection[str]) -> CoordinationHistoryMalformed | None:
+        """The first defect damaging an inventory of `kinds`, as the read's refusal."""
+        damaging = [defect for defect in self.defects if defect.kinds & set(kinds)]
+        if not damaging:
+            return None
+        return min(damaging, key=lambda defect: (str(defect.holder), defect.record)).error()
 
 
 MismatchScope = Literal["none", "domains", "base", "malformed"]
@@ -3190,9 +3355,20 @@ class CorpusWriter:
         with self._operation:
             self._require_pins_agree()
             validated = self._validated_coordination_content(kind, content)
+            shared = self._coordination_write_profile().coordination_shared_view_kinds
             if kind == "project":
                 if project is not None:
                     raise ValidationRefused("project genesis does not take an owning project")
+            elif kind in shared:
+                if project is not None:
+                    raise CoordinationShapeRefused(
+                        f"a {kind} under this write root's coordination pin is owner-free; it takes no owning project"
+                    )
+            elif project is None and kind in VIEW_KINDS:
+                raise CoordinationShapeRefused(
+                    f"an owner-free {kind} needs a write root pinning coordination v4 or later; "
+                    "this root's pin scopes it under a project"
+                )
             elif (
                 not isinstance(project, CoordinationAddress)
                 or project.local is not None
@@ -3202,14 +3378,21 @@ class CorpusWriter:
             else:
                 self._resolve_coordination_project(project)
 
-            if project is None:
-                assert kind == "project"
-                project = CoordinationAddress("0" * 32)
-            project_identity = secrets.token_hex(16) if kind == "project" else project.project
-            local_identity = None if kind == "project" else secrets.token_hex(16)
+            if kind == "project" or kind in shared:
+                address = CoordinationAddress(secrets.token_hex(16))
+            elif kind == INCLUSION_KIND:
+                assert project is not None
+                address = self._inclusion_genesis_address(project, validated)
+            else:
+                assert project is not None
+                address = CoordinationAddress(project.root, secrets.token_hex(16))
             revision_identity = secrets.token_hex(16)
-            address = CoordinationAddress(project_identity, local_identity)
-            candidate = self._coordination_node(kind, address, revision_identity, validated, predecessors=())
+            assert self._coordination_resolver is not None
+            if self._coordination_resolver.occupied(address):
+                raise CoordinationAddressOccupied(f"{address}: the mounted coordination history already holds it")
+            candidate = self._coordination_node(
+                kind, address, revision_identity, validated, predecessors=(), shared_view_kinds=shared
+            )
             self._refuse_already_minted(candidate)
             self._refuse_rendering(candidate)
             return self._corpus.add(candidate)
@@ -3228,11 +3411,21 @@ class CorpusWriter:
         with self._operation:
             self._require_pins_agree()
             validated = self._validated_coordination_content(kind, content)
+            shared = self._coordination_write_profile().coordination_shared_view_kinds
             if not isinstance(address, CoordinationAddress) or address.revision is not None:
                 raise ValidationRefused("coordination revision requires an unpinned address")
             if kind == "project" and address.local is not None:
                 raise ValidationRefused("a project revision requires a project-root address")
-            if kind != "project" and address.local is None:
+            if kind in shared and address.local is not None:
+                raise CoordinationShapeRefused(
+                    f"this write root's coordination pin revises a {kind} at its owner-free root; a project-scoped "
+                    f"{kind} is revised through a write root on its original contract"
+                )
+            if kind != "project" and kind not in shared and address.local is None:
+                if kind in VIEW_KINDS:
+                    raise CoordinationShapeRefused(
+                        f"an owner-free {kind} is revised through a write root pinning coordination v4 or later"
+                    )
                 raise ValidationRefused("a subordinate revision requires a local address")
             if isinstance(predecessors, (str, bytes)):
                 raise ValidationRefused("coordination predecessors must be a sequence of revision ids")
@@ -3246,21 +3439,24 @@ class CorpusWriter:
             predecessor_ids = set(predecessor_values)
             assert self._coordination_resolver is not None
             predecessor_nodes: list[Node] = []
+            predecessor_revisions: list[CoordinationRevision] = []
             for predecessor_id in sorted(predecessor_ids):
-                found = self._coordination_resolver.revision(predecessor_id)
-                if found is None:
+                predecessor = self._coordination_resolver.revision_record(predecessor_id)
+                if predecessor is None:
                     raise PredecessorNotStanding(f"revision {predecessor_id} does not resolve")
-                predecessor = coordination_revision(found)
                 if predecessor.node.kind != kind or predecessor.address != address:
                     raise PredecessorMismatch(
                         f"revision {predecessor.node.uid} belongs to {predecessor.node.kind} {predecessor.address}, not {kind} {address}"
                     )
                 predecessor_nodes.append(predecessor.node)
+                predecessor_revisions.append(predecessor)
             standing = self._coordination_resolver.tips(address)
             if predecessor_ids - {revision.node.uid for revision in standing}:
                 raise PredecessorNotStanding("every supplied predecessor must be a standing tip at commit")
-            if kind != "project":
-                self._resolve_coordination_project(CoordinationAddress(address.project))
+            if kind == INCLUSION_KIND:
+                self._require_fixed_target(address, validated, predecessor_revisions)
+            if kind != "project" and kind not in shared:
+                self._resolve_coordination_project(CoordinationAddress(address.root))
             new_revision_identity = secrets.token_hex(16)
             candidate = self._coordination_node(
                 kind,
@@ -3268,10 +3464,45 @@ class CorpusWriter:
                 new_revision_identity,
                 validated,
                 predecessors=predecessor_nodes,
+                shared_view_kinds=shared,
             )
             self._refuse_already_minted(candidate)
             self._refuse_rendering(candidate)
             return self._corpus.add(candidate)
+
+    def _inclusion_genesis_address(
+        self, project: CoordinationAddress, content: Mapping[str, object]
+    ) -> CoordinationAddress:
+        """A first inclusion: status `included`, and a target that resolves to one standing
+        owner-free view in the mounted history. Its address is the pair's, never drawn."""
+        if content["status"] != "included":
+            raise ValidationRefused("an inclusion is minted included; withdrawal revises it")
+        target = CoordinationAddress.parse(cast(str, content["target"]))
+        assert self._coordination_resolver is not None
+        tips = self._coordination_resolver.tips(target)
+        if not tips:
+            raise InclusionTargetRefused(f"{target}: no shared view stands at the inclusion's target")
+        if len(tips) > 1:
+            raise InclusionTargetRefused(
+                f"{target}: the inclusion's target is divergent", tips=tuple(tip.node.uid for tip in tips)
+            )
+        tip = next(iter(tips))
+        if tip.node.kind not in VIEW_KINDS or tip.node.kind == "project":
+            raise InclusionTargetRefused(f"{target}: resolves to a {tip.node.kind}, not a shared view")
+        return inclusion_address(project, target)
+
+    @staticmethod
+    def _require_fixed_target(
+        address: CoordinationAddress, content: Mapping[str, object], predecessors: Sequence[CoordinationRevision]
+    ) -> None:
+        """Every revision and repair carries the target the pair was minted with; the address
+        is recomputed from the bytes, so the target need not resolve."""
+        target = CoordinationAddress.parse(cast(str, content["target"]))
+        if inclusion_address(CoordinationAddress(address.root), target) != address:
+            raise InclusionTargetRefused(f"{address}: is not the inclusion address of {target}")
+        moved = sorted(revision.node.uid for revision in predecessors if inclusion_target(revision) != target)
+        if moved:
+            raise InclusionTargetRefused(f"{address}: an inclusion's target is fixed; {moved} name another")
 
     def _resolve_coordination_project(self, project: CoordinationAddress) -> Node:
         assert self._coordination_resolver is not None
@@ -3281,17 +3512,22 @@ class CorpusWriter:
         if isinstance(resolved_project, CoordinationRefused):
             raise ProjectNotResolvable(f"{project}: project is divergent", tips=resolved_project.tips)
         if resolved_project.kind != "project":
-            raise ProjectNotResolvable(f"{project}: address does not resolve to a project")
+            raise ProjectNotResolvable(f"{project}: resolves to a {resolved_project.kind}, not a project")
         return resolved_project
 
-    def _validated_coordination_content(self, kind: str, content: Mapping[str, object]) -> dict[str, object]:
-        if kind in stored.WORLD_KINDS:
-            raise CoordinationKindUnsupported(f"{kind!r} is a world kind, not a coordination kind")
+    def _coordination_write_profile(self) -> ProfileSpec:
+        """The destination root's own compiled pin: it chooses the admitted address family."""
         if self._coordination_resolver is None:
             raise CoordinationUnavailable("the writer has no coordination resolver")
         profile = self._coordination_resolver.profile(self._corpus.store.root)
         if profile is None:
             raise CoordinationUnavailable("the writer's destination is not mounted for coordination")
+        return profile
+
+    def _validated_coordination_content(self, kind: str, content: Mapping[str, object]) -> dict[str, object]:
+        if kind in stored.WORLD_KINDS:
+            raise CoordinationKindUnsupported(f"{kind!r} is a world kind, not a coordination kind")
+        profile = self._coordination_write_profile()
         kind_spec = profile.coordination_kinds.get(kind)
         if kind_spec is None:
             raise ValidationRefused(f"{kind!r} is not declared by the mounted coordination contract")
@@ -3336,6 +3572,15 @@ class CorpusWriter:
             if len(addresses) != len(set(addresses)):
                 raise ValidationRefused("note about must not repeat an address")
             validated["about"] = sorted(addresses)
+        if kind == INCLUSION_KIND:
+            try:
+                target = CoordinationAddress.parse(validated["target"])  # type: ignore[arg-type]
+            except (TypeError, ValueError) as caught:
+                raise ValidationRefused("an inclusion target is a canonical coordination address") from caught
+            if target.local is not None or target.revision is not None:
+                raise ValidationRefused("an inclusion target is an unpinned owner-free root address")
+            if validated["status"] not in INCLUSION_STATUSES:
+                raise ValidationRefused(f"an inclusion status is one of {', '.join(INCLUSION_STATUSES)}")
         if "query" in validated:
             try:
                 query = self._coordination_query(validated, profile, kind_spec.query_versions)
@@ -3363,15 +3608,19 @@ class CorpusWriter:
         content: Mapping[str, object],
         *,
         predecessors: Sequence[Node],
+        shared_view_kinds: frozenset[str],
     ) -> Node:
         node_id = (
-            f"{kind}:{address.project}.{revision}"
+            f"{kind}:{address.root}.{revision}"
             if address.local is None
-            else f"{kind}:{address.project}.{address.local}.{revision}"
+            else f"{kind}:{address.root}.{address.local}.{revision}"
         )
+        if kind in shared_view_kinds:
+            identity: dict[str, str] = {"view_id": address.root}
+        else:
+            identity = {"project": address.root, **({} if address.local is None else {"local": address.local})}
         facet = {
-            "project": address.project,
-            **({} if address.local is None else {"local": address.local}),
+            **identity,
             **{name: value for name, value in content.items() if name not in {"name", "body"}},
         }
         node = Node(
@@ -3386,7 +3635,7 @@ class CorpusWriter:
                 for node in sorted(predecessors, key=lambda node: node.id)
             ],
         )
-        coordination_revision(node)
+        coordination_revision(node, shared_view_kinds=shared_view_kinds)
         return node
 
     def adopt_manifest(self, *, profile: CorpusPins) -> CorpusManifest:

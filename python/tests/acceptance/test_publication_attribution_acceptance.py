@@ -118,7 +118,7 @@ def context_at(s, world, *, version=3, query=KINDS):
         written=written,
         writer=open_corpus(written, authority=AUTHORITY, profile=profile, coordination_resolver=resolver),
         resolver=resolver,
-        view=coordination_revision(project).address,
+        view=coordination_revision(project, shared_view_kinds=()).address,
         profile=profile,
         world=open_world(world.config, authority=AUTHORITY),
         setup_world=world,
@@ -161,7 +161,7 @@ def resume(context, token):
     )
 
 
-def carry_setup(s, *, own=()):
+def carry_setup(s, *, own=(), version=3):
     a = run(s)
     assert type(a) is Published
     root, observers = publication_copy(s, s, a)
@@ -175,7 +175,7 @@ def carry_setup(s, *, own=()):
     if own_writer is not None:
         world.admit(own_writer.root, provenance=Fresh())
     build(world)
-    b = context_at(s, world)
+    b = context_at(s, world, version=version)
     carried = tuple(sorted(node.id for node in ReadView.opened_at(root).iter_stored() if node.kind != MARKER_KIND))
     expected = [[ref, a.corpus_id, a.marker] for ref in carried]
     return a, root, b, expected, own_writer
@@ -220,7 +220,10 @@ def test_first_carry_durably(source):
     assert carrier.exists()
 
 
-def test_forwarding_without_origin_durably(source):
+@pytest.mark.parametrize("version", [3, 4])
+def test_forwarding_without_origin_durably(source, version):
+    """C (under `version`) selects records B's v3 publication holds: at v4 the written
+    root still supplies the destination's coordination pin under the v3 attribution rule."""
     own = stored.dataset_node(title="b-owned", resources=pinned())
     a, _, b, expected, _ = carry_setup(source, own=(own,))
     b_outcome = publish(b)
@@ -230,13 +233,23 @@ def test_forwarding_without_origin_durably(source):
     world = world_at(source, (root,))
     admit_publication(world, root, observers)
     build(world)
-    c = context_at(source, world)
+    assert load_manifest(root).profile.domains["coordination"] == pins_for(V3).domains["coordination"]
+    c = context_at(source, world, version=version)
     outcome = publish(c)
     assert type(outcome) is Published
     wanted = sorted([*expected, [own.id, b_outcome.corpus_id, b_outcome.marker]])
     assert entries_at(c.dest / outcome.corpus_id) == wanted
     assert any(row[1] == a.corpus_id for row in wanted)
     assert {r.corpus_id for r in world.registry().admissions} == {b_outcome.corpus_id}
+    # the destination arrives in a fresh world under the written root's exact pin
+    arrived, observers = publication_copy(source, c, outcome)
+    fresh = world_at(source, (arrived,))
+    admitted, _ = admit_publication(fresh, arrived, observers)
+    assert admitted.corpus_id == outcome.corpus_id
+    assert load_manifest(arrived).profile.domains["coordination"] == pins_for(c.profile).domains["coordination"]
+    assert entries_at(arrived) == wanted and marker_consistent(marker_at(arrived))
+    published = {node.kind for node in ReadView.opened_at(arrived).iter_stored()}
+    assert published - set(stored.WORLD_KINDS) == {MARKER_KIND}  # no coordination trail or inclusion
 
 
 def test_two_carriers_and_selection_durably(source):
@@ -304,7 +317,7 @@ def markerless_replica(source, *, profile=BASE, nodes=None):
     return SimpleNamespace(cid=cid, root=copy, original=original, world=world, nodes=nodes, profile=profile)
 
 
-@pytest.mark.parametrize("version", [2, 3])
+@pytest.mark.parametrize("version", [2, 3, 4])
 def test_markerless_replica_durably(source, version):
     replica = markerless_replica(source)
     cid, world, node = replica.cid, replica.world, replica.nodes[0]
@@ -320,7 +333,7 @@ def test_markerless_replica_durably(source, version):
         publish(context)
     assert refused.value.reason == ("attribution-contract-unpinned" if version == 2 else "attribution-source-invalid")
     assert refused.value.corpus_ids == (cid,)
-    if version == 3:
+    if version != 2:
         assert refused.value.field == "marker-absent"
     assert (chain_tip(context), _ops_tree(context)) == before
 
@@ -364,8 +377,9 @@ def test_retirement_after_capture_durably(source, monkeypatch, scenario):
         assert observed == (["retired"] if scenario == "retired" else [])
 
 
-def test_local_retry_frozen_durably(source, monkeypatch):
-    _, carrier, b, expected, _ = carry_setup(source)
+@pytest.mark.parametrize("version", [3, 4])
+def test_local_retry_frozen_durably(source, monkeypatch, version):
+    _, carrier, b, expected, _ = carry_setup(source, version=version)
     stage = CorpusWriter._stage_record
 
     def partial(writer, text):
@@ -497,3 +511,25 @@ def test_remote_export_origin_tamper_durably(source, monkeypatch):
     (report,) = _publish_reports(b, token)
     assert report["entries"][-1]["outcome"]["reason"] == "export-damaged"
     assert b.transport.pushes == 0 and _binding_files(b) == []
+
+
+def test_an_owner_free_shared_view_is_never_a_publication_subject_durably(source):
+    from coordination_fixtures import content_for as content
+
+    _, held, _ = source.corpus(nodes=(stored.dataset_node(title="shared-subject", resources=pinned()),))
+    world = world_at(source, (held,))
+    world.admit(held, provenance=Fresh())
+    build(world)
+    context = context_at(source, world, version=4)
+    setup = open_corpus(
+        context.written, authority=SETUP, profile=context.profile, coordination_resolver=context.resolver
+    )
+    question = setup.mint_coordination("question", content=content("question", query=KINDS))
+    context.view = coordination_revision(
+        question, shared_view_kinds=context.profile.coordination_shared_view_kinds
+    ).address
+    before = chain_tip(context), _ops_tree(context)
+    with pytest.raises(PublicationRefused) as refused:
+        publish(context)
+    assert refused.value.reason == "view-shared" and refused.value.field == "question"
+    assert (chain_tip(context), _ops_tree(context)) == before

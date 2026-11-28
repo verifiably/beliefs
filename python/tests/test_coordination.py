@@ -49,7 +49,7 @@ def test_coordination_addresses_refuse_noncanonical_text(wire):
 def test_coordination_addresses_are_frozen():
     address = CoordinationAddress(HEX_A)
     with pytest.raises(FrozenInstanceError):
-        address.project = HEX_B  # pyright: ignore[reportAttributeAccessIssue]
+        address.root = HEX_B  # pyright: ignore[reportAttributeAccessIssue]
 
 
 def test_the_resolver_refusal_vocabulary_is_closed_and_tips_are_canonical():
@@ -99,7 +99,7 @@ def test_the_world_inventory_is_exactly_the_twenty_one_banked_kinds():
 def test_a_stored_coordination_revision_decodes_its_address_and_predecessors():
     predecessor = raw_coordination_node("project", HEX_A, HEX_B)
     node = raw_coordination_node("project", HEX_A, HEX_C, supersedes=(predecessor.id,))
-    revision = coordination_revision(node)
+    revision = coordination_revision(node, shared_view_kinds=())
     assert revision.node == node
     assert revision.address == CoordinationAddress(HEX_A)
     assert revision.predecessors == (predecessor.id,)
@@ -108,6 +108,61 @@ def test_a_stored_coordination_revision_decodes_its_address_and_predecessors():
 def test_the_stored_coordination_envelope_is_strict():
     node = raw_coordination_node("project", HEX_A, HEX_C)
     node.facets["extra"] = {}
-    assert coordination_facet_malformed(node)
+    assert coordination_facet_malformed(node, shared_view_kinds=())
     with pytest.raises(MalformedRecord):
-        coordination_revision(node)
+        coordination_revision(node, shared_view_kinds=())
+
+
+# --- pin-aware decoding (coordination v4) ---------------------------------------
+
+V4_SHARED = frozenset({"question", "hypothesis", "topic", "theme"})
+
+
+def test_a_shared_view_decodes_at_its_owner_free_root_under_a_v4_pin():
+    node = raw_coordination_node("question", HEX_A, HEX_C, shared=True)
+    revision = coordination_revision(node, shared_view_kinds=V4_SHARED)
+    assert revision.address == CoordinationAddress(HEX_A)
+    assert revision.address.root == HEX_A and revision.address.local is None
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "v4-shape-under-v3",
+        "owner-fields-on-shared",
+        "scoped-under-v4",
+        "scoped-without-local",
+        "project-with-local",
+        "view-id-on-scoped",
+        "id-mismatch",
+    ],
+)
+def test_each_holding_pin_admits_only_its_own_shape(case):
+    shared = V4_SHARED
+    if case == "v4-shape-under-v3":
+        node, shared = raw_coordination_node("question", HEX_A, HEX_C, shared=True), frozenset()
+    elif case == "owner-fields-on-shared":
+        node = raw_coordination_node("question", HEX_A, HEX_C, shared=True)
+        node.facets[stored.COORDINATION_FACET]["project"] = HEX_B
+    elif case == "scoped-under-v4":
+        node = raw_coordination_node("question", HEX_A, HEX_C, local=HEX_B)
+    elif case == "scoped-without-local":
+        node, shared = raw_coordination_node("task", HEX_A, HEX_C), frozenset()
+    elif case == "project-with-local":
+        node, shared = raw_coordination_node("project", HEX_A, HEX_C, local=HEX_B), frozenset()
+    elif case == "view-id-on-scoped":
+        node, shared = raw_coordination_node("task", HEX_A, HEX_C, local=HEX_B), frozenset()
+        node.facets[stored.COORDINATION_FACET]["view_id"] = HEX_A
+    else:
+        node = raw_coordination_node("question", HEX_A, HEX_C, shared=True)
+        node.id = f"question:{HEX_B}.{HEX_C}"
+    assert coordination_facet_malformed(node, shared_view_kinds=shared)
+    with pytest.raises(MalformedRecord):
+        coordination_revision(node, shared_view_kinds=shared)
+
+
+def test_a_coordination_reference_is_told_apart_from_a_world_reference_by_form():
+    assert CoordinationAddress.parse(f"coord:{HEX_A}").root == HEX_A
+    for world in (f"question:{HEX_A}.{HEX_C}", f"dataset:{HEX_A}"):
+        with pytest.raises(ValueError):
+            CoordinationAddress.parse(world)

@@ -119,7 +119,7 @@ def mounted(work_directory, base_contract, monkeypatch, ids: tuple[str, ...]) ->
             resolver=resolver,
             writers=writers,
             profile=profile,
-            view=coordination_revision(project).address,
+            view=coordination_revision(project, shared_view_kinds=()).address,
         )
     finally:
         for root in roots:
@@ -490,7 +490,7 @@ def test_version_and_door_refusals_durably(work_directory, base_contract, pair):
             _open_publication(
                 writer,
                 resolver,
-                view=coordination_revision(project).address,
+                view=coordination_revision(project, shared_view_kinds=()).address,
                 destination=LOCAL,
                 clock=Clock(),
                 seam=moment_seam(),

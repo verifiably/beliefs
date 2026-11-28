@@ -120,8 +120,41 @@ def durable_coordination_roots(work_directory, base_contract):
 
 
 @pytest.fixture()
+def durable_mixed_coordination_roots(work_directory, base_contract):
+    """One durable root pinning coordination v3 and one pinning v4, each with its own profile."""
+    from coordination_fixtures import coordination_profile, pins_for
+
+    profiles = {version: coordination_profile(base_contract, version=version) for version in (3, 4)}
+    roots = {
+        version: work_directory / f"coordination-{os.getpid()}-{next(_counter)}-v{version}" for version in profiles
+    }
+    try:
+        for version, root in roots.items():
+            init_corpus_root(root, authority=FULL)
+            open_corpus(root, authority=FULL, profile=profiles[version]).adopt_manifest(
+                profile=pins_for(profiles[version])
+            )
+        yield roots, profiles
+    finally:
+        for root in roots.values():
+            shutil.rmtree(root, ignore_errors=True)
+            shutil.rmtree(metadata_root_for(root), ignore_errors=True)
+
+
+@pytest.fixture()
+def durable_v4_coordination_world(work_directory, durable_mixed_coordination_roots):
+    """A world admitting one durable corpus pinning coordination v4."""
+    roots, profiles = durable_mixed_coordination_roots
+    yield from _coordination_world(work_directory, roots[4], profiles[4])
+
+
+@pytest.fixture()
 def durable_coordination_world(work_directory, durable_coordination_roots):
     (corpus_root, _), profile = durable_coordination_roots
+    yield from _coordination_world(work_directory, corpus_root, profile)
+
+
+def _coordination_world(work_directory, corpus_root, profile):
     world_root = work_directory / f"coordination-world-{os.getpid()}-{next(_counter)}"
     config = WorldConfig(world_root, "e" * 32, (corpus_root,))
     try:

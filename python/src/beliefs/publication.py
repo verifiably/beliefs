@@ -12,8 +12,8 @@ from nodes.core.ids import NodeId
 from nodes.core.node import Node
 
 from beliefs import stored
-from beliefs.coordination import CoordinationAddress, coordination_revision
-from beliefs.errors import MalformedRecord
+from beliefs.coordination import CoordinationAddress, publication_revision
+from beliefs.errors import MalformedRecord, PublicationRefused
 from beliefs.identity import v1
 from beliefs.intents.publish import Destination, PublishIntent
 
@@ -28,6 +28,7 @@ __all__ = [
     "marker_record",
     "marker_uid",
     "publication_content_malformed",
+    "require_publishable_view",
 ]
 
 BINDING_KIND = "publication-binding"
@@ -60,8 +61,8 @@ def _address(domain: str, view: CoordinationAddress, destination: Destination) -
     if type(view) is not CoordinationAddress or type(destination) is not Destination:
         raise MalformedRecord("an address derives from a CoordinationAddress and a Destination")
     unpinned = view.unpinned()
-    local = v1.digest(domain, [unpinned.project, unpinned.local or "", destination.projection()])[:32]
-    return CoordinationAddress(unpinned.project, local)
+    local = v1.digest(domain, [unpinned.root, unpinned.local or "", destination.projection()])[:32]
+    return CoordinationAddress(unpinned.root, local)
 
 
 def binding_address(view: CoordinationAddress, destination: Destination) -> CoordinationAddress:
@@ -93,7 +94,7 @@ def _node(
     # `_coordination_node` reads only each predecessor's id, to build its supersedes edge
     predecessor_nodes = tuple(
         Node(
-            id=f"{kind}:{address.project}.{address.local}.{tip}",
+            id=f"{kind}:{address.root}.{address.local}.{tip}",
             uid=tip,
             kind=kind,
             title=kind,
@@ -103,7 +104,9 @@ def _node(
         )
         for tip in predecessors
     )
-    return CorpusWriter._coordination_node(kind, address, uid, content, predecessors=predecessor_nodes)
+    return CorpusWriter._coordination_node(
+        kind, address, uid, content, predecessors=predecessor_nodes, shared_view_kinds=frozenset()
+    )
 
 
 def binding_record(intent: PublishIntent, *, corpus_id: str, marker: str, artifact: str) -> Node:
@@ -205,18 +208,21 @@ def _attributions_malformed(value: object, selection: tuple[str, ...]) -> bool:
 
 
 def _marker_release_malformed(node: Node, coordination_pin: str | None) -> bool:
-    """A shape-validated marker is authorized only by its exact release pin."""
+    """A shape-validated marker is authorized only by an exact release pin: an attributed
+    marker by v3 or v4 (which inherits the v3 rule), an unattributed one by v2."""
     from beliefs.profile import shipped_coordination
 
     carried = "attributions" in node.facets[stored.COORDINATION_FACET]["published_from"]
-    expected = "coordination:" + shipped_coordination(3 if carried else 2).content_identity
-    return coordination_pin != expected
+    expected = {
+        "coordination:" + shipped_coordination(version).content_identity for version in ((3, 4) if carried else (2,))
+    }
+    return coordination_pin not in expected
 
 
 def publication_content_malformed(node: Node) -> bool:
     """The closed per-kind rule beside `_validated_coordination_content`."""
     try:
-        revision = coordination_revision(node)
+        revision = publication_revision(node)
     except MalformedRecord:
         return True
     facet = node.facets[stored.COORDINATION_FACET]
@@ -291,6 +297,14 @@ def marker_consistent(node: Node) -> bool:
     uid = marker_uid(facet["event_token"])
     return (
         node.uid == uid
-        and coordination_revision(node).address == address
-        and node.id == f"{MARKER_KIND}:{address.project}.{address.local}.{uid}"
+        and publication_revision(node).address == address
+        and node.id == f"{MARKER_KIND}:{address.root}.{address.local}.{uid}"
     )
+
+
+def require_publishable_view(view: CoordinationAddress, resolved: Node) -> None:
+    """A publication's subject is a project or a view at an address a historical publish door
+    already admits. An owner-free shared view (a root address held by a kind other than
+    `project`) is never one: science publishes projects, and the shared trail stays unpublished."""
+    if view.local is None and resolved.kind != "project":
+        raise PublicationRefused("view-shared", refs=(str(view.unpinned()),), field=resolved.kind)

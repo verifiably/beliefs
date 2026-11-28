@@ -85,6 +85,50 @@ The prose kinds, `interpretation`, `discussion` and `story`, carry only an optio
 View and coordination kinds (`project`, `task` and others) come from the coordination
 contract; see [contracts.md](contracts.md#coordination-contract).
 
+### Coordination identity
+
+A coordination record is one revision of an address
+`coord:<root>[/<local>][@<revision>]`; every part is 32 lowercase hexadecimal digits.
+A revision with uid `R` is stored as node `<kind>:<root>.R` or
+`<kind>:<root>.<local>.R`, and its `supersedes` edges name the revisions it replaces
+at the same address. The holding corpus's coordination pin decides which identity
+fields a stored revision carries:
+
+| Kind and holding pin | Address | Identity fields in the coordination facet |
+|---|---|---|
+| `project`, any pin | `coord:P` | `project: P` |
+| `question`, `hypothesis`, `topic`, `theme` under v4 | `coord:V` | `view_id: V` |
+| the same four kinds under v1–v3 | `coord:P/L` | `project: P`, `local: L` |
+| every other kind, `inclusion` included | `coord:P/L` | `project: P`, `local: L` |
+
+A revision carrying any other combination is malformed under its holder's pin, as is a
+v4 shape copied into a corpus pinning v1–v3. The resolver diagnoses such a record
+(`CoordinationHistoryMalformed`, naming the holder and the record) for every read
+that needs the history it damages: the address its id and its `supersedes` edges
+name, or, when neither names one, the inventory of its kind. It never skips one,
+since skipping a malformed successor would make its predecessor look standing.
+Revisions of different kinds at one address, and unequal copies of one uid, are
+diagnosed the same way. Addresses share one namespace across kinds: a genesis refuses
+an address the mounted history already holds (`CoordinationAddressOccupied`), and a
+root address is held by anything stored under that root.
+
+An `inclusion` is a project's explicit placement of an owner-free view. Its local id
+is derived, never drawn: the first 32 hexadecimal digits of
+`v1.digest("science.inclusion-address.v1", [str(P), str(V)])` for the canonical
+unpinned project and view addresses (`coordination.inclusion_address`). Its `target`
+is `str(V)` and its `status` is `included` or `withdrawn`. A stored inclusion is read
+from its bytes alone: its address must derive from its owner and target, and the
+target is never looked up, so an inclusion stays readable and withdrawable after its
+view is no longer mounted. Revisions at one pair address that name different targets
+are a conflicting identity.
+
+These invariants restate the coordination guarantees for v4. W11: a coordination
+reference (`coord:…`) and a world address are told apart by form. W12: a reference to
+a shared view binds `V` and an optional revision; a reference to a scoped record binds
+`(P, L)` and an optional revision; neither follows a name, a session's selection or a
+project rename. W18: coordination writes enter no world index and move no belief
+input digest; a corpus state digest still changes.
+
 ## Relations
 
 A relation is a `(source, predicate, target)` triple. The base contract declares

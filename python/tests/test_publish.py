@@ -407,7 +407,7 @@ def test_profile_disagrees_follows_the_preview(tmp_path, monkeypatch, writer_ver
             s.writer,
             cast(Any, SimpleNamespace(mounted=lambda: (s.writer.root,), resolve=lambda address: project)),
             cast(Any, s.world),
-            view=coordination_revision(project).address,
+            view=coordination_revision(project, shared_view_kinds=()).address,
             destination=Destination.local(str(tmp_path / "dest")),
             operations_root=s.ops,
             staging_profile=staging,

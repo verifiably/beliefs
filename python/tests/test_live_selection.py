@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from coordination_fixtures import raw_coordination_node
@@ -182,3 +183,303 @@ class TestLiveMapHolders:
         with pytest.raises(AddressMapConflict) as caught:
             evaluate_live_query(world, DATASETS)
         assert caught.value.finding.code == "duplicate-location"
+
+
+# --- one bound read: mounted coordination history and live evidence (beliefs-2cb65d) ---
+
+
+GAMMA = "c" * 32
+V, W_, X = "5" * 32, "6" * 32, "7" * 32
+R1, R2, R3, R4 = "8" * 32, "9" * 32, "a1" * 16, "b1" * 16
+KINDS = ("project", "question", "inclusion")
+
+
+def _v4():
+    from coordination_fixtures import coordination_profile
+
+    return coordination_profile(None, version=4)
+
+
+def _root(tmp_path, name, corpus_id, nodes=()):
+    from nodes.core.corpus import Corpus
+    from profiles import pins_for
+
+    root = tmp_path / name
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "corpus.yaml").write_bytes(registry.manifest_bytes(registry.CorpusManifest(2, corpus_id, pins_for(_v4()))))
+    handle = Corpus(root)
+    for node in nodes:
+        handle.add(node)
+    return root
+
+
+def _view(uid, address, *, kind="question", supersedes=(), clauses=None, project=False, **extra):
+    q = {"version": "science.view-query.v1", "clauses": [] if clauses is None else [{"all": c} for c in clauses]}
+    return raw_coordination_node(
+        kind, address, uid, supersedes=supersedes, shared=not project and kind != "project", query=q, **extra
+    )
+
+
+def _setup(tmp_path, *, gamma=()):
+    """ALPHA holds d-a and project P selecting datasets; BETA holds d-b and question V
+    selecting d-a; GAMMA, mounted but never admitted, holds whatever `gamma` says."""
+    alpha = _root(
+        tmp_path,
+        "alpha",
+        ALPHA,
+        (*datasets("d-a"), _view(R1, PROJECT, kind="project", clauses=[[{"kinds": ["dataset"]}]])),
+    )
+    beta = _root(
+        tmp_path, "beta", BETA, (*datasets("d-b"), _view(R2, V, clauses=[[{"addresses": [dataset_ref("d-a")]}]]))
+    )
+    gamma_root = _root(tmp_path, "gamma", GAMMA, gamma)
+    world = world_over(tmp_path, {ALPHA: alpha, BETA: beta})
+    mounts = {alpha: _v4(), beta: _v4(), gamma_root: _v4()}
+    return world, mounts, {ALPHA: alpha, BETA: beta, GAMMA: gamma_root}
+
+
+class TestCoordinationCapture:
+    def test_one_capture_holds_every_standing_tip_and_evaluates_each_query(self, tmp_path):
+        from beliefs.coordination import CoordinationAddress
+        from beliefs.world.live import TipSelection, capture_coordination
+
+        world, mounts, roots = _setup(tmp_path)
+        capture = capture_coordination(world, mounts, KINDS)
+        assert capture.addresses("question") == (CoordinationAddress(V),)
+        assert capture.addresses("project") == (CoordinationAddress(PROJECT),)
+        (tip,) = capture.tips(CoordinationAddress(V))
+        assert tip.node.uid == R2
+        assert capture.evaluate(R2) == TipSelection(R2, (dataset_ref("d-a"),))
+        assert capture.evaluate(R1) == TipSelection(R1, tuple(sorted((dataset_ref("d-a"), dataset_ref("d-b")))))
+        states = {corpus_id: registry.corpus_state_identity(root) for corpus_id, root in roots.items()}
+        assert capture.stamp.world_id == WORLD
+        assert capture.stamp.mounted == tuple(sorted(states.items()))
+        assert capture.stamp.live == tuple(sorted((c, s) for c, s in states.items() if c != GAMMA))
+        assert capture.stamp.absent == () and capture.complete
+
+    def test_each_physical_root_is_visited_once_and_queries_add_no_visit(self, tmp_path, monkeypatch):
+        """A visit is one operation-lock hold; evaluating tips opens nothing."""
+        from beliefs.corpus import ReadView
+        from beliefs.world import live
+
+        world, mounts, roots = _setup(tmp_path)
+        holds: list = []
+        lock_for = live._operation_lock_for
+
+        def counted(root):
+            holds.append(Path(root).resolve())
+            return lock_for(root)
+
+        monkeypatch.setattr(live, "_operation_lock_for", counted)
+        capture = live.capture_coordination(world, mounts, KINDS)
+        assert sorted(holds) == sorted(root.resolve() for root in roots.values())
+        opened: list = []
+        original = ReadView.opened_at.__func__
+        monkeypatch.setattr(
+            ReadView,
+            "opened_at",
+            classmethod(lambda cls, root, *a, **k: opened.append(root) or original(cls, root, *a, **k)),
+        )
+        holds.clear()
+        for _ in range(3):
+            capture.evaluate(R1)
+            capture.evaluate(R2)
+        assert holds == [] and opened == []
+
+    def test_a_later_write_and_a_caller_mutation_leave_the_capture_unchanged(self, tmp_path):
+        from beliefs.coordination import CoordinationAddress
+        from beliefs.world.live import capture_coordination
+
+        world, mounts, roots = _setup(tmp_path)
+        capture = capture_coordination(world, mounts, KINDS)
+        first = (capture.stamp, capture.tips(CoordinationAddress(V)), capture.evaluate(R2))
+        raw_write(roots[BETA], _view(R3, V, supersedes=(f"question:{V}.{R2}",), clauses=[[{"kinds": ["dataset"]}]]))
+        raw_write(roots[ALPHA], *datasets("d-late"))
+        capture.tips(CoordinationAddress(V))[0].node.title = "mutated"
+        assert (capture.stamp, capture.tips(CoordinationAddress(V)), capture.evaluate(R2)) == first
+        later = capture_coordination(world, mounts, KINDS)
+        assert later.stamp != capture.stamp and [t.node.uid for t in later.tips(CoordinationAddress(V))] == [R3]
+
+    def test_a_change_inside_a_hold_refuses_the_whole_read(self, tmp_path, monkeypatch):
+        from beliefs.errors import CaptureDrift
+        from beliefs.world import live
+
+        world, mounts, _roots = _setup(tmp_path)
+        counter = iter(range(10_000))
+        monkeypatch.setattr(live.registry, "corpus_state_identity", lambda _root: f"{next(counter):064x}")
+        with pytest.raises(CaptureDrift):
+            live.capture_coordination(world, mounts, KINDS)
+
+    def test_an_ambiguous_carrier_refuses_the_whole_read(self, tmp_path):
+        from beliefs.world.live import capture_coordination
+
+        world, mounts, _roots = _setup(tmp_path)
+        duplicate = tmp_path / "dup-alpha"
+        write_manifest(duplicate, ALPHA)
+        world.config = replace(world.config, corpus_roots=(*world.config.corpus_roots, duplicate))
+        with pytest.raises(ResolutionRefused, match="more than one configured carrier"):
+            capture_coordination(world, mounts, KINDS)
+
+    @pytest.mark.parametrize("damage", ["identity", "predecessor", "pair", "kind"])
+    def test_a_damaged_history_refuses_the_whole_read_naming_holder_and_record(self, tmp_path, monkeypatch, damage):
+        from beliefs import coordination
+        from beliefs.errors import CoordinationHistoryMalformed
+        from beliefs.world.live import capture_coordination
+
+        if damage == "identity":
+            bad = _view(R3, V, supersedes=(f"question:{V}.{R2}",))
+            bad.facets[stored.COORDINATION_FACET]["project"] = PROJECT
+            gamma = (bad,)
+        elif damage == "predecessor":
+            bad = _view(R3, V)
+            bad.relations = [replace_relation(bad, f"question:{X}.{R2}")]
+            gamma = (bad,)
+        elif damage == "pair":
+            monkeypatch.setattr(coordination, "_pair_local", lambda project, target: X)
+            first = raw_coordination_node("inclusion", PROJECT, R3, local=X, target=f"coord:{V}", status="included")
+            bad = raw_coordination_node("inclusion", PROJECT, R4, local=X, target=f"coord:{W_}", status="included")
+            gamma = (first, bad)
+        else:
+            bad = _view(R3, PROJECT)
+            gamma = (bad,)
+        world, mounts, roots = _setup(tmp_path, gamma=gamma)
+        with pytest.raises(CoordinationHistoryMalformed) as caught:
+            capture_coordination(world, mounts, KINDS)
+        assert caught.value.holder in {roots[GAMMA].resolve(), roots[ALPHA].resolve()}
+        assert caught.value.record in {node.id for node in gamma}
+
+    def test_a_refused_tip_leaves_its_siblings_answering(self, tmp_path):
+        from beliefs.world.live import TipRefused, TipSelection, capture_coordination
+
+        malformed = _view(R3, W_)
+        malformed.facets[stored.COORDINATION_FACET]["query"] = {"version": "science.view-query.v1", "clauses": "x"}
+        unknown = _view(R4, X, clauses=[[{"addresses": ["dataset:not-held"]}]])
+        world, mounts, _roots = _setup(tmp_path, gamma=(malformed, unknown))
+        capture = capture_coordination(world, mounts, KINDS)
+        assert capture.evaluate(R3) == TipRefused(R3, "query-malformed", ())
+        refused = capture.evaluate(R4)
+        assert type(refused) is TipRefused and refused.reason == "address-unknown"
+        assert refused.refs == ("dataset:not-held",)
+        assert type(capture.evaluate(R2)) is TipSelection
+
+    def test_an_absent_live_corpus_is_named_and_makes_the_capture_incomplete(self, tmp_path):
+        from beliefs.world.live import capture_coordination
+
+        world, mounts, roots = _setup(tmp_path)
+        world.config = replace(world.config, corpus_roots=(roots[ALPHA],))
+        del mounts[roots[BETA]]
+        capture = capture_coordination(world, mounts, KINDS)
+        assert capture.stamp.absent == (BETA,) and not capture.complete
+        assert [corpus_id for corpus_id, _ in capture.stamp.live] == [ALPHA]
+        assert _selected(capture.evaluate(R1)) == (dataset_ref("d-a"),)
+
+    def test_a_tip_change_on_a_coordination_only_root_moves_only_the_mounted_vector(self, tmp_path):
+        from beliefs.world.live import capture_coordination
+
+        world, mounts, roots = _setup(tmp_path, gamma=(_view(R3, W_),))
+        before = capture_coordination(world, mounts, KINDS).stamp
+        raw_write(roots[GAMMA], _view(R4, W_, supersedes=(f"question:{W_}.{R3}",)))
+        after = capture_coordination(world, mounts, KINDS).stamp
+        assert before.live == after.live and dict(before.mounted)[GAMMA] != dict(after.mounted)[GAMMA]
+
+    def test_retirement_keeps_history_and_drops_evidence_until_the_root_is_unmounted(self, tmp_path):
+        from beliefs.coordination import CoordinationAddress
+        from beliefs.world.live import capture_coordination
+
+        world, mounts, roots = _setup(tmp_path)
+        before = capture_coordination(world, mounts, KINDS)
+        world.retire(BETA)
+        retired = capture_coordination(world, mounts, KINDS)
+        assert [t.node.uid for t in retired.tips(CoordinationAddress(V))] == [R2]
+        assert BETA in dict(retired.stamp.mounted) and BETA not in dict(retired.stamp.live)
+        assert retired.stamp != before.stamp and retired.complete
+        assert _selected(retired.evaluate(R1)) == (dataset_ref("d-a"),)  # d-b held only by the retired root
+        del mounts[roots[BETA]]
+        unmounted = capture_coordination(world, mounts, KINDS)
+        assert unmounted.tips(CoordinationAddress(V)) == () and unmounted.addresses("question") == ()
+
+    def test_equal_copies_deduplicate_across_mounts_and_unequal_ones_refuse(self, tmp_path):
+        from beliefs.coordination import CoordinationAddress
+        from beliefs.errors import CoordinationHistoryMalformed
+        from beliefs.world.live import capture_coordination
+
+        copy = _view(R2, V, clauses=[[{"addresses": [dataset_ref("d-a")]}]])
+        world, mounts, _roots = _setup(tmp_path, gamma=(copy,))
+        assert [t.node.uid for t in capture_coordination(world, mounts, KINDS).tips(CoordinationAddress(V))] == [R2]
+        changed = copy.model_copy(deep=True)
+        changed.title = "changed"
+        world, mounts, _roots = _setup(tmp_path / "unequal", gamma=(changed,))
+        with pytest.raises(CoordinationHistoryMalformed, match="unequal"):
+            capture_coordination(world, mounts, KINDS)
+
+    def test_an_equal_coordination_copy_on_two_live_carriers_still_refuses(self, tmp_path):
+        from beliefs.world.live import capture_coordination
+
+        world, mounts, roots = _setup(tmp_path)
+        raw_write(roots[ALPHA], _view(R2, V, clauses=[[{"addresses": [dataset_ref("d-a")]}]]))
+        with pytest.raises(ResolutionRefused, match="uid"):
+            capture_coordination(world, mounts, KINDS)
+
+    def test_an_unadmitted_mount_supplies_history_but_never_world_records(self, tmp_path):
+        """A known kind's only record held by a never-admitted mount: the view is in the
+        history, the kind query excludes the record, and the stamp lists the corpus only
+        as mounted. The empty query selects nothing over complete and incomplete coverage."""
+        from beliefs.coordination import CoordinationAddress
+        from beliefs.world.live import TipSelection, capture_coordination
+
+        (only,) = (
+            stored.governed_node("source", "g-only", "g-only", {"source": {"identifiers": {"doi": "10.1/x"}}}, ()),
+        )
+        world, mounts, roots = _setup(
+            tmp_path, gamma=(only, _view(R3, W_, clauses=[[{"kinds": ["source"]}]]), _view(R4, X))
+        )
+        capture = capture_coordination(world, mounts, KINDS)
+        assert CoordinationAddress(W_) in capture.addresses("question")
+        assert capture.evaluate(R3) == TipSelection(R3, ())
+        assert GAMMA in dict(capture.stamp.mounted) and GAMMA not in dict(capture.stamp.live)
+        assert capture.evaluate(R4) == TipSelection(R4, ()) and capture.complete
+        world.config = replace(world.config, corpus_roots=(roots[ALPHA],))
+        del mounts[roots[BETA]]
+        partial = capture_coordination(world, mounts, KINDS)
+        assert partial.evaluate(R4) == TipSelection(R4, ()) and not partial.complete
+        assert partial.stamp.absent == (BETA,)
+
+
+def replace_relation(node, target):
+    from nodes.core.relations import Relation
+
+    return Relation(source=node.id, predicate=stored.SUPERSEDES, target=target)
+
+
+class TestCapturedTipFailures:
+    """Final review I2: a tip's own damage stays with the tip."""
+
+    def test_a_tip_without_a_query_is_refused_and_its_siblings_answer(self, tmp_path):
+        from beliefs.world.live import TipRefused, TipSelection, capture_coordination
+
+        queryless = _view(R3, W_)
+        del queryless.facets[stored.COORDINATION_FACET]["query"]
+        world, mounts, _roots = _setup(tmp_path, gamma=(queryless,))
+        capture = capture_coordination(world, mounts, KINDS)
+        assert capture.evaluate(R3) == TipRefused(R3, "query-malformed", ())
+        assert type(capture.evaluate(R2)) is TipSelection
+
+    def test_a_selected_record_with_a_damaged_stamp_refuses_only_the_tips_that_reach_it(self, tmp_path):
+        from beliefs.world.live import TipRefused, TipSelection, capture_coordination
+
+        (stale,) = datasets("d-stale")
+        del stale.facets[stored.SEMANTIC_IDENTITY_FACET]  # stored without its stamp
+        world, mounts, roots = _setup(tmp_path, gamma=(_view(R3, W_, clauses=[[{"kinds": ["dataset"]}]]),))
+        raw_write(roots[ALPHA], stale)
+        capture = capture_coordination(world, mounts, KINDS)
+        refused = capture.evaluate(R3)
+        assert type(refused) is TipRefused and refused.reason == "record-malformed"
+        assert type(capture.evaluate(R2)) is TipSelection
+
+
+def _selected(answer):
+    """A captured tip's selection, asserting it evaluated."""
+    from beliefs.world.live import TipSelection
+
+    assert type(answer) is TipSelection, answer
+    return answer.selected

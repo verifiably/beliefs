@@ -50,6 +50,7 @@ from beliefs.publication import (
     marker_record,
     marker_uid,
     publication_content_malformed,
+    require_publishable_view,
 )
 from beliefs.publication_arrival import require_publication_layout
 from beliefs.publication_doors import (
@@ -61,8 +62,8 @@ from beliefs.publication_doors import (
     unfinished_attempts,
 )
 from beliefs.publish_request import (
+    ATTRIBUTING_COORDINATION,
     PUBLISHING_COORDINATION,
-    V3_PIN,
     PublishRequest,
     Snapshot,
     TransportMark,
@@ -300,7 +301,7 @@ def _selected_attributions(
 
     carried = {ref: holders for ref, holders in holders_of.items() if all(replica(holder) for holder in holders)}
     carriers = tuple(sorted({holder for holders in carried.values() for holder in holders}))
-    if coordination_pin != V3_PIN:
+    if coordination_pin not in ATTRIBUTING_COORDINATION:
         if carriers:
             raise PublicationRefused("attribution-contract-unpinned", corpus_ids=carriers)
         return None
@@ -446,6 +447,7 @@ def publication_preview(
     if type(resolved) is CoordinationRefused:
         raise PublicationRefused("divergent-view", tips=resolved.tips)
     assert type(resolved) is Node
+    require_publishable_view(view, resolved)
     pinned = view.unpinned().pinned(resolved.uid)
     query = stored_query(resolved)
     published = current_epoch(world)
@@ -881,7 +883,7 @@ def _marker_path(r: _Remote, mark: TransportMark) -> Path:
     """The export's marker file, by name: its id follows from the intent and the mark's uid."""
     address = marker_address(r.opened.intent.view, r.opened.intent.destination)
     return _remote_export(r.op, mark.corpus_id) / path_for_node_id(
-        f"{MARKER_KIND}:{address.project}.{address.local}.{mark.marker}"
+        f"{MARKER_KIND}:{address.root}.{address.local}.{mark.marker}"
     )
 
 
@@ -979,7 +981,7 @@ def _resume_from_mark(r: _Remote) -> PublishOutcome:
 
 def _binding_present(writer: CorpusWriter, opened: OpenedPublication) -> bool:
     address = binding_address(opened.intent.view, opened.intent.destination)
-    binding_id = f"{BINDING_KIND}:{address.project}.{address.local}.{binding_uid(opened.intent.event_token)}"
+    binding_id = f"{BINDING_KIND}:{address.root}.{address.local}.{binding_uid(opened.intent.event_token)}"
     return writer._corpus.store.path_for(binding_id).exists()
 
 
@@ -1004,7 +1006,9 @@ def _load(op: Path, opened: OpenedPublication) -> tuple[PublishRequest, Snapshot
     if snapshot.identity() != request.selection or snapshot.event_token != intent.event_token:
         return RequestCorrupt("snapshot-mismatch")
     coordination = request.pins.domains.get("coordination")
-    if coordination not in PUBLISHING_COORDINATION or (coordination == V3_PIN) != (snapshot.attributions is not None):
+    if coordination not in PUBLISHING_COORDINATION or (coordination in ATTRIBUTING_COORDINATION) != (
+        snapshot.attributions is not None
+    ):
         return RequestCorrupt("snapshot-pin-disagrees")
     return request, snapshot
 
@@ -1073,7 +1077,7 @@ def resume_publish(
 def _published_from_disk(writer: CorpusWriter, opened: OpenedPublication) -> Published:
     """A done attempt's outcome, read back from its binding revision."""
     address = binding_address(opened.intent.view, opened.intent.destination)
-    binding_id = f"{BINDING_KIND}:{address.project}.{address.local}.{binding_uid(opened.intent.event_token)}"
+    binding_id = f"{BINDING_KIND}:{address.root}.{address.local}.{binding_uid(opened.intent.event_token)}"
     facet = writer.read_view.get(binding_id).facets[stored.COORDINATION_FACET]
     return Published(
         opened.intent.event_token,

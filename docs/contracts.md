@@ -11,7 +11,7 @@ combines a base contract, a set of domain contracts and optionally a coordinatio
 contract. The shipped base is version 6, with claim grammar 2, estimand grammar 4, and
 measurement, composite and scope grammars 1. Domain contract versions are positive
 integers in a genesis or successor lineage. The code supports coordination
-contract versions 1 to 3 and corpus manifest version 2. The records these
+contract versions 1 to 4 and corpus manifest version 2. The records these
 contracts govern are described in [records.md](records.md), and the writes that
 check them in [writes.md](writes.md).
 
@@ -777,10 +777,30 @@ chain passes under that base.
 The coordination contract requires `contract` (always `coordination`), `version`,
 `lineage`, `address_root`, `query_vocabulary` (`kinds` and `relations`) and `kinds`.
 It may add `description`. Each kind declares `fields` and `query_versions`. The
-package ships versions 1 to 3, and each is parsed against its predecessor. Version 2
+package ships versions 1 to 4, and each is parsed against its predecessor. Version 2
 is the default, and it adds the `publication` and `publication-binding` kinds, which
 only the publish act mints. Version 3 also requires attribution entries on
 publication markers.
+
+Version 4 adds a required top-level `shared_view_kinds`, exactly `question`,
+`hypothesis`, `topic` and `theme`, and the project-scoped kind `inclusion` (`name`,
+`body`, `author`, `at`, `target`, `status`). It keeps every version 3 kind, field and
+query term. A shared kind is minted and revised at one owner-free root address; see
+[records.md](records.md#coordination-identity). The parser refuses the declaration
+before version 4, and from version 4 requires it, refusing duplicates, undeclared
+kinds and `project`. A coordination successor's version is its predecessor's plus
+one. Only the v3 → v4 edge may give inherited kinds shared identity, and only those
+four. From version 4 on, a successor keeps every inherited kind's assignment in both
+directions; a new kind follows the ordinary succession rules. The schema projection
+carries `shared_view_kinds` only once it is declared, so the content and compiled
+profile identities of versions 1 to 3 are unchanged. A corpus keeps the coordination
+pin it was created with: v4 joins a world by a new corpus beside older ones, each
+mounted under its own manifest, not by re-pinning one. Publication under a v4 write
+root follows the version 3 rule at the exact v4 identity: its markers carry
+attributions, and the written root supplies the destination's coordination pin when
+the selected records' holders pin other versions. A publication's subject is a
+project or a view address an earlier publish door admits; an owner-free shared view
+is refused (`view-shared`), and no coordination record enters the published closure.
 
 ## Practices
 

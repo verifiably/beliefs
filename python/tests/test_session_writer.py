@@ -26,6 +26,7 @@ from beliefs.coordination import CoordinationAddress
 from beliefs.corpus import CoordinationResolver, CorpusWriter
 from beliefs.errors import (
     ContractMismatch,
+    CoordinationHistoryMalformed,
     CoordinationUnavailable,
     PermitExceeded,
     PermitFact,
@@ -613,7 +614,7 @@ def test_select_project_refusals_append_nothing_and_leave_the_invocation_current
         root,
         raw_coordination_node("project", D, R3),
         raw_coordination_node("project", D, R4),  # two standing tips: divergent
-        raw_coordination_node("question", L, R5),  # a project-root address whose tip is not a project
+        raw_coordination_node("question", L, R5),  # a root-shaped question: damaged under this pre-v4 pin
     )
     session, _ = make_session(tmp_path, coordination_resolver=resolver)
     session.claim_invocation("A", "project-select", DIGEST)
@@ -621,7 +622,7 @@ def test_select_project_refusals_append_nothing_and_leave_the_invocation_current
     for address, refusal in (
         (CoordinationAddress("0" * 32), ProjectNotResolvable),
         (CoordinationAddress(D), ProjectNotResolvable),
-        (CoordinationAddress(L), ProjectNotResolvable),
+        (CoordinationAddress(L), CoordinationHistoryMalformed),
         (CoordinationAddress(P, L), ValueError),
         (CoordinationAddress(P, revision=R1), ValueError),
         (f"coord:{P}", ValueError),

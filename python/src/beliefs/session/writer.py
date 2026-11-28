@@ -176,6 +176,10 @@ def resolve_project(resolver: CoordinationResolver | None, address: Coordination
     pinned to that revision."""
     if resolver is None:
         raise CoordinationUnavailable(f"{address}: no coordination resolver is mounted to resolve a project")
+    kinds = sorted({revision.node.kind for revision in resolver.tips(address)})
+    if kinds and kinds != ["project"]:
+        tips = tuple(revision.node.uid for revision in resolver.tips(address))
+        raise ProjectNotResolvable(f"{address}: resolves to a {', '.join(kinds)}, not a project", tips=tips)
     resolved = resolver.resolve(address)
     if resolved is None:
         raise ProjectNotResolvable(f"{address}: the selected project does not resolve")

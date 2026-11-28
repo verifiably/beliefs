@@ -19,10 +19,11 @@ from beliefs.coordination import CoordinationAddress
 from beliefs.errors import CanonicalTextRefused, MalformedRecord, PublicationRefused
 from beliefs.identity import v1
 from beliefs.intents.publish import Destination
-from beliefs.profile import ProfileSpec, shipped_coordination
+from beliefs.profile import SHIPPED_COORDINATION_VERSIONS, ProfileSpec, shipped_coordination
 from beliefs.publication import _attributions_malformed
 
 __all__ = [
+    "ATTRIBUTING_COORDINATION",
     "MARK_DOMAIN",
     "PUBLISHING_COORDINATION",
     "PublishRequest",
@@ -50,11 +51,16 @@ _HEX64 = re.compile(r"[0-9a-f]{64}")
 
 PUBLISHING_COORDINATION = frozenset(
     f"coordination:{shipped_coordination(version).content_identity}"
-    for version in (1, 2, 3)
+    for version in SHIPPED_COORDINATION_VERSIONS
     if "publication" in shipped_coordination(version).kinds
 )
 """The coordination pins that authorize a publication marker."""
-V3_PIN = "coordination:" + shipped_coordination(3).content_identity
+ATTRIBUTING_COORDINATION = frozenset(
+    f"coordination:{shipped_coordination(version).content_identity}" for version in (3, 4)
+)
+"""The exact pins whose markers carry `published_from.attributions` (the v3 rule, which v4
+inherits unchanged). A destination written under one takes the written root's coordination
+pin whatever its sources pin."""
 
 
 def _closes_over(node: Node, relation: Relation) -> bool:
@@ -116,7 +122,7 @@ def derive_pins(manifests: Mapping[str, CorpusPins], written: CorpusPins) -> Cor
     domains: dict[str, str] = {}
     for corpus_id in corpus_ids:
         for namespace, pin in sorted(manifests[corpus_id].domains.items()):
-            if coordination == V3_PIN and namespace == "coordination":
+            if coordination in ATTRIBUTING_COORDINATION and namespace == "coordination":
                 continue
             if domains.setdefault(namespace, pin) != pin:
                 raise PublicationRefused("pins-disagree", corpus_ids=corpus_ids, field=namespace)

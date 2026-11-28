@@ -111,7 +111,7 @@ def published_source(work: Path) -> SimpleNamespace:
         profile=V2,
         mounts=mounts,
         resolver=resolver,
-        view=coordination_revision(project).address,
+        view=coordination_revision(project, shared_view_kinds=()).address,
         ops=ops,
         dest=dest,
         destination=Destination.local(str(dest)),

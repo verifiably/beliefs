@@ -10,7 +10,7 @@ from nodes.core.errors import ValidationError as NodesValidationError
 from nodes.core.node import Node
 
 from beliefs import stored
-from beliefs.coordination import CoordinationAddress, coordination_revision
+from beliefs.coordination import CoordinationAddress, publication_revision
 from beliefs.corpus import ReadView
 from beliefs.errors import PublicationArrivalRefused, PublicationReadingRefused
 from beliefs.intents.publish import Destination
@@ -116,7 +116,7 @@ def publication_tip(
         except PublicationArrivalRefused as refused:
             raise PublicationReadingRefused(refused.reason, corpus_id, refused.refs) from refused
         (marker,) = (node for node in records if node.kind == MARKER_KIND)
-        if coordination_revision(marker).address != address:
+        if publication_revision(marker).address != address:
             continue
         if marker.uid in seen:
             raise PublicationReadingRefused("marker-duplicated", None, (marker.uid,))

@@ -31,7 +31,7 @@ from beliefs.corpus import CoordinationResolver, CorpusWriter
 from beliefs.errors import LogEvidenceRefused, MalformedRecord, PublicationRefused, ValidationRefused
 from beliefs.intents import shapes
 from beliefs.intents.publish import Destination, PublishIntent, decode_publish_intent, encode_publish_intent
-from beliefs.publication import BINDING_KIND, binding_address, binding_record
+from beliefs.publication import BINDING_KIND, binding_address, binding_record, require_publishable_view
 from beliefs.report import (
     ActReport,
     BindingBound,
@@ -299,6 +299,7 @@ def _open_publication(
         if type(resolved) is CoordinationRefused:
             raise PublicationRefused("divergent-view", tips=resolved.tips)
         assert type(resolved) is Node
+        require_publishable_view(view, resolved)
         if expected_view is not None and view.unpinned().pinned(resolved.uid) != expected_view:
             # the selection was evaluated before this lock, against another revision
             raise PublicationRefused("view-revised")

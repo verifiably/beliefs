@@ -114,22 +114,25 @@ def test_explicit_activation(tmp_path):
         old.adopt_manifest(profile=pins_for(coordination_profile(None, version=3)))
 
 
-@pytest.mark.parametrize("version,entries", [(2, (ORIGIN,)), (3, None)])
+@pytest.mark.parametrize("version,entries", [(2, (ORIGIN,)), (3, None), (4, None)])
 def test_staged_release(tmp_path, version, entries):
     node = marker(entries)
     assert all(
         _marker_release_malformed(node, pin)
         for pin in (None, "unsupported", "coordination:" + shipped_coordination(1).content_identity)
     )
-    correct_pin = "coordination:" + shipped_coordination(3 if entries is not None else 2).content_identity
-    assert not _marker_release_malformed(node, correct_pin)
+    correct = (3, 4) if entries is not None else (2,)
+    for version_pin in correct:
+        assert not _marker_release_malformed(node, "coordination:" + shipped_coordination(version_pin).content_identity)
+    for version_pin in sorted({2, 3, 4} - set(correct)):
+        assert _marker_release_malformed(node, "coordination:" + shipped_coordination(version_pin).content_identity)
     writer = writer_at(tmp_path, version)
     with pytest.raises(ValidationRefused, match="staged marker"):
         writer._stage_marker(marker(entries))
     assert list(writer.read_view.iter_stored()) == []
 
 
-@pytest.mark.parametrize("version,entries", [(2, (ORIGIN,)), (3, None)])
+@pytest.mark.parametrize("version,entries", [(2, (ORIGIN,)), (3, None), (4, None)])
 def test_audit_release(tmp_path, version, entries):
     writer = writer_at(tmp_path, version)
     raw_add(writer.root, marker(entries))
@@ -138,7 +141,7 @@ def test_audit_release(tmp_path, version, entries):
     assert not any(f.code == "profile-mismatch" for f in findings)
 
 
-@pytest.mark.parametrize("version,entries", [(2, (ORIGIN,)), (3, None)])
+@pytest.mark.parametrize("version,entries", [(2, (ORIGIN,)), (3, None), (4, None)])
 def test_arrival_release(tmp_path, monkeypatch, version, entries):
     writer = writer_at(tmp_path, version)
     raw_add(writer.root, stored.run_node("a", title="a", spec="s", produces=[]), marker(entries))
@@ -149,7 +152,7 @@ def test_arrival_release(tmp_path, monkeypatch, version, entries):
     assert caught.value.reason == "marker-malformed" and not calls
 
 
-@pytest.mark.parametrize("version,entries", [(2, (ORIGIN,)), (3, None)])
+@pytest.mark.parametrize("version,entries", [(2, (ORIGIN,)), (3, None), (4, None)])
 def test_tip_release(tmp_path, version, entries):
     writer = writer_at(tmp_path, version)
     raw_add(writer.root, stored.run_node("a", title="a", spec="s", produces=[]), marker(entries))
@@ -656,7 +659,7 @@ def wrapper_fixture(tmp_path, monkeypatch, *, writer_version=3, source_version=2
     )
     project = raw_coordination_node("project", "f" * 32, "d" * 32)
     resolver = SimpleNamespace(mounted=lambda: (writer.root,), resolve=lambda address: project)
-    view = coordination_revision(project).address
+    view = coordination_revision(project, shared_view_kinds=()).address
     selection = SimpleNamespace(
         complete=True, selected=("run:a", "run:b"), contributing=(a, b), absent=(), unresolved=()
     )
@@ -870,3 +873,26 @@ def test_remote_release(tmp_path, monkeypatch, version, entries):
     monkeypatch.setattr(act, "load_manifest", lambda *args: manifest)
     remote = SimpleNamespace(op=tmp_path)
     assert act._marker_agrees(cast(Any, remote), mark) == ((version == 3) == (entries is not None))
+
+
+def test_a_v4_writer_stages_an_attributed_marker_under_the_v3_rule(tmp_path):
+    writer = writer_at(tmp_path, 4)
+    writer._stage_marker(marker((ORIGIN,)))
+    assert writer.read_view.get(marker((ORIGIN,)).id).id == marker((ORIGIN,)).id
+
+
+def test_v4_destination_pins_use_the_written_root_and_the_v3_attribution_rule():
+    from beliefs.publish_request import ATTRIBUTING_COORDINATION, PUBLISHING_COORDINATION, derive_pins
+
+    assert pin(4) in PUBLISHING_COORDINATION and {pin(3), pin(4)} == ATTRIBUTING_COORDINATION
+    base = "science:" + "b" * 64
+    sources = {
+        "b": CorpusPins(base, {"coordination": pin(3), "physics": "physics:" + "a" * 64}),
+        "a": CorpusPins(base, {"coordination": pin(2), "biology": "biology:" + "c" * 64}),
+    }
+    value = derive_pins(sources, CorpusPins(base, {"coordination": pin(4)}))
+    assert dict(value.domains) == {
+        "coordination": pin(4),
+        "physics": "physics:" + "a" * 64,
+        "biology": "biology:" + "c" * 64,
+    }

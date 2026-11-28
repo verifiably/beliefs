@@ -37,8 +37,8 @@ def coordination_contract(document=None, predecessor=None):
 
 
 def coordination_profile(base_contract, *, document=None, version=1):
-    if version in (2, 3):
-        assert document is None, "a v2/v3 profile is the shipped contract"
+    if version in (2, 3, 4):
+        assert document is None, "a v2/v3/v4 profile is the shipped contract"
         from beliefs.profile import shipped_coordination
 
         return compile_profile(shipped_base_contract(), [], coordination=shipped_coordination(version))
@@ -55,8 +55,11 @@ def content_for(kind, *, name=None, **changes) -> dict[str, object]:
     return content
 
 
-def raw_coordination_node(kind, project, revision, *, local=None, supersedes=(), **facet):
+def raw_coordination_node(kind, project, revision, *, local=None, supersedes=(), shared=False, **facet):
+    """A stored coordination revision written around the doors. `shared` stores the v4
+    owner-free identity (`view_id`) instead of the owner fields."""
     node_id = f"{kind}:{project}.{revision}" if local is None else f"{kind}:{project}.{local}.{revision}"
+    identity = {"view_id": project} if shared else {"project": project, **({} if local is None else {"local": local})}
     if kind in {"project", "question", "hypothesis", "topic", "theme"}:
         facet.setdefault("query", {"version": "science.view-query.v1", "clauses": []})
     elif kind == "task":
@@ -70,8 +73,7 @@ def raw_coordination_node(kind, project, revision, *, local=None, supersedes=(),
         body=facet.pop("body", ""),
         facets={
             stored.COORDINATION_FACET: {
-                "project": project,
-                **({} if local is None else {"local": local}),
+                **identity,
                 "author": facet.pop("author", "actor"),
                 "at": facet.pop("at", AT),
                 **facet,

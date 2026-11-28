@@ -1060,6 +1060,17 @@ class MalformedRecord(RecordError):
     set, a role outside ``observes | reads | transforms``."""
 
 
+class CoordinationHistoryMalformed(MalformedRecord):
+    """A stored coordination record that a read needs cannot be decoded under its holder's
+    pin, or the mounted histories contradict each other (kinds, unequal copies) at one
+    address. Never skipped: skipping a malformed successor would certify its predecessor."""
+
+    def __init__(self, message: str, *, holder: Path, record: str) -> None:
+        super().__init__(message)
+        self.holder = holder
+        self.record = record
+
+
 class ScopeEvidenceIncomplete(MalformedRecord):
     """Captured evaluation inputs omit or contradict the scope evidence a pure
     recomputation requires: a selected rule's body, state or attempted read, an
@@ -1488,6 +1499,20 @@ class ProjectNotResolvable(WriteRefused):
         self.tips = tuple(sorted(set(tips)))
 
 
+class InclusionTargetRefused(WriteRefused):
+    """An inclusion's target cannot be included: at genesis it does not resolve to one
+    standing owner-free view; on revision it differs from its predecessors' fixed target."""
+
+    def __init__(self, message: str, *, tips: tuple[str, ...] = ()) -> None:
+        super().__init__(message)
+        self.tips = tuple(sorted(set(tips)))
+
+
+class CoordinationAddressOccupied(WriteRefused):
+    """A coordination genesis would take an address the mounted history already holds,
+    whatever kind holds it: coordination addresses share one namespace across kinds."""
+
+
 class RetractionTargetIneligible(WriteRefused):
     """A retraction target arm or node kind is not eligible."""
 
@@ -1724,6 +1749,12 @@ class EligibilityUnmet(WriteRefused):
 class ValidationRefused(WriteRefused):
     """A `nodes` document (or registry) validation failure, wrapped with the
     `nodes` exception as `__cause__` so no `nodes` error escapes raw."""
+
+
+class CoordinationShapeRefused(ValidationRefused):
+    """The write root's coordination pin does not admit this address family for the kind:
+    an owner-free shared view needs a pin that declares it shared (coordination v4 or later),
+    and a project-scoped one is revised through a write root on its original contract."""
 
 
 class FacetPayloadRefused(ValidationRefused):

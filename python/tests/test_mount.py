@@ -27,7 +27,7 @@ def _root(tmp_path, name, pins: CorpusPins, corpus_id: str = "c" * 32):
     return root
 
 
-@pytest.mark.parametrize("version", (1, 2, 3))
+@pytest.mark.parametrize("version", (1, 2, 3, 4))
 def test_shipped_pins_compile_with_nothing_available(tmp_path, version):
     expected = compile_profile(shipped_base_contract(), [], coordination=shipped_coordination(version))
     root = _root(tmp_path, "a", pins_for(expected))
@@ -162,3 +162,11 @@ def test_current_source_adoption_preserves_shipped_and_mm30_mounts(tmp_path):
         assert profile.compiled_identity == expected
         root = _root(tmp_path, name, pins_for(profile))
         assert compile_mount_profile(root, available=available).compiled_identity == expected
+
+
+def test_a_v4_mount_compiles_its_shared_view_kinds_by_exact_identity(tmp_path):
+    expected = compile_profile(shipped_base_contract(), [], coordination=shipped_coordination(4))
+    compiled = compile_mount_profile(_root(tmp_path, "v4", pins_for(expected)))
+    assert compiled.compiled_identity == expected.compiled_identity
+    assert compiled.coordination_shared_view_kinds == frozenset({"question", "hypothesis", "topic", "theme"})
+    assert compiled.activated_contracts["coordination"] == shipped_coordination(4).content_identity

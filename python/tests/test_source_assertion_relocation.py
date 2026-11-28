@@ -568,7 +568,7 @@ def test_a_published_assertion_with_its_source_and_proposition_admits_at_an_empt
         open_corpus(written, authority=PUBLISHES, profile=V2, coordination_resolver=resolver),
         resolver,
         open_world(config, authority=PUBLISHES),
-        view=coordination_revision(project).address,
+        view=coordination_revision(project, shared_view_kinds=()).address,
         destination=Destination.local(str(dest)),
         operations_root=ops,
         staging_profile=staging_profile,
