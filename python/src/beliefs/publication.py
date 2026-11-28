@@ -26,9 +26,9 @@ __all__ = [
     "marker_address",
     "marker_consistent",
     "marker_record",
-    "require_publishable_view",
     "marker_uid",
     "publication_content_malformed",
+    "require_publishable_view",
 ]
 
 BINDING_KIND = "publication-binding"
@@ -213,7 +213,9 @@ def _marker_release_malformed(node: Node, coordination_pin: str | None) -> bool:
     from beliefs.profile import shipped_coordination
 
     carried = "attributions" in node.facets[stored.COORDINATION_FACET]["published_from"]
-    expected = {"coordination:" + shipped_coordination(version).content_identity for version in ((3, 4) if carried else (2,))}
+    expected = {
+        "coordination:" + shipped_coordination(version).content_identity for version in ((3, 4) if carried else (2,))
+    }
     return coordination_pin not in expected
 
 

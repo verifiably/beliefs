@@ -16,7 +16,7 @@ captured tips' queries are evaluated over, from the detached bytes.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
@@ -457,9 +457,7 @@ class CoordinationCapture:
     def addresses(self, kind: str) -> tuple[CoordinationAddress, ...]:
         """Every address of `kind` with captured history, a known address with no tip included."""
         self._require_kind(kind)
-        return tuple(
-            sorted((a for a, found in self._at.items() if found[0].node.kind == kind), key=str)
-        )
+        return tuple(sorted((a for a, found in self._at.items() if found[0].node.kind == kind), key=str))
 
     def tips(self, address: CoordinationAddress) -> tuple[CoordinationRevision, ...]:
         """Every standing revision at `address`, by uid."""

@@ -223,9 +223,15 @@ def _view(uid, address, *, kind="question", supersedes=(), clauses=None, project
 def _setup(tmp_path, *, gamma=()):
     """ALPHA holds d-a and project P selecting datasets; BETA holds d-b and question V
     selecting d-a; GAMMA, mounted but never admitted, holds whatever `gamma` says."""
-    alpha = _root(tmp_path, "alpha", ALPHA, (*datasets("d-a"), _view(R1, PROJECT, kind="project",
-                                                                   clauses=[[{"kinds": ["dataset"]}]])))
-    beta = _root(tmp_path, "beta", BETA, (*datasets("d-b"), _view(R2, V, clauses=[[{"addresses": [dataset_ref("d-a")]}]])))
+    alpha = _root(
+        tmp_path,
+        "alpha",
+        ALPHA,
+        (*datasets("d-a"), _view(R1, PROJECT, kind="project", clauses=[[{"kinds": ["dataset"]}]])),
+    )
+    beta = _root(
+        tmp_path, "beta", BETA, (*datasets("d-b"), _view(R2, V, clauses=[[{"addresses": [dataset_ref("d-a")]}]]))
+    )
     gamma_root = _root(tmp_path, "gamma", GAMMA, gamma)
     world = world_over(tmp_path, {ALPHA: alpha, BETA: beta})
     mounts = {alpha: _v4(), beta: _v4(), gamma_root: _v4()}
@@ -270,7 +276,9 @@ class TestCoordinationCapture:
         opened: list = []
         original = ReadView.opened_at.__func__
         monkeypatch.setattr(
-            ReadView, "opened_at", classmethod(lambda cls, root, *a, **k: opened.append(root) or original(cls, root, *a, **k))
+            ReadView,
+            "opened_at",
+            classmethod(lambda cls, root, *a, **k: opened.append(root) or original(cls, root, *a, **k)),
         )
         holds.clear()
         for _ in range(3):
@@ -363,7 +371,7 @@ class TestCoordinationCapture:
         capture = capture_coordination(world, mounts, KINDS)
         assert capture.stamp.absent == (BETA,) and not capture.complete
         assert [corpus_id for corpus_id, _ in capture.stamp.live] == [ALPHA]
-        assert capture.evaluate(R1).selected == (dataset_ref("d-a"),)
+        assert _selected(capture.evaluate(R1)) == (dataset_ref("d-a"),)
 
     def test_a_tip_change_on_a_coordination_only_root_moves_only_the_mounted_vector(self, tmp_path):
         from beliefs.world.live import capture_coordination
@@ -385,7 +393,7 @@ class TestCoordinationCapture:
         assert [t.node.uid for t in retired.tips(CoordinationAddress(V))] == [R2]
         assert BETA in dict(retired.stamp.mounted) and BETA not in dict(retired.stamp.live)
         assert retired.stamp != before.stamp and retired.complete
-        assert retired.evaluate(R1).selected == (dataset_ref("d-a"),)  # d-b held only by the retired root
+        assert _selected(retired.evaluate(R1)) == (dataset_ref("d-a"),)  # d-b held only by the retired root
         del mounts[roots[BETA]]
         unmounted = capture_coordination(world, mounts, KINDS)
         assert unmounted.tips(CoordinationAddress(V)) == () and unmounted.addresses("question") == ()
@@ -419,7 +427,9 @@ class TestCoordinationCapture:
         from beliefs.coordination import CoordinationAddress
         from beliefs.world.live import TipSelection, capture_coordination
 
-        (only,) = (stored.governed_node("source", "g-only", "g-only", {"source": {"identifiers": {"doi": "10.1/x"}}}, ()),)
+        (only,) = (
+            stored.governed_node("source", "g-only", "g-only", {"source": {"identifiers": {"doi": "10.1/x"}}}, ()),
+        )
         world, mounts, roots = _setup(
             tmp_path, gamma=(only, _view(R3, W_, clauses=[[{"kinds": ["source"]}]]), _view(R4, X))
         )
@@ -465,3 +475,11 @@ class TestCapturedTipFailures:
         refused = capture.evaluate(R3)
         assert type(refused) is TipRefused and refused.reason == "record-malformed"
         assert type(capture.evaluate(R2)) is TipSelection
+
+
+def _selected(answer):
+    """A captured tip's selection, asserting it evaluated."""
+    from beliefs.world.live import TipSelection
+
+    assert type(answer) is TipSelection, answer
+    return answer.selected

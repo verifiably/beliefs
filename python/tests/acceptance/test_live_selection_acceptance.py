@@ -477,7 +477,7 @@ def test_a_coordination_capture_reads_every_root_inside_its_hold_durably(v4_worl
         root: {"state", "open", "enumerate"} for root in roots
     }
     assert all(holder == "capture" for _, _, holder in calls), calls
-    assert capture.evaluate(v4_world.question.node.uid).selected == (dataset_ref("d-a"),)
+    assert _selected(capture.evaluate(v4_world.question.node.uid)) == (dataset_ref("d-a"),)
     with _operation_lock_for(next(iter(v4_world.roots.values()))), pytest.raises(BuildContended):
         capture_coordination(v4_world.world, v4_world.mounts, ("project", "question"))
 
@@ -501,7 +501,7 @@ def test_a_revision_after_the_capture_leaves_its_answers_and_stamp_durably(v4_wo
     later = capture_coordination(v4_world.world, v4_world.mounts, ("project", "question"))
     assert later.stamp.mounted != capture.stamp.mounted and later.stamp.live != capture.stamp.live
     (tip,) = later.tips(question.address)
-    assert tip.node.title == "reworded" and len(later.evaluate(tip.node.uid).selected) == 2
+    assert tip.node.title == "reworded" and len(_selected(later.evaluate(tip.node.uid))) == 2
 
 
 def test_a_state_moving_inside_a_coordination_hold_discards_the_read_durably(v4_world, monkeypatch):
@@ -520,3 +520,11 @@ def test_a_state_moving_inside_a_coordination_hold_discards_the_read_durably(v4_
     monkeypatch.setattr(registry, "corpus_state_identity", moving)
     with pytest.raises(CaptureDrift):
         capture_coordination(v4_world.world, v4_world.mounts, ("project", "question"))
+
+
+def _selected(answer):
+    """A captured tip's selection, asserting it evaluated."""
+    from beliefs.world.live import TipSelection
+
+    assert type(answer) is TipSelection, answer
+    return answer.selected

@@ -150,7 +150,8 @@ def test_a_malformed_successor_is_diagnosed_with_its_holder_and_record(tmp_path,
     # independently readable sections still answer
     tasks = resolver.standing("task", project=CoordinationAddress(B))
     assert len(tasks) == 1 and all(not isinstance(value, Exception) for value in tasks.values())
-    assert resolver.resolve(CoordinationAddress(B)).kind == "project"
+    project = resolver.resolve(CoordinationAddress(B))
+    assert project is not None and not isinstance(project, CoordinationRefused) and project.kind == "project"
 
 
 @pytest.mark.parametrize("variant", ["scoped", "owner-fields", "v4-shape-under-v3"])
@@ -183,8 +184,11 @@ def test_a_successor_whose_facet_is_gone_is_a_defect_not_a_skip(tmp_path, base_c
     r2.facets = {} if damage == "facets-emptied" else {"display": {"statement": "x"}}
     raw_add(root, r1, r2)
     resolver = CoordinationResolver({root: v4})
-    for read in (lambda: resolver.tips(CoordinationAddress(A)), lambda: resolver.resolve(CoordinationAddress(A)),
-                 lambda: resolver.standing("question")):
+    for read in (
+        lambda: resolver.tips(CoordinationAddress(A)),
+        lambda: resolver.resolve(CoordinationAddress(A)),
+        lambda: resolver.standing("question"),
+    ):
         with pytest.raises(CoordinationHistoryMalformed) as caught:
             read()
         assert caught.value.record == r2.id

@@ -521,7 +521,9 @@ def test_an_owner_free_shared_view_is_never_a_publication_subject_durably(source
     world.admit(held, provenance=Fresh())
     build(world)
     context = context_at(source, world, version=4)
-    setup = open_corpus(context.written, authority=SETUP, profile=context.profile, coordination_resolver=context.resolver)
+    setup = open_corpus(
+        context.written, authority=SETUP, profile=context.profile, coordination_resolver=context.resolver
+    )
     question = setup.mint_coordination("question", content=content("question", query=KINDS))
     context.view = coordination_revision(
         question, shared_view_kinds=context.profile.coordination_shared_view_kinds

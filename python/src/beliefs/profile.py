@@ -94,6 +94,7 @@ if TYPE_CHECKING:
     from beliefs.register import AssumptionsRegister
 
 __all__ = [
+    "SHIPPED_COORDINATION_VERSIONS",
     "CompiledAggregationRule",
     "CompiledAspects",
     "CompiledAssumptionKind",
@@ -127,7 +128,6 @@ __all__ = [
     "shipped_assumptions_register",
     "shipped_base",
     "shipped_base_contract",
-    "SHIPPED_COORDINATION_VERSIONS",
     "shipped_coordination",
     "shipped_domain_contract",
 ]

@@ -24,13 +24,13 @@ from beliefs.coordination import CoordinationAddress, CoordinationRefused, coord
 from beliefs.corpus import CoordinationResolver, CorpusWriter, corpus_check
 from beliefs.errors import (
     ContractMismatch,
+    CoordinationAddressOccupied,
+    CoordinationHistoryMalformed,
     CoordinationKindUnsupported,
     CoordinationUnavailable,
     PredecessorMismatch,
     PredecessorNotStanding,
     ProjectNotResolvable,
-    CoordinationAddressOccupied,
-    CoordinationHistoryMalformed,
     ValidationRefused,
 )
 from beliefs.profile import compile_profile
@@ -837,7 +837,11 @@ def test_an_inclusion_genesis_refuses_every_bad_target_and_repeat(tmp_path, base
     with pytest.raises(expected) as caught:
         writer.mint_coordination("inclusion", project=project, content=content)
     if case == "divergent":
-        assert caught.value.tips == tuple(sorted(tip.node.uid for tip in resolver.tips(view))) and len(caught.value.tips) == 2
+        assert isinstance(caught.value, InclusionTargetRefused)
+        assert (
+            caught.value.tips == tuple(sorted(tip.node.uid for tip in resolver.tips(view)))
+            and len(caught.value.tips) == 2
+        )
     assert _stored_ids(left) == before
 
 
@@ -882,9 +886,7 @@ def test_an_inclusion_revision_keeps_its_target_and_admits_both_statuses(tmp_pat
         )
 
 
-def test_two_disconnected_geneses_share_one_pair_address_and_repair_after_the_target_is_gone(
-    tmp_path, base_contract
-):
+def test_two_disconnected_geneses_share_one_pair_address_and_repair_after_the_target_is_gone(tmp_path, base_contract):
     from beliefs.coordination import inclusion_address
 
     profile = coordination_profile(base_contract, version=4)
@@ -894,13 +896,15 @@ def test_two_disconnected_geneses_share_one_pair_address_and_repair_after_the_ta
     right = mounted_root(tmp_path / "right", profile)
     setup = CoordinationResolver({owner: profile, held: profile})
     project = coordination_revision(
-        CorpusWriter(owner, DefaultExecutor, authority=FULL, coordination_resolver=setup, profile=profile)
-        .mint_coordination("project", content=content_for("project")),
+        CorpusWriter(
+            owner, DefaultExecutor, authority=FULL, coordination_resolver=setup, profile=profile
+        ).mint_coordination("project", content=content_for("project")),
         shared_view_kinds=V4_SHARED,
     ).address
     view = coordination_revision(
-        CorpusWriter(held, DefaultExecutor, authority=FULL, coordination_resolver=setup, profile=profile)
-        .mint_coordination("question", content=content_for("question")),
+        CorpusWriter(
+            held, DefaultExecutor, authority=FULL, coordination_resolver=setup, profile=profile
+        ).mint_coordination("question", content=content_for("question")),
         shared_view_kinds=V4_SHARED,
     ).address
     tips = []
@@ -958,7 +962,11 @@ def test_an_insufficient_permit_refuses_an_inclusion_and_the_ordinary_one_admits
     setup, resolver = writer_with_resolver(tmp_path, profile)
     project, view = _project_and_view(setup)
     narrow = CorpusWriter(
-        tmp_path, DefaultExecutor, authority=lacking(kinds=("inclusion",)), coordination_resolver=resolver, profile=profile
+        tmp_path,
+        DefaultExecutor,
+        authority=lacking(kinds=("inclusion",)),
+        coordination_resolver=resolver,
+        profile=profile,
     )
     before = _stored_ids(tmp_path)
     with pytest.raises(PermitExceeded):
@@ -971,4 +979,6 @@ def test_an_insufficient_permit_refuses_an_inclusion_and_the_ordinary_one_admits
         coordination_resolver=resolver,
         profile=profile,
     )
-    assert ordinary.mint_coordination("inclusion", project=project, content=_inclusion_content(view)).kind == "inclusion"
+    assert (
+        ordinary.mint_coordination("inclusion", project=project, content=_inclusion_content(view)).kind == "inclusion"
+    )

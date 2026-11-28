@@ -96,7 +96,10 @@ from beliefs.errors import (
     CollisionRefused,
     CompositeError,
     ContractMismatch,
+    CoordinationAddressOccupied,
+    CoordinationHistoryMalformed,
     CoordinationKindUnsupported,
+    CoordinationShapeRefused,
     CoordinationUnavailable,
     CoreferenceEndpointRefused,
     CorpusRootRefused,
@@ -111,6 +114,7 @@ from beliefs.errors import (
     IdentifierMalformed,
     IdentityError,
     ImportRefused,
+    InclusionTargetRefused,
     KindNotMintedHere,
     LoneSurrogate,
     MalformedRecord,
@@ -126,10 +130,6 @@ from beliefs.errors import (
     PredecessorMismatch,
     PredecessorNotStanding,
     ProjectNotResolvable,
-    CoordinationAddressOccupied,
-    CoordinationHistoryMalformed,
-    CoordinationShapeRefused,
-    InclusionTargetRefused,
     RecordAlreadyMinted,
     RecordError,
     RegisterNotCurrent,
@@ -2794,10 +2794,13 @@ class CoordinationResolver:
         unpinned = address.unpinned()
         found = tuple(revision for revision in history.revisions if revision.address == unpinned)
         kinds = {revision.node.kind for revision in found}
-        self._require_sound([
-            defect for defect in history.defects
-            if unpinned in defect.addresses or (not defect.addresses and (not kinds or defect.kinds & kinds))
-        ])
+        self._require_sound(
+            [
+                defect
+                for defect in history.defects
+                if unpinned in defect.addresses or (not defect.addresses and (not kinds or defect.kinds & kinds))
+            ]
+        )
         return found
 
     def occupied(self, address: CoordinationAddress) -> bool:
@@ -2883,8 +2886,11 @@ def coordination_history(holdings: Iterable[tuple[Path, ProfileSpec, Iterable[No
             if node.kind not in COORDINATION_KINDS:
                 continue
             if node.kind not in profile.coordination_kinds:
-                defects.append(_CoordinationDefect.of_record(
-                    root, node, f"{node.id}: the holder's coordination pin does not declare a {node.kind}"))
+                defects.append(
+                    _CoordinationDefect.of_record(
+                        root, node, f"{node.id}: the holder's coordination pin does not declare a {node.kind}"
+                    )
+                )
                 continue
             try:
                 revision = coordination_revision(node, shared_view_kinds=profile.coordination_shared_view_kinds)
@@ -2958,7 +2964,9 @@ class _CoordinationDefect:
         named = {stored_id_address(node.id)} | {
             stored_id_address(relation.target) for relation in node.relations if relation.predicate == stored.SUPERSEDES
         }
-        return cls(holder, node.id, node.uid, frozenset({node.kind}), frozenset(a for a in named if a is not None), detail)
+        return cls(
+            holder, node.id, node.uid, frozenset({node.kind}), frozenset(a for a in named if a is not None), detail
+        )
 
     def error(self) -> CoordinationHistoryMalformed:
         return CoordinationHistoryMalformed(
@@ -3462,7 +3470,9 @@ class CorpusWriter:
             self._refuse_rendering(candidate)
             return self._corpus.add(candidate)
 
-    def _inclusion_genesis_address(self, project: CoordinationAddress, content: Mapping[str, object]) -> CoordinationAddress:
+    def _inclusion_genesis_address(
+        self, project: CoordinationAddress, content: Mapping[str, object]
+    ) -> CoordinationAddress:
         """A first inclusion: status `included`, and a target that resolves to one standing
         owner-free view in the mounted history. Its address is the pair's, never drawn."""
         if content["status"] != "included":
@@ -3476,7 +3486,7 @@ class CorpusWriter:
             raise InclusionTargetRefused(
                 f"{target}: the inclusion's target is divergent", tips=tuple(tip.node.uid for tip in tips)
             )
-        (tip,) = tips
+        tip = next(iter(tips))
         if tip.node.kind not in VIEW_KINDS or tip.node.kind == "project":
             raise InclusionTargetRefused(f"{target}: resolves to a {tip.node.kind}, not a shared view")
         return inclusion_address(project, target)
@@ -3490,9 +3500,7 @@ class CorpusWriter:
         target = CoordinationAddress.parse(cast(str, content["target"]))
         if inclusion_address(CoordinationAddress(address.root), target) != address:
             raise InclusionTargetRefused(f"{address}: is not the inclusion address of {target}")
-        moved = sorted(
-            revision.node.uid for revision in predecessors if inclusion_target(revision) != target
-        )
+        moved = sorted(revision.node.uid for revision in predecessors if inclusion_target(revision) != target)
         if moved:
             raise InclusionTargetRefused(f"{address}: an inclusion's target is fixed; {moved} name another")
 

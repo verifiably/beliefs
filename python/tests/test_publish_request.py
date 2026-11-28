@@ -490,4 +490,3 @@ def test_a_mark_that_is_not_its_closed_shape_does_not_decode(tamper):
 def test_a_mark_that_is_not_canonical_does_not_decode():
     with pytest.raises(MalformedRecord):
         decode_mark(encode_mark(_mark()) + b" ")
-

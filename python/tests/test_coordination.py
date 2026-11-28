@@ -127,8 +127,15 @@ def test_a_shared_view_decodes_at_its_owner_free_root_under_a_v4_pin():
 
 @pytest.mark.parametrize(
     "case",
-    ["v4-shape-under-v3", "owner-fields-on-shared", "scoped-under-v4", "scoped-without-local", "project-with-local",
-     "view-id-on-scoped", "id-mismatch"],
+    [
+        "v4-shape-under-v3",
+        "owner-fields-on-shared",
+        "scoped-under-v4",
+        "scoped-without-local",
+        "project-with-local",
+        "view-id-on-scoped",
+        "id-mismatch",
+    ],
 )
 def test_each_holding_pin_admits_only_its_own_shape(case):
     shared = V4_SHARED

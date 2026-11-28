@@ -169,12 +169,18 @@ def test_a_bool_version_is_refused_not_conflated_with_one():
 
 SHARED = ("hypothesis", "question", "theme", "topic")
 HISTORICAL = {
-    1: ("c440b93fe673240e51361a7ad837a8c27a1d385ed6ea7bebbfc6993eb0d84b8f",
-        "da318b52b7a5504e3d71a868b2bfa84d0c9c7cf215644bf279252d1a5fe1170a"),
-    2: ("b23866284ae160f7e7322cbb3c63adcbc84f5f894e6f30f5468c76dc8434993d",
-        "f1c1bcabf7a19492d55178edae1c875893b1122275aa7f32962901ab27b50b07"),
-    3: ("b1a0e81e2837e50f0b6bd83091d93a6eea0f667d7ade699d5f7981ab76ba4124",
-        "f1c1bcabf7a19492d55178edae1c875893b1122275aa7f32962901ab27b50b07"),
+    1: (
+        "c440b93fe673240e51361a7ad837a8c27a1d385ed6ea7bebbfc6993eb0d84b8f",
+        "da318b52b7a5504e3d71a868b2bfa84d0c9c7cf215644bf279252d1a5fe1170a",
+    ),
+    2: (
+        "b23866284ae160f7e7322cbb3c63adcbc84f5f894e6f30f5468c76dc8434993d",
+        "f1c1bcabf7a19492d55178edae1c875893b1122275aa7f32962901ab27b50b07",
+    ),
+    3: (
+        "b1a0e81e2837e50f0b6bd83091d93a6eea0f667d7ade699d5f7981ab76ba4124",
+        "f1c1bcabf7a19492d55178edae1c875893b1122275aa7f32962901ab27b50b07",
+    ),
 }
 """Content and compiled-profile identities computed at beliefs 6d993df, before v4."""
 
@@ -186,7 +192,9 @@ def _v4_document():
 
     source = "beliefs/contracts/coordination/v4/CONTRACT.yaml"
     text = resources.files("beliefs").joinpath("contracts/coordination/v4/CONTRACT.yaml").read_text(encoding="utf-8")
-    return parse_document(text, source=source)
+    document = parse_document(text, source=source)
+    assert isinstance(document, dict)
+    return document
 
 
 def _v3_document():
@@ -196,7 +204,9 @@ def _v3_document():
 
     source = "beliefs/contracts/coordination/v3/CONTRACT.yaml"
     text = resources.files("beliefs").joinpath("contracts/coordination/v3/CONTRACT.yaml").read_text(encoding="utf-8")
-    return parse_document(text, source=source)
+    document = parse_document(text, source=source)
+    assert isinstance(document, dict)
+    return document
 
 
 @pytest.mark.parametrize("version", (1, 2, 3))
@@ -236,7 +246,8 @@ def test_v4_compiled_identity_is_its_projection_digest():
 
     profile = compile_profile(shipped_base_contract(), [], coordination=shipped_coordination(4))
     assert v1.digest(PROFILE_DOMAIN, profile.projection()) == profile.compiled_identity
-    assert profile.projection()["coordination"]["shared_view_kinds"] == list(SHARED)
+    coordination = profile.projection()["coordination"]
+    assert isinstance(coordination, dict) and coordination["shared_view_kinds"] == list(SHARED)
 
 
 def test_the_shipped_v4_parses_by_exact_identity_through_the_ordinary_reader():

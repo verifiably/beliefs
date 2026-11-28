@@ -18,13 +18,13 @@ from beliefs.consulted import CorpusPins
 from beliefs.coordination import CoordinationAddress, CoordinationRefused, coordination_revision
 from beliefs.corpus import CoordinationResolver, ReadView, corpus_check
 from beliefs.errors import (
+    CoordinationAddressOccupied,
+    CoordinationHistoryMalformed,
     CoordinationKindUnsupported,
     ImportRefused,
     PredecessorMismatch,
     PredecessorNotStanding,
     ProjectNotResolvable,
-    CoordinationAddressOccupied,
-    CoordinationHistoryMalformed,
     ValidationRefused,
 )
 from beliefs.profile import ProfileSpec
@@ -92,10 +92,16 @@ def test_project_identity_is_independent_of_corpus_identity_and_mount(
     second = writer.mint_coordination("project", content=content_for("project", name="two"))
     left_manifest = load_manifest(left)
     right_manifest = load_manifest(right)
-    assert coordination_revision(first, shared_view_kinds=()).address.root != coordination_revision(second, shared_view_kinds=()).address.root
+    assert (
+        coordination_revision(first, shared_view_kinds=()).address.root
+        != coordination_revision(second, shared_view_kinds=()).address.root
+    )
     assert left_manifest.corpus_id == load_manifest(left).corpus_id
     Corpus(right).add(first.model_copy(deep=True))
-    assert CoordinationResolver({right: profile}).resolve(coordination_revision(first, shared_view_kinds=()).address) == first
+    assert (
+        CoordinationResolver({right: profile}).resolve(coordination_revision(first, shared_view_kinds=()).address)
+        == first
+    )
     assert load_manifest(left).corpus_id == left_manifest.corpus_id
     assert load_manifest(right).corpus_id == right_manifest.corpus_id
 
@@ -188,7 +194,9 @@ def test_continuity_refuses_a_standing_predecessor_of_another_address_or_kind(
     _roots, _resolver, (writer, _other) = writers(durable_coordination_roots)
     project = writer.mint_coordination("project", content=content_for("project"))
     other = writer.mint_coordination("project", content=content_for("project", name="other"))
-    task = writer.mint_coordination("task", project=coordination_revision(project, shared_view_kinds=()).address, content=content_for("task"))
+    task = writer.mint_coordination(
+        "task", project=coordination_revision(project, shared_view_kinds=()).address, content=content_for("task")
+    )
     for predecessor in (other.uid, task.uid):
         with pytest.raises(PredecessorMismatch):
             writer.revise_coordination(
@@ -583,8 +591,10 @@ def test_a_v4_writer_beside_v3_contents_leaves_their_bytes_and_identities(durabl
     for node in held:
         address = coordination_revision(node, shared_view_kinds=()).address
         assert reader.resolve(address) == node and reader.resolve(address.pinned(node.uid)) == node
-    assert reader.resolve(view).kind == "question"
-    assert reader.resolve(inclusion_address(project_address, view)).facets["coordination"]["target"] == str(view)
+    shared_view, inclusion = reader.resolve(view), reader.resolve(inclusion_address(project_address, view))
+    assert type(shared_view) is Node and type(inclusion) is Node
+    assert shared_view.kind == "question"
+    assert inclusion.facets["coordination"]["target"] == str(view)
     assert not corpus_check(open_corpus(roots[3], authority=FULL, profile=profiles[3]).read_view, profiles[3])
 
 
