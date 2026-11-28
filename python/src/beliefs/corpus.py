@@ -214,6 +214,7 @@ __all__ = [
     "DIRECTIONS",
     "ELIGIBLE_RETRACTION_TARGET_KINDS",
     "EXCLUDED_MUTATION_KINDS",
+    "CoordinationHistory",
     "CoordinationResolver",
     "CorpusWriter",
     "Finding",
@@ -223,6 +224,7 @@ __all__ = [
     "ReadView",
     "RelationAdjacency",
     "SnapshotResolver",
+    "coordination_history",
     "corpus_check",
     "derived_from",
     "lineage_snapshot",
@@ -2767,7 +2769,7 @@ class CoordinationResolver:
 
         return MappingProxyType({root: load_manifest(root).corpus_id for root in self._mounts})
 
-    def _history(self) -> _CoordinationHistory:
+    def _history(self) -> CoordinationHistory:
         return coordination_history(
             (root, profile, ReadView.opened_at(root).iter_stored()) for root, profile in self._mounts.items()
         )
@@ -2872,7 +2874,7 @@ class CoordinationResolver:
         return MappingProxyType(standing)
 
 
-def coordination_history(holdings: Iterable[tuple[Path, ProfileSpec, Iterable[Node]]]) -> _CoordinationHistory:
+def coordination_history(holdings: Iterable[tuple[Path, ProfileSpec, Iterable[Node]]]) -> CoordinationHistory:
     """Every coordination revision over these mounts, each decoded under its holder's own
     pin, with every record that cannot be decoded or that contradicts another kept as a
     defect of the addresses it names, never skipped."""
@@ -2945,7 +2947,7 @@ def coordination_history(holdings: Iterable[tuple[Path, ProfileSpec, Iterable[No
                     f"{address}: coordination revisions disagree on kind {sorted(kinds)}",
                 )
             )
-    return _CoordinationHistory(revisions, MappingProxyType(holders), tuple(defects))
+    return CoordinationHistory(revisions, MappingProxyType(holders), tuple(defects))
 
 
 @final
@@ -2976,7 +2978,7 @@ class _CoordinationDefect:
 
 @final
 @dataclass(frozen=True)
-class _CoordinationHistory:
+class CoordinationHistory:
     revisions: tuple[CoordinationRevision, ...]
     holders: Mapping[str, Path]
     defects: tuple[_CoordinationDefect, ...]

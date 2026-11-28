@@ -29,7 +29,7 @@ from nodes.core.structural_index import ResolvedEdge
 from beliefs import stored
 from beliefs.consulted import CorpusPins
 from beliefs.coordination import COORDINATION_KINDS, CoordinationAddress, CoordinationRevision, standing_tips
-from beliefs.corpus import ReadView, _CoordinationHistory, _operation_lock_for, coordination_history, validated_node
+from beliefs.corpus import CoordinationHistory, ReadView, _operation_lock_for, coordination_history, validated_node
 from beliefs.errors import (
     CaptureDrift,
     ContractMismatch,
@@ -431,7 +431,7 @@ class CoordinationCapture:
         self,
         stamp: CoordinationStamp,
         kinds: frozenset[str],
-        history: _CoordinationHistory,
+        history: CoordinationHistory,
         world: _LiveCapture,
     ) -> None:
         self._stamp = stamp
