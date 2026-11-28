@@ -350,7 +350,7 @@ def test_coordination_writes_commit_as_operations(work_directory, base_contract)
     before = len(chain(root).entries)
     w = fresh(session, "A", RequiredCapabilities.coordination())
     project = w.mint_coordination("project", content=content_for("project", name="first"))
-    address = coordination_revision(project).address
+    address = coordination_revision(project, shared_view_kinds=()).address
     revised = w.revise_coordination(
         "project", address, predecessors=[project.uid], content=content_for("project", name="second")
     )
@@ -374,7 +374,7 @@ def test_coordination_writes_commit_as_operations(work_directory, base_contract)
     other = library.mint_coordination("project", content=content_for("project", name="third"))
     library.revise_coordination(
         "project",
-        coordination_revision(other).address,
+        coordination_revision(other, shared_view_kinds=()).address,
         predecessors=[other.uid],
         content=content_for("project", name="fourth"),
     )

@@ -118,7 +118,7 @@ def context_at(s, world, *, version=3, query=KINDS):
         written=written,
         writer=open_corpus(written, authority=AUTHORITY, profile=profile, coordination_resolver=resolver),
         resolver=resolver,
-        view=coordination_revision(project).address,
+        view=coordination_revision(project, shared_view_kinds=()).address,
         profile=profile,
         world=open_world(world.config, authority=AUTHORITY),
         setup_world=world,

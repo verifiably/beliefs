@@ -881,7 +881,7 @@ def _marker_path(r: _Remote, mark: TransportMark) -> Path:
     """The export's marker file, by name: its id follows from the intent and the mark's uid."""
     address = marker_address(r.opened.intent.view, r.opened.intent.destination)
     return _remote_export(r.op, mark.corpus_id) / path_for_node_id(
-        f"{MARKER_KIND}:{address.project}.{address.local}.{mark.marker}"
+        f"{MARKER_KIND}:{address.root}.{address.local}.{mark.marker}"
     )
 
 
@@ -979,7 +979,7 @@ def _resume_from_mark(r: _Remote) -> PublishOutcome:
 
 def _binding_present(writer: CorpusWriter, opened: OpenedPublication) -> bool:
     address = binding_address(opened.intent.view, opened.intent.destination)
-    binding_id = f"{BINDING_KIND}:{address.project}.{address.local}.{binding_uid(opened.intent.event_token)}"
+    binding_id = f"{BINDING_KIND}:{address.root}.{address.local}.{binding_uid(opened.intent.event_token)}"
     return writer._corpus.store.path_for(binding_id).exists()
 
 
@@ -1073,7 +1073,7 @@ def resume_publish(
 def _published_from_disk(writer: CorpusWriter, opened: OpenedPublication) -> Published:
     """A done attempt's outcome, read back from its binding revision."""
     address = binding_address(opened.intent.view, opened.intent.destination)
-    binding_id = f"{BINDING_KIND}:{address.project}.{address.local}.{binding_uid(opened.intent.event_token)}"
+    binding_id = f"{BINDING_KIND}:{address.root}.{address.local}.{binding_uid(opened.intent.event_token)}"
     facet = writer.read_view.get(binding_id).facets[stored.COORDINATION_FACET]
     return Published(
         opened.intent.event_token,

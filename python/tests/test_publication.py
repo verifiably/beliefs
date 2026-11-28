@@ -23,7 +23,7 @@ PINNED_ELSEWHERE = "coord:" + "c" * 32 + "/" + "d" * 32 + "@" + "e" * 32
 
 def test_the_two_addresses_differ_and_share_the_project():
     binding, marker = binding_address(VIEW, HERE), marker_address(VIEW, HERE)
-    assert binding != marker and binding.project == marker.project == VIEW.project
+    assert binding != marker and binding.root == marker.root == VIEW.root
 
 
 def test_two_spellings_of_one_directory_are_one_address():
@@ -40,7 +40,7 @@ def test_both_records_are_byte_functions_of_their_inputs():
     second = binding_record(value, corpus_id="e" * 32, marker="f" * 32, artifact="9" * 64)
     assert node_to_markdown(first) == node_to_markdown(second)
     facet = first.facets["coordination"]
-    assert coordination_revision(first).predecessors == tuple(
+    assert coordination_revision(first, shared_view_kinds=()).predecessors == tuple(
         f"publication-binding:{facet['project']}.{facet['local']}.{tip}" for tip in value.binding_tips
     )
     marker = marker_record(value, world_id="7" * 32, epoch="6" * 64, selection=("proposition:p1", "proposition:p2"))

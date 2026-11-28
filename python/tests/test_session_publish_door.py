@@ -86,7 +86,7 @@ def _mint(s: SimpleNamespace, kind: str, *, query: dict, project: CoordinationAd
         node = writer.mint_coordination(kind, content=content)
     else:
         node = writer.mint_coordination(kind, project=project, content=content)
-    return coordination_revision(node).address.pinned(node.uid)
+    return coordination_revision(node, shared_view_kinds=()).address.pinned(node.uid)
 
 
 def _files(root: Path) -> list[tuple[Path, bytes]]:
@@ -190,7 +190,7 @@ def test_the_v3_preview_attributions_are_what_publish_freezes(tmp_path: Path, mo
     preview = publication_preview(
         cast(Any, s.world),
         cast(Any, resolver),
-        coordination_revision(project).address,
+        coordination_revision(project, shared_view_kinds=()).address,
         own_pins=load_manifest(s.writer.root).profile,
     )
     assert preview.attributions is not None and len(preview.attributions) == 2

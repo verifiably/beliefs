@@ -12,7 +12,7 @@ from nodes.core.ids import NodeId
 from nodes.core.node import Node
 
 from beliefs import stored
-from beliefs.coordination import CoordinationAddress, coordination_revision
+from beliefs.coordination import CoordinationAddress, publication_revision
 from beliefs.errors import MalformedRecord
 from beliefs.identity import v1
 from beliefs.intents.publish import Destination, PublishIntent
@@ -60,8 +60,8 @@ def _address(domain: str, view: CoordinationAddress, destination: Destination) -
     if type(view) is not CoordinationAddress or type(destination) is not Destination:
         raise MalformedRecord("an address derives from a CoordinationAddress and a Destination")
     unpinned = view.unpinned()
-    local = v1.digest(domain, [unpinned.project, unpinned.local or "", destination.projection()])[:32]
-    return CoordinationAddress(unpinned.project, local)
+    local = v1.digest(domain, [unpinned.root, unpinned.local or "", destination.projection()])[:32]
+    return CoordinationAddress(unpinned.root, local)
 
 
 def binding_address(view: CoordinationAddress, destination: Destination) -> CoordinationAddress:
@@ -93,7 +93,7 @@ def _node(
     # `_coordination_node` reads only each predecessor's id, to build its supersedes edge
     predecessor_nodes = tuple(
         Node(
-            id=f"{kind}:{address.project}.{address.local}.{tip}",
+            id=f"{kind}:{address.root}.{address.local}.{tip}",
             uid=tip,
             kind=kind,
             title=kind,
@@ -103,7 +103,9 @@ def _node(
         )
         for tip in predecessors
     )
-    return CorpusWriter._coordination_node(kind, address, uid, content, predecessors=predecessor_nodes)
+    return CorpusWriter._coordination_node(
+        kind, address, uid, content, predecessors=predecessor_nodes, shared_view_kinds=frozenset()
+    )
 
 
 def binding_record(intent: PublishIntent, *, corpus_id: str, marker: str, artifact: str) -> Node:
@@ -216,7 +218,7 @@ def _marker_release_malformed(node: Node, coordination_pin: str | None) -> bool:
 def publication_content_malformed(node: Node) -> bool:
     """The closed per-kind rule beside `_validated_coordination_content`."""
     try:
-        revision = coordination_revision(node)
+        revision = publication_revision(node)
     except MalformedRecord:
         return True
     facet = node.facets[stored.COORDINATION_FACET]
@@ -291,6 +293,6 @@ def marker_consistent(node: Node) -> bool:
     uid = marker_uid(facet["event_token"])
     return (
         node.uid == uid
-        and coordination_revision(node).address == address
-        and node.id == f"{MARKER_KIND}:{address.project}.{address.local}.{uid}"
+        and publication_revision(node).address == address
+        and node.id == f"{MARKER_KIND}:{address.root}.{address.local}.{uid}"
     )

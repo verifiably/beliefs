@@ -23,7 +23,8 @@ from beliefs.errors import (
     PredecessorMismatch,
     PredecessorNotStanding,
     ProjectNotResolvable,
-    RecordAlreadyMinted,
+    CoordinationAddressOccupied,
+    CoordinationHistoryMalformed,
     ValidationRefused,
 )
 from beliefs.profile import ProfileSpec
@@ -58,7 +59,7 @@ def test_coordination_fields_reject_world_addresses(durable_coordination_roots):
     with pytest.raises(ValidationRefused):
         writer.mint_coordination(
             "task",
-            project=coordination_revision(project).address,
+            project=coordination_revision(project, shared_view_kinds=()).address,
             content=content_for("task", depends=["dataset:x"]),
         )
 
@@ -68,7 +69,7 @@ def test_renaming_a_project_preserves_every_subordinate_address(durable_coordina
     values = iter(("a" * 32, "b" * 32, "c" * 32, "d" * 32, "e" * 32))
     monkeypatch.setattr("beliefs.corpus.secrets", SimpleNamespace(token_hex=lambda _: next(values)))
     project = writer.mint_coordination("project", content=content_for("project", name="a" * 32))
-    project_address = coordination_revision(project).address
+    project_address = coordination_revision(project, shared_view_kinds=()).address
     task = writer.mint_coordination("task", project=project_address, content=content_for("task"))
     renamed = writer.revise_coordination(
         "project",
@@ -77,8 +78,8 @@ def test_renaming_a_project_preserves_every_subordinate_address(durable_coordina
         content=content_for("project", name="different"),
     )
     assert resolver.resolve(project_address) == renamed
-    assert resolver.resolve(coordination_revision(task).address) == task
-    assert coordination_revision(task).address.project == project_address.project
+    assert resolver.resolve(coordination_revision(task, shared_view_kinds=()).address) == task
+    assert coordination_revision(task, shared_view_kinds=()).address.root == project_address.root
 
 
 def test_project_identity_is_independent_of_corpus_identity_and_mount(
@@ -91,10 +92,10 @@ def test_project_identity_is_independent_of_corpus_identity_and_mount(
     second = writer.mint_coordination("project", content=content_for("project", name="two"))
     left_manifest = load_manifest(left)
     right_manifest = load_manifest(right)
-    assert coordination_revision(first).address.project != coordination_revision(second).address.project
+    assert coordination_revision(first, shared_view_kinds=()).address.root != coordination_revision(second, shared_view_kinds=()).address.root
     assert left_manifest.corpus_id == load_manifest(left).corpus_id
     Corpus(right).add(first.model_copy(deep=True))
-    assert CoordinationResolver({right: profile}).resolve(coordination_revision(first).address) == first
+    assert CoordinationResolver({right: profile}).resolve(coordination_revision(first, shared_view_kinds=()).address) == first
     assert load_manifest(left).corpus_id == left_manifest.corpus_id
     assert load_manifest(right).corpus_id == right_manifest.corpus_id
 
@@ -102,13 +103,13 @@ def test_project_identity_is_independent_of_corpus_identity_and_mount(
 def test_genesis_names_zero_predecessors(durable_coordination_roots):
     _roots, _resolver, (writer, _other) = writers(durable_coordination_roots)
     project = writer.mint_coordination("project", content=content_for("project"))
-    assert coordination_revision(project).predecessors == ()
+    assert coordination_revision(project, shared_view_kinds=()).predecessors == ()
 
 
 def test_every_edit_is_a_new_whole_revision(durable_coordination_roots):
     _roots, resolver, (writer, _other) = writers(durable_coordination_roots)
     project = writer.mint_coordination("project", content=content_for("project", name="old"))
-    address = coordination_revision(project).address
+    address = coordination_revision(project, shared_view_kinds=()).address
     revised = writer.revise_coordination(
         "project",
         address,
@@ -157,14 +158,15 @@ def test_reusing_an_existing_revision_pair_refuses_before_a_plan(durable_coordin
     values = iter(("a" * 32, "b" * 32, "a" * 32, "b" * 32))
     monkeypatch.setattr("beliefs.corpus.secrets", SimpleNamespace(token_hex=lambda _: next(values)))
     writer.mint_coordination("project", content=content_for("project"))
-    with pytest.raises(RecordAlreadyMinted):
+    # the repeated address is occupied before its (uid, id) pair could repeat
+    with pytest.raises(CoordinationAddressOccupied):
         writer.mint_coordination("project", content=content_for("project"))
 
 
 def test_a_superseded_predecessor_refuses_at_commit(durable_coordination_roots):
     _roots, _resolver, (writer, _other) = writers(durable_coordination_roots)
     first = writer.mint_coordination("project", content=content_for("project"))
-    address = coordination_revision(first).address
+    address = coordination_revision(first, shared_view_kinds=()).address
     writer.revise_coordination(
         "project",
         address,
@@ -186,12 +188,12 @@ def test_continuity_refuses_a_standing_predecessor_of_another_address_or_kind(
     _roots, _resolver, (writer, _other) = writers(durable_coordination_roots)
     project = writer.mint_coordination("project", content=content_for("project"))
     other = writer.mint_coordination("project", content=content_for("project", name="other"))
-    task = writer.mint_coordination("task", project=coordination_revision(project).address, content=content_for("task"))
+    task = writer.mint_coordination("task", project=coordination_revision(project, shared_view_kinds=()).address, content=content_for("task"))
     for predecessor in (other.uid, task.uid):
         with pytest.raises(PredecessorMismatch):
             writer.revise_coordination(
                 "project",
-                coordination_revision(project).address,
+                coordination_revision(project, shared_view_kinds=()).address,
                 predecessors=(predecessor,),
                 content=content_for("project"),
             )
@@ -204,7 +206,7 @@ def divergent(case):
     )
     genesis = left_writer.mint_coordination("project", content=content_for("project"))
     Corpus(right).add(genesis.model_copy(deep=True))
-    address = coordination_revision(genesis).address
+    address = coordination_revision(genesis, shared_view_kinds=()).address
     left_tip = left_writer.revise_coordination(
         "project",
         address,
@@ -264,13 +266,15 @@ def test_a_raw_cycle_has_no_tip_and_an_audit_finding(durable_coordination_roots)
     )
 
 
-def test_a_malformed_facet_is_reported_and_excluded(durable_coordination_roots):
+def test_a_malformed_facet_is_reported_and_refuses_its_history(durable_coordination_roots):
     root, profile = durable_coordination_roots[0][0], durable_coordination_roots[1]
     valid = raw_coordination_node("project", "a" * 32, "b" * 32)
     malformed = raw_coordination_node("project", "a" * 32, "c" * 32)
     malformed.facets[stored.COORDINATION_FACET]["project"] = "bad"
     raw_add(root, valid, malformed)
-    assert CoordinationResolver({root: profile}).resolve(CoordinationAddress("a" * 32)) == valid
+    with pytest.raises(CoordinationHistoryMalformed) as caught:
+        CoordinationResolver({root: profile}).resolve(CoordinationAddress("a" * 32))
+    assert caught.value.record == malformed.id
     assert any(
         finding.code == "coordination-facet-malformed" and finding.ref == malformed.id
         for finding in corpus_check(open_corpus(root, authority=FULL, profile=profile).read_view, profile)
@@ -300,7 +304,7 @@ def test_an_undeclared_kind_mints_nothing(durable_coordination_roots):
     with pytest.raises(ValidationRefused, match="not declared"):
         writer.mint_coordination(
             "milestone",
-            project=coordination_revision(project).address,
+            project=coordination_revision(project, shared_view_kinds=()).address,
             content=content_for("decision"),
         )
     assert all(
@@ -391,3 +395,72 @@ def test_coordination_moves_epoch_identity_not_world_maps_or_belief_input(
     )
     assert isinstance(first, Belief) and isinstance(second, Belief)
     assert first.belief_input_digest == second.belief_input_digest
+
+
+# --- coordination v4 shared views on durable mixed-pin roots (beliefs-2cb65d) ---
+
+SHARED_KINDS = ("question", "hypothesis", "topic", "theme")
+
+
+def mixed(durable_mixed_coordination_roots):
+    roots, profiles = durable_mixed_coordination_roots
+    resolver = CoordinationResolver({roots[3]: profiles[3], roots[4]: profiles[4]})
+    v3 = open_corpus(roots[3], authority=FULL, coordination_resolver=resolver, profile=profiles[3])
+    v4 = open_corpus(roots[4], authority=FULL, coordination_resolver=resolver, profile=profiles[4])
+    return roots, profiles, resolver, v3, v4
+
+
+def test_v4_mints_every_shared_kind_without_a_project_and_reads_it_back(durable_mixed_coordination_roots):
+    from coordination_fixtures import EMPTY_QUERY
+
+    roots, profiles, resolver, _v3, v4 = mixed(durable_mixed_coordination_roots)
+    shared = profiles[4].coordination_shared_view_kinds
+    minted = {kind: v4.mint_coordination(kind, content=content_for(kind)) for kind in SHARED_KINDS}
+    reopened = CoordinationResolver({roots[3]: profiles[3], roots[4]: profiles[4]})
+    for kind, node in minted.items():
+        address = coordination_revision(node, shared_view_kinds=shared).address
+        assert address.local is None and node.facets[stored.COORDINATION_FACET]["query"] == EMPTY_QUERY
+        assert reopened.resolve(address) == node == resolver.resolve(address.pinned(node.uid))
+        assert set(reopened.standing(kind)) == {address}
+    assert evaluate_empty(minted["question"]) == ()
+
+
+def evaluate_empty(node):
+    """`clauses: []` selects nothing (the projects design's empty query)."""
+    query = parse_view_query(node.facets[stored.COORDINATION_FACET]["query"])
+    return tuple(query.clauses)
+
+
+def test_each_writer_admits_only_its_own_form(durable_mixed_coordination_roots):
+    from beliefs.errors import CoordinationShapeRefused
+
+    _roots, profiles, resolver, v3, v4 = mixed(durable_mixed_coordination_roots)
+    project = v3.mint_coordination("project", content=content_for("project"))
+    project_address = coordination_revision(project, shared_view_kinds=()).address
+    scoped = v3.mint_coordination("question", project=project_address, content=content_for("question"))
+    scoped_address = coordination_revision(scoped, shared_view_kinds=()).address
+    shared = v4.mint_coordination("question", content=content_for("question"))
+    shared_address = coordination_revision(shared, shared_view_kinds=profiles[4].coordination_shared_view_kinds).address
+    with pytest.raises(CoordinationShapeRefused):
+        v4.mint_coordination("question", project=project_address, content=content_for("question"))
+    with pytest.raises(CoordinationShapeRefused):
+        v3.mint_coordination("question", content=content_for("question"))
+    with pytest.raises(CoordinationShapeRefused):
+        v4.revise_coordination(
+            "question", scoped_address, predecessors=(scoped.uid,), content=content_for("question", name="via v4")
+        )
+    with pytest.raises(CoordinationShapeRefused):
+        v3.revise_coordination(
+            "question", shared_address, predecessors=(shared.uid,), content=content_for("question", name="via v3")
+        )
+    # the old scoped form still revises through its own pin, and both forms list together
+    revised = v3.revise_coordination(
+        "question", scoped_address, predecessors=(scoped.uid,), content=content_for("question", name="via v3")
+    )
+    assert resolver.resolve(scoped_address) == revised
+    assert set(resolver.standing("question")) == {scoped_address, shared_address}
+    # a v4 project owns a task as before; a v3 project's address stays project-scoped
+    task = v4.mint_coordination("task", project=project_address, content=content_for("task"))
+    assert coordination_revision(task, shared_view_kinds=profiles[4].coordination_shared_view_kinds).address.root == (
+        project_address.root
+    )

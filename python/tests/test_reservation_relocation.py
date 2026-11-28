@@ -292,7 +292,7 @@ def test_a_published_assignment_and_its_events_admit_at_an_empty_destination(cer
         open_corpus(written, authority=PUBLISHES, profile=V2, coordination_resolver=resolver),
         resolver,
         open_world(config, authority=PUBLISHES),
-        view=coordination_revision(project).address,
+        view=coordination_revision(project, shared_view_kinds=()).address,
         destination=Destination.local(str(dest)),
         operations_root=ops,
         staging_profile=V2,

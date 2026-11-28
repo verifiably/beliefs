@@ -189,7 +189,7 @@ def test_coordination_resolves_over_every_mount_durably(corpora):
     s = corpora
     library = library_on(s.b, V2_OTHER)
     project = library.mint_coordination("project", content=content_for("project", name="in-b"))
-    address = coordination_revision(project).address.unpinned()
+    address = coordination_revision(project, shared_view_kinds=()).address.unpinned()
     session, _, ops = open_over(s, (s.a, s.b), s.a, project=address)
     assert open_ledger_reader(ops, session.session_id).initial_project == address.pinned(project.uid)
     w = fresh(session, "A", RequiredCapabilities.coordination())
@@ -222,7 +222,7 @@ def test_a_session_never_writes_a_read_mount_durably(corpora):
     predecessor leave every read mount byte-identical, and reconciliation finds nothing."""
     s = corpora
     project = library_on(s.b, V2_OTHER).mint_coordination("project", content=content_for("project", name="in-b"))
-    address = coordination_revision(project).address.unpinned()
+    address = coordination_revision(project, shared_view_kinds=()).address.unpinned()
     before = {root: state(root) for root in (s.b, s.c, s.d)}
     session, config, ops = open_over(s, (s.a, s.b, s.c, s.d), s.a)
     w = fresh(session, "A", PROPOSITIONS)

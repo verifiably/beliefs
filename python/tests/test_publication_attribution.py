@@ -656,7 +656,7 @@ def wrapper_fixture(tmp_path, monkeypatch, *, writer_version=3, source_version=2
     )
     project = raw_coordination_node("project", "f" * 32, "d" * 32)
     resolver = SimpleNamespace(mounted=lambda: (writer.root,), resolve=lambda address: project)
-    view = coordination_revision(project).address
+    view = coordination_revision(project, shared_view_kinds=()).address
     selection = SimpleNamespace(
         complete=True, selected=("run:a", "run:b"), contributing=(a, b), absent=(), unresolved=()
     )

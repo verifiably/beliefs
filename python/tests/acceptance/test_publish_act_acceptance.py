@@ -155,7 +155,7 @@ def source(work_directory):
             written=written,
             writer=open_corpus(written, authority=AUTHORITY, profile=V2, coordination_resolver=resolver),
             resolver=resolver,
-            view=coordination_revision(project).address,
+            view=coordination_revision(project, shared_view_kinds=()).address,
             ops=ops,
             dest=dest,
             a=a,
@@ -234,7 +234,7 @@ def _revise_query(s, query) -> None:
     revised = setup_writer(s).revise_coordination(
         "project", s.view.unpinned(), predecessors=(_project(s).uid,), content=content_for("project", query=query)
     )
-    s.view = coordination_revision(revised).address
+    s.view = coordination_revision(revised, shared_view_kinds=()).address
 
 
 def published_records(root: Path) -> dict[str, bytes]:
@@ -289,7 +289,7 @@ def _coordination_v1(s):
     )
     s.writer = open_corpus(written, authority=AUTHORITY, profile=v1, coordination_resolver=s.resolver)
     s.written = written
-    s.view = coordination_revision(minted).address
+    s.view = coordination_revision(minted, shared_view_kinds=()).address
     return {}
 
 

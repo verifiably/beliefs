@@ -480,8 +480,8 @@ def test_the_judgment_agrees_with_the_live_tip_rule_when_nothing_moved(coordinat
         open_corpus(root, authority=FULL, coordination_resolver=resolver, profile=profile) for root in (left, right)
     )
     project = first.mint_coordination("project", content=content_for("project"))
-    task = first.mint_coordination("task", project=coordination_revision(project).address, content=content_for("task"))
-    address = coordination_revision(task).address
+    task = first.mint_coordination("task", project=coordination_revision(project, shared_view_kinds=()).address, content=content_for("task"))
+    address = coordination_revision(task, shared_view_kinds=()).address
     revised = second.revise_coordination(
         "task", address, predecessors=(task.uid,), content=content_for("task", name="next")
     )
@@ -499,6 +499,7 @@ def test_the_judgment_agrees_with_the_live_tip_rule_when_nothing_moved(coordinat
         position=written_view.tip,
         anchors=(Anchor(mounted[right], other_view.genesis.digest, other_view.tip),),
         seam=seam,
+        shared_view_kinds={root: profile.coordination_shared_view_kinds for root in mounted},
     )
     assert judged == resolver.tips(address)
     assert uids(judged) == (revised.uid,)
@@ -511,6 +512,7 @@ def test_the_judgment_agrees_with_the_live_tip_rule_when_nothing_moved(coordinat
         position=written_view.tip,
         anchors=(Anchor(mounted[right], other_view.genesis.digest, other_view.genesis.digest),),
         seam=seam,
+        shared_view_kinds={root: profile.coordination_shared_view_kinds for root in mounted},
     )
     assert uids(before) == (task.uid,)
     # the revised file's bytes overwritten: the engine's content hash no longer matches
@@ -525,5 +527,6 @@ def test_the_judgment_agrees_with_the_live_tip_rule_when_nothing_moved(coordinat
         position=written_view.tip,
         anchors=(Anchor(mounted[right], other_view.genesis.digest, other_view.tip),),
         seam=seam,
+        shared_view_kinds={root: profile.coordination_shared_view_kinds for root in mounted},
     )
     assert refused(mismatched, "revision-mismatch")

@@ -29,7 +29,8 @@ from beliefs.errors import (
     PredecessorMismatch,
     PredecessorNotStanding,
     ProjectNotResolvable,
-    RecordAlreadyMinted,
+    CoordinationAddressOccupied,
+    CoordinationHistoryMalformed,
     ValidationRefused,
 )
 from beliefs.profile import compile_profile
@@ -76,14 +77,17 @@ def test_a_pinned_address_reads_an_immutable_superseded_revision(tmp_path, base_
     assert resolver.resolve(CoordinationAddress(A, revision=C)) == old
 
 
-def test_malformed_facets_are_reported_and_excluded_from_tips(tmp_path, base_contract):
+def test_malformed_facets_are_reported_and_refuse_the_history_they_damage(tmp_path, base_contract):
     profile = coordination_profile(base_contract)
     root = mounted_root(tmp_path, profile)
     valid = raw_coordination_node("project", A, C)
     malformed = raw_coordination_node("project", A, D)
     malformed.facets[stored.COORDINATION_FACET]["project"] = "bad"
     raw_add(root, valid, malformed)
-    assert CoordinationResolver({root: profile}).resolve(CoordinationAddress(A)) == valid
+    # diagnosed, never skipped: skipping would certify `valid` as the standing tip
+    with pytest.raises(CoordinationHistoryMalformed) as caught:
+        CoordinationResolver({root: profile}).resolve(CoordinationAddress(A))
+    assert (caught.value.holder, caught.value.record) == (root.resolve(), malformed.id)
     findings = corpus_check(CorpusWriter(root, DefaultExecutor, authority=FULL, profile=profile).read_view, profile)
     assert [(finding.code, finding.ref) for finding in findings if finding.code.startswith("coordination-")] == [
         ("coordination-facet-malformed", malformed.id)
@@ -179,7 +183,7 @@ def test_content_is_closed_and_tier_checked(tmp_path, base_contract, mutation):
     profile = coordination_profile(base_contract)
     writer, _ = writer_with_resolver(tmp_path, profile)
     project = writer.mint_coordination("project", content=content_for("project"))
-    project_address = coordination_revision(project).address
+    project_address = coordination_revision(project, shared_view_kinds=()).address
     kind = "task" if mutation in {"bad-status", "world-depends"} else "note"
     content = content_for(kind)
     if mutation == "missing":
@@ -271,7 +275,7 @@ def test_an_earlier_contract_version_authorizes_nothing_added_later(tmp_path, ba
     with pytest.raises(ValidationRefused, match="not declared"):
         writer.mint_coordination(
             "milestone",
-            project=coordination_revision(project).address,
+            project=coordination_revision(project, shared_view_kinds=()).address,
             content=content_for("decision"),
         )
 
@@ -280,7 +284,7 @@ def test_revision_is_a_new_whole_record_and_the_old_revision_remains_pinnable(tm
     profile = coordination_profile(base_contract)
     writer, resolver = writer_with_resolver(tmp_path, profile)
     project = writer.mint_coordination("project", content=content_for("project", name="Old"))
-    address = coordination_revision(project).address
+    address = coordination_revision(project, shared_view_kinds=()).address
     revised = writer.revise_coordination(
         "project",
         address,
@@ -297,7 +301,7 @@ def test_continuity_is_checked_before_standing(tmp_path, base_contract):
     profile = coordination_profile(base_contract)
     writer, _ = writer_with_resolver(tmp_path, profile)
     project = writer.mint_coordination("project", content=content_for("project"))
-    project_address = coordination_revision(project).address
+    project_address = coordination_revision(project, shared_view_kinds=()).address
     task = writer.mint_coordination("task", project=project_address, content=content_for("task"))
     with pytest.raises(PredecessorMismatch):
         writer.revise_coordination(
@@ -312,7 +316,7 @@ def test_a_superseded_predecessor_refuses_at_commit(tmp_path, base_contract):
     profile = coordination_profile(base_contract)
     writer, _ = writer_with_resolver(tmp_path, profile)
     first = writer.mint_coordination("project", content=content_for("project"))
-    address = coordination_revision(first).address
+    address = coordination_revision(first, shared_view_kinds=()).address
     writer.revise_coordination(
         "project",
         address,
@@ -332,7 +336,7 @@ def test_revision_requires_an_unpinned_address_and_distinct_nonempty_predecessor
     profile = coordination_profile(base_contract)
     writer, _ = writer_with_resolver(tmp_path, profile)
     first = writer.mint_coordination("project", content=content_for("project"))
-    address = coordination_revision(first).address
+    address = coordination_revision(first, shared_view_kinds=()).address
     cases = (
         (address.pinned(first.uid), (first.uid,)),
         (address, ()),
@@ -360,7 +364,7 @@ def test_two_roots_diverge_and_one_all_tip_revision_repairs_without_deleting_sib
         profile=profile,
     )
     project = left_writer.mint_coordination("project", content=content_for("project"))
-    address = coordination_revision(project).address
+    address = coordination_revision(project, shared_view_kinds=()).address
     raw_add(right, project.model_copy(deep=True))
     left_tip = left_writer.revise_coordination(
         "project",
@@ -481,7 +485,8 @@ def test_an_already_minted_revision_pair_refuses_before_plan(tmp_path, base_cont
     monkeypatch.setattr("beliefs.corpus.secrets.token_hex", lambda _: next(values))
     writer.mint_coordination("project", content=content_for("project"))
     assert len(Recorder.plans) == 1
-    with pytest.raises(RecordAlreadyMinted):
+    # the address is occupied before its (uid, id) pair could repeat
+    with pytest.raises(CoordinationAddressOccupied):
         writer.mint_coordination("project", content=content_for("project"))
     assert len(Recorder.plans) == 1
 
@@ -503,7 +508,7 @@ COMPOSITE_QUERY = {
 def test_composite_and_composes_are_spellable_only_under_v2(tmp_path, base_contract, version, admitted):
     writer, _resolver = writer_with_resolver(tmp_path, coordination_profile(base_contract, version=version))
     project = writer.mint_coordination("project", content=content_for("project"))
-    address = coordination_revision(project).address
+    address = coordination_revision(project, shared_view_kinds=()).address
     content = content_for("question", query=COMPOSITE_QUERY)
     if admitted:
         assert writer.mint_coordination("question", project=address, content=content).kind == "question"
@@ -519,11 +524,11 @@ def test_the_family_doors_refuse_the_publication_kinds(tmp_path, base_contract, 
     profile = coordination_profile(base_contract, version=2)
     writer, _resolver = writer_with_resolver(tmp_path, profile)
     project = writer.mint_coordination("project", content=content_for("project"))
-    address = coordination_revision(project).address
+    address = coordination_revision(project, shared_view_kinds=()).address
     with pytest.raises(KindNotMintedHere):
         writer.mint_coordination(kind, project=address, content={})
     with pytest.raises(KindNotMintedHere):
-        writer.revise_coordination(kind, CoordinationAddress(address.project, A), predecessors=(B,), content={})
+        writer.revise_coordination(kind, CoordinationAddress(address.root, A), predecessors=(B,), content={})
 
 
 def test_the_audit_applies_the_publication_content_rule(tmp_path, base_contract):
@@ -541,3 +546,178 @@ def test_the_audit_applies_the_publication_content_rule(tmp_path, base_contract)
     codes = {(f.code, f.ref) for f in corpus_check(writer.read_view, profile)}
     assert ("coordination-facet-malformed", bad.id) in codes
     assert ("coordination-facet-malformed", good.id) not in codes
+
+
+# --- coordination v4: owner-free shared views (beliefs-2cb65d) ------------------
+
+SHARED_KINDS = ("question", "hypothesis", "topic", "theme")
+V4_SHARED = frozenset(SHARED_KINDS)
+
+
+def v4_writer(root, base_contract):
+    profile = coordination_profile(base_contract, version=4)
+    writer, resolver = writer_with_resolver(root, profile)
+    return writer, resolver, profile
+
+
+def _stored_ids(root):
+    return sorted(path.relative_to(root).as_posix() for path in root.rglob("*.md"))
+
+
+@pytest.mark.parametrize("kind", SHARED_KINDS)
+def test_v4_mints_each_shared_kind_at_an_owner_free_root(tmp_path, base_contract, monkeypatch, kind):
+    from coordination_fixtures import EMPTY_QUERY
+
+    writer, resolver, _profile = v4_writer(tmp_path, base_contract)
+    values = iter((A, B))
+    monkeypatch.setattr("beliefs.corpus.secrets.token_hex", lambda _: next(values))
+    view = writer.mint_coordination(kind, content=content_for(kind))
+    facet = view.facets[stored.COORDINATION_FACET]
+    assert (view.id, view.uid, view.relations) == (f"{kind}:{A}.{B}", B, [])
+    assert facet["view_id"] == A and "project" not in facet and "local" not in facet
+    assert facet["query"] == EMPTY_QUERY
+    revision = coordination_revision(view, shared_view_kinds=V4_SHARED)
+    assert revision.address == CoordinationAddress(A) and str(revision.address) == f"coord:{A}"
+    assert resolver.resolve(CoordinationAddress.parse(f"coord:{A}")) == view
+    assert resolver.resolve(CoordinationAddress.parse(f"coord:{A}@{B}")) == view
+
+
+def test_a_shared_revision_keeps_its_identity_when_its_name_changes(tmp_path, base_contract):
+    writer, resolver, _profile = v4_writer(tmp_path, base_contract)
+    first = writer.mint_coordination("question", content=content_for("question", name="Old wording"))
+    address = coordination_revision(first, shared_view_kinds=V4_SHARED).address
+    second = writer.revise_coordination(
+        "question", address, predecessors=(first.uid,), content=content_for("question", name="New wording")
+    )
+    assert coordination_revision(second, shared_view_kinds=V4_SHARED).address == address
+    assert second.id == f"question:{address.root}.{second.uid}"
+    assert [relation.target for relation in second.relations] == [first.id]
+    assert resolver.resolve(address) == second
+    assert resolver.resolve(address.pinned(first.uid)) == first
+    assert CoordinationAddress.parse(str(address.pinned(second.uid))) == address.pinned(second.uid)
+
+
+def test_v4_refuses_an_owner_for_a_shared_kind_before_any_effect(tmp_path, base_contract):
+    from beliefs.errors import CoordinationShapeRefused
+
+    writer, _resolver, _profile = v4_writer(tmp_path, base_contract)
+    project = writer.mint_coordination("project", content=content_for("project"))
+    before = _stored_ids(tmp_path)
+    with pytest.raises(CoordinationShapeRefused, match="owner-free"):
+        writer.mint_coordination(
+            "question",
+            project=coordination_revision(project, shared_view_kinds=V4_SHARED).address,
+            content=content_for("question"),
+        )
+    assert _stored_ids(tmp_path) == before
+
+
+def test_v4_still_scopes_a_task_under_a_project(tmp_path, base_contract):
+    writer, resolver, _profile = v4_writer(tmp_path, base_contract)
+    project = writer.mint_coordination("project", content=content_for("project"))
+    project_address = coordination_revision(project, shared_view_kinds=V4_SHARED).address
+    task = writer.mint_coordination("task", project=project_address, content=content_for("task"))
+    address = coordination_revision(task, shared_view_kinds=V4_SHARED).address
+    assert address.root == project_address.root and address.local is not None
+    assert resolver.resolve(address) == task
+
+
+def test_v3_refuses_owner_free_shared_writes(tmp_path, base_contract):
+    from beliefs.errors import CoordinationShapeRefused
+
+    writer, _resolver = writer_with_resolver(tmp_path, coordination_profile(base_contract, version=3))
+    with pytest.raises(CoordinationShapeRefused, match="v4"):
+        writer.mint_coordination("question", content=content_for("question"))
+    with pytest.raises(CoordinationShapeRefused, match="v4"):
+        writer.revise_coordination(
+            "question", CoordinationAddress(A), predecessors=(B,), content=content_for("question")
+        )
+    assert _stored_ids(tmp_path) == []
+
+
+def test_v4_refuses_a_scoped_revision_of_a_shared_kind(tmp_path, base_contract):
+    from beliefs.errors import CoordinationShapeRefused
+
+    writer, _resolver, _profile = v4_writer(tmp_path, base_contract)
+    with pytest.raises(CoordinationShapeRefused, match="project-scoped"):
+        writer.revise_coordination(
+            "question", CoordinationAddress(A, C), predecessors=(B,), content=content_for("question")
+        )
+
+
+def test_a_v3_writer_still_revises_a_scoped_view(tmp_path, base_contract):
+    writer, resolver = writer_with_resolver(tmp_path, coordination_profile(base_contract, version=3))
+    project = writer.mint_coordination("project", content=content_for("project"))
+    project_address = coordination_revision(project, shared_view_kinds=frozenset()).address
+    question = writer.mint_coordination("question", project=project_address, content=content_for("question"))
+    address = coordination_revision(question, shared_view_kinds=frozenset()).address
+    assert address.root == project_address.root and address.local is not None
+    revised = writer.revise_coordination(
+        "question", address, predecessors=(question.uid,), content=content_for("question", name="again")
+    )
+    assert resolver.resolve(address) == revised
+
+
+def test_a_superseded_shared_predecessor_refuses(tmp_path, base_contract):
+    writer, _resolver, _profile = v4_writer(tmp_path, base_contract)
+    first = writer.mint_coordination("question", content=content_for("question"))
+    address = coordination_revision(first, shared_view_kinds=V4_SHARED).address
+    writer.revise_coordination("question", address, predecessors=(first.uid,), content=content_for("question"))
+    with pytest.raises(PredecessorNotStanding):
+        writer.revise_coordination("question", address, predecessors=(first.uid,), content=content_for("question"))
+
+
+@pytest.mark.parametrize("first, second", [("project", "question"), ("question", "project"), ("topic", "theme")])
+def test_genesis_refuses_a_root_already_occupied_by_another_kind(tmp_path, base_contract, monkeypatch, first, second):
+    from beliefs.errors import CoordinationAddressOccupied
+
+    writer, _resolver, _profile = v4_writer(tmp_path, base_contract)
+    values = iter((A, B, A, C))
+    monkeypatch.setattr("beliefs.corpus.secrets.token_hex", lambda _: next(values))
+    writer.mint_coordination(first, content=content_for(first))
+    before = _stored_ids(tmp_path)
+    with pytest.raises(CoordinationAddressOccupied, match=f"coord:{A}"):
+        writer.mint_coordination(second, content=content_for(second))
+    assert _stored_ids(tmp_path) == before
+
+
+def test_genesis_refuses_a_root_whose_subordinates_already_occupy_it(tmp_path, base_contract, monkeypatch):
+    from beliefs.errors import CoordinationAddressOccupied
+
+    writer, _resolver, _profile = v4_writer(tmp_path, base_contract)
+    project = writer.mint_coordination("project", content=content_for("project"))
+    root = coordination_revision(project, shared_view_kinds=V4_SHARED).address.root
+    values = iter((root, D))
+    monkeypatch.setattr("beliefs.corpus.secrets.token_hex", lambda _: next(values))
+    with pytest.raises(CoordinationAddressOccupied):
+        writer.mint_coordination("question", content=content_for("question"))
+
+
+def test_kinds_that_disagree_at_one_root_when_histories_meet_are_malformed(tmp_path, base_contract):
+    from beliefs.errors import CoordinationHistoryMalformed
+
+    profile = coordination_profile(base_contract, version=4)
+    left = mounted_root(tmp_path / "left", profile)
+    right = mounted_root(tmp_path / "right", profile)
+    raw_add(left, raw_coordination_node("question", A, C, shared=True))
+    raw_add(right, raw_coordination_node("project", A, D))
+    resolver = CoordinationResolver({left: profile, right: profile})
+    for read in (lambda: resolver.resolve(CoordinationAddress(A)), lambda: resolver.standing("question")):
+        with pytest.raises(CoordinationHistoryMalformed, match="kind"):
+            read()
+
+
+def test_a_project_only_input_refuses_a_shared_root_and_names_its_kind(tmp_path, base_contract):
+    from beliefs.session.writer import resolve_project
+
+    profile = coordination_profile(base_contract, version=4)
+    left = mounted_root(tmp_path / "left", profile)
+    right = mounted_root(tmp_path / "right", profile)
+    raw_add(left, raw_coordination_node("question", A, C, shared=True))
+    resolver = CoordinationResolver({left: profile, right: profile})
+    with pytest.raises(ProjectNotResolvable, match="question"):
+        resolve_project(resolver, CoordinationAddress(A))
+    raw_add(right, raw_coordination_node("question", A, D, shared=True))
+    with pytest.raises(ProjectNotResolvable, match="question") as caught:
+        resolve_project(resolver, CoordinationAddress(A))
+    assert caught.value.tips == (C, D)

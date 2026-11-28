@@ -293,7 +293,7 @@ def _revise_coordination(authority, work):
     project = _STATE[work]["project"]
     return _coordination_writer(authority, work).revise_coordination(
         "project",
-        coordination_revision(project).address,
+        coordination_revision(project, shared_view_kinds=()).address,
         predecessors=(project.uid,),
         content=content_for("project", name="renamed"),
     )
@@ -784,7 +784,7 @@ def _prepare_publication(work: Path, _request) -> None:
     _STATE[work]["opened"] = _open_publication(
         writer,
         resolver,
-        view=coordination_revision(project).address,
+        view=coordination_revision(project, shared_view_kinds=()).address,
         destination=Destination.local("/srv/published/entry"),
         clock=lambda: _PUBLICATION_AT,
         seam=science_root.moment_seam(),
