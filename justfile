@@ -46,7 +46,7 @@ test_cmd := py_test_cmd + " && " + ts_test_cmd
 # Focused pytest selection, relative to python/. Override one_cmd for Vitest (AGENTS.md).
 one_cmd := "cd python && uv run --frozen pytest"
 hygiene_cmd := "python3 tools/ops-check && python3 tools/ops-docs check && python3 python/tools/check_doc_links.py && (cd python && uv run --frozen python tools/check_shipped_contracts.py)"
-# The always-run checks (protected under tt policy) and the code checks (broad).
+# The always-run checks: hygiene (protected under tt policy) and the code checks (not a broad target).
 check_hygiene_cmd := hygiene_cmd + " && tasks check"
 check_code_cmd := py_check_cmd + " && " + ts_check_cmd
 
@@ -136,7 +136,7 @@ setup:
 
 # Hook targets time their hygiene only, so the report can cost the hook itself.
 #
-# Each hook times its hygiene under its own target, then runs the broad children as
+# Each hook times its hygiene under its own target, then runs check-code and the suite as
 # nested recipes, so tt decides each child separately and a failure stops the rest.
 #
 # The pre-commit hook: hygiene, then the code checks.

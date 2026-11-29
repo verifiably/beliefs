@@ -167,9 +167,9 @@ records each run.
 | `just test-acceptance` | Every acceptance module on the certified host ([below](#acceptance-tests)) |
 
 `.tt.toml` sets `automatic_broad = false`, so the broad targets it lists (`test`,
-`test-fast`, `test-push`, `check-code`, `ci-python`, `ci-typescript`) are recorded
-as skipped locally unless `TT_FORCE=1` is set. A skip is not a pass. `test-one`,
-`test-full`, `test-acceptance`, `check-hygiene` and `setup` always run. Use
+`test-fast`, `test-push`, `ci-python`, `ci-typescript`) are recorded as skipped
+locally unless `TT_FORCE=1` is set. A skip is not a pass. `test-one`, `test-full`,
+`test-acceptance`, `check-hygiene`, `check-code` and `setup` always run. Use
 `just test-full` for deliberate suite evidence and `TT_FORCE=1 just gate` for the
 whole gate.
 

@@ -86,11 +86,12 @@ def test_one_preserves_arguments_and_records_the_run(tmp_path: Path) -> None:
 
 _HYGIENE = ["ops-check", "ops-docs", "check-doc-links", "check-shipped-contracts", "tasks"]
 _CHECK_CODE = ["uv", "uv", "uv", "npm", "npm"]
+# check-code is not a broad target, so policy-off skips only the suites.
 _BROAD_CHILDREN = {
-    "hook-pre-commit": {"check-code"},
-    "check": {"check-code"},
-    "hook-pre-push": {"check-code", "test"},
-    "hook-pre-push-fast": {"check-code", "test-push"},
+    "hook-pre-commit": set(),
+    "check": set(),
+    "hook-pre-push": {"test"},
+    "hook-pre-push-fast": {"test-push"},
 }
 
 
@@ -99,12 +100,13 @@ def _outcomes(rows: list[dict]) -> list[tuple[str, str, str]]:
 
 
 @pytest.mark.parametrize("recipe", sorted(_BROAD_CHILDREN))
-def test_policy_off_keeps_hygiene_and_skips_broad_children(tmp_path: Path, recipe: str) -> None:
+def test_policy_off_keeps_hygiene_and_code_checks_and_skips_broad_children(tmp_path: Path, recipe: str) -> None:
     checkout = Checkout(tmp_path)
     checkout.policy()
     result = checkout.just(recipe)
     assert result.returncode == 0, result.stderr
-    assert checkout.names() == _HYGIENE
+    assert checkout.names() == _HYGIENE + _CHECK_CODE
+    assert ("check-code", "ran", "default") in _outcomes(checkout.rows())
     skipped = [row for row in checkout.rows() if row["execution"] == "skipped"]
     assert {row["target"] for row in skipped} == _BROAD_CHILDREN[recipe]
     assert all(row[key] is None for row in skipped for key in ("exit", "tests", "selection", "slowest"))
@@ -292,7 +294,7 @@ def test_hook_clears_git_local_environment(tmp_path: Path) -> None:
     result = checkout.run("sh", ".githooks/pre-push", "origin", "git@example.invalid:repo", stdin="bad\n")
     assert result.returncode == 0, result.stderr
     children = [event for event in checkout.events() if event[0] != "ssh"]
-    assert [event[0] for event in children] == _HYGIENE
+    assert [event[0] for event in children] == _HYGIENE + _CHECK_CODE
     assert all(event[3] is None for event in children)
 
 

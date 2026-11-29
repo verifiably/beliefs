@@ -9,7 +9,7 @@
 # Which gate: the shortened one (hygiene, code checks and the fixed push set) only when
 # the push goes to the remote CI watches (ci_remote) and CI runs the full suite for every
 # ref in it (ci_suite_refs); otherwise the full gate. Each recipe runs hygiene, then its
-# broad children, which tt policy may skip; on the full route, a push whose local suite
+# children (check-code, then the suite, which tt policy may skip); on the full route, a push whose local suite
 # policy skips is warned that no remote coverage is declared for it. Configuration and
 # input are validated before deletions are set aside, so an empty ci_suite_refs or a
 # malformed line always gets the full gate. The recipe gets
