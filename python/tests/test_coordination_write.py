@@ -21,7 +21,7 @@ from profiles import BASE
 from beliefs import stored
 from beliefs.contract import parse_base_contract
 from beliefs.coordination import CoordinationAddress, CoordinationRefused, coordination_revision
-from beliefs.corpus import CoordinationResolver, CorpusWriter, corpus_check
+from beliefs.corpus import CoordinationResolver, CorpusWriter, ReadView, corpus_check
 from beliefs.errors import (
     ContractMismatch,
     CoordinationAddressOccupied,
@@ -737,6 +737,41 @@ def _project_and_view(writer, shared=V4_SHARED):
         coordination_revision(project, shared_view_kinds=shared).address,
         coordination_revision(view, shared_view_kinds=shared).address,
     )
+
+
+def test_inclusion_writes_open_each_mount_once(tmp_path, base_contract, monkeypatch):
+    from beliefs.coordination import inclusion_address
+
+    root = tmp_path / "v4"
+    writer, _, profile = v4_writer(root, base_contract)
+    question = writer.mint_coordination("question", content=content_for("question"))
+    view = coordination_revision(question, shared_view_kinds=V4_SHARED).address
+    project = CoordinationAddress(A)
+    earlier_profile = coordination_profile(base_contract, version=3)
+    other = mounted_root(tmp_path / "v3", earlier_profile)
+    raw_add(other, raw_coordination_node("project", A, C))
+    resolver = CoordinationResolver({root: profile, other: earlier_profile})
+    writer = CorpusWriter(root, DefaultExecutor, authority=FULL, coordination_resolver=resolver, profile=profile)
+    opened = []
+    open_root = ReadView.opened_at
+
+    def record_open(_cls, path):
+        opened.append(path)
+        return open_root(path)
+
+    monkeypatch.setattr(ReadView, "opened_at", classmethod(record_open))
+
+    inclusion = writer.mint_coordination("inclusion", project=project, content=_inclusion_content(view))
+    mint_opens = tuple(opened)
+    opened.clear()
+    writer.revise_coordination(
+        "inclusion",
+        inclusion_address(project, view),
+        predecessors=(inclusion.uid,),
+        content=_inclusion_content(view, status="withdrawn"),
+    )
+
+    assert (mint_opens, tuple(opened)) == ((other, root), (other, root))
 
 
 def test_the_pair_address_is_derived_from_the_canonical_ordered_pair():
