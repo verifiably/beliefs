@@ -1,2 +1,2 @@
 automatic_broad = false
-broad_targets = ["test", "test-fast", "test-push", "check-code", "ci-python", "ci-typescript"]
+broad_targets = ["test", "test-fast", "test-push", "ci-python", "ci-typescript"]
