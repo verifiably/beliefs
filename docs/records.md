@@ -1469,7 +1469,14 @@ some data. Its fields are:
 - `bound` (optional): a mapping from a non-empty name to a `sha256:` or `sha256-tree:` digest;
 - `account`: a non-empty string telling what happened;
 - `observer` and `recorded_by`: actors, in the form the permit accepts;
-- `observed_at`: a whole-second UTC timestamp;
+- `observed_at`: when the look happened, in one of two canonical spellings kept
+  exactly as written: a whole-second UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`), or a
+  UTC day (`YYYY-MM-DD`, a valid Gregorian date in years 0001–9999) for a look
+  known only to have happened sometime that UTC day. Partial dates, offsets and
+  non-ASCII digits are refused. The spellings are disjoint: a day and midnight on
+  that day are different events with different ids, and a midnight timestamp
+  still states that exact second. Interval endpoints and an assignment's
+  `assigned_at` stay whole-second timestamps;
 - `propositions`: `proposition:` references, sorted and distinct;
 - `evidence` (optional): sorted, distinct `<scheme>:<rest>` tokens. A token whose
   scheme names a world kind other than `act-report`, `run` or `holdings-observation`
@@ -1611,10 +1618,18 @@ Three module functions in `beliefs.reservation` read the kinds through any view 
 
 - `exposure_events(view, *, subject=None, proposition=None)` returns every stored
   event matching each of `subject` and `proposition` that is given, ordered by
-  `observed_at` then id. A malformed event raises `MalformedRecord` instead of
-  being skipped, since skipping would understate exposure;
+  the stored `observed_at` spelling then id. A UTC day therefore lists ahead of
+  that day's timestamps; the order does not show that the day's look preceded
+  them. A malformed event raises `MalformedRecord` instead of being skipped, since
+  skipping would understate exposure;
 - `assignment_head(view, chain, *, scope=None)`, above;
 - `assignment_changes_of(view, ref)`, above.
+
+`observed_at_bounds(observed_at)` gives the earliest and latest whole UTC seconds
+an `observed_at` admits: an exact timestamp twice, a UTC day its `T00:00:00Z` and
+`T23:59:59Z`. A look definitely preceded an instant when its latest second is
+strictly earlier, and possibly preceded it when its earliest second is; exact
+timestamps compare as themselves.
 
 ### Publication
 
