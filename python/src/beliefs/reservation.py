@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Container, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from enum import Enum
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar, cast, final
@@ -59,6 +59,7 @@ __all__ = [
     "exposure_event_from_facet",
     "exposure_event_refusal",
     "exposure_events",
+    "observed_at_bounds",
     "reservation_assignment_from_facet",
     "unit_facet",
     "unit_from_facet",
@@ -74,6 +75,7 @@ EFFECTS = ("exposing", "non-exposing")
 OPEN = "open"
 
 _TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 _RESOURCE_DIGEST = re.compile(r"^sha256(?:-tree)?:[0-9a-f]{64}$")
 _NAME = re.compile(r"^[a-z][a-z0-9-]*$")
@@ -102,6 +104,34 @@ def _timestamp(value: object, where: str) -> str:
     except ValueError as caught:
         raise _refuse(f"{where}: {value!r} is not a calendar time: {caught}") from caught
     return value
+
+
+def _observed_at(value: object) -> str:
+    """An exposure event's `observed_at`: a whole-second UTC timestamp, or a look known only to its
+    UTC day as a Gregorian `YYYY-MM-DD` (years 0001-9999). Only the event takes the day; interval
+    endpoints and assignment times stay whole seconds. The input string is kept as given."""
+    if type(value) is str and _DAY.fullmatch(value) is not None:
+        try:
+            date.fromisoformat(value)
+        except ValueError as caught:
+            raise _refuse(f"observed_at: {value!r} is not a calendar date: {caught}") from caught
+        return value
+    if type(value) is not str or _TIMESTAMP.fullmatch(value) is None:
+        raise _refuse(
+            f"observed_at: {value!r} is neither a whole-second YYYY-MM-DDTHH:MM:SSZ timestamp nor a UTC day YYYY-MM-DD"
+        )
+    return _timestamp(value, "observed_at")
+
+
+def observed_at_bounds(observed_at: str) -> tuple[str, str]:
+    """The earliest and latest whole UTC seconds an `observed_at` admits: an exact second twice, a
+    UTC day its first and last second. A look definitely preceded an instant when its latest second
+    is strictly earlier; it possibly preceded it when its earliest second is. Listing order (stored
+    spelling, then address) puts a day ahead of that day's seconds and proves neither."""
+    value = _observed_at(observed_at)
+    if _DAY.fullmatch(value) is not None:
+        return f"{value}T00:00:00Z", f"{value}T23:59:59Z"
+    return value, value
 
 
 def _digest(value: object, where: str) -> str:
@@ -365,7 +395,7 @@ class ExposureEvent:
         _text(self.account, "an exposure event's account")
         _strings((self.observer,), "observer", actors=True)
         _strings((self.recorded_by,), "recorded_by", actors=True)
-        _timestamp(self.observed_at, "observed_at")
+        _observed_at(self.observed_at)
         _strings(self.propositions, "propositions", ("proposition:",))
         _strings(self.evidence, "evidence", tokens=_EVENT_KERNEL_EVIDENCE)
 
@@ -822,8 +852,9 @@ def exposure_events(
 ) -> tuple[ExposureEvent, ...]:
     """Every stored exposure event, narrowed to those whose `exposes` edges name `subject` and whose
     `concerns` edges name `proposition` (the facet's `subjects` and `propositions`, which the edges
-    mirror), ordered by `observed_at` then id. A malformed event refuses (`MalformedRecord`): a reader
-    that skipped it would understate exposure."""
+    mirror), ordered by the stored `observed_at` spelling then id (a UTC day sorts ahead of that
+    day's seconds; `observed_at_bounds`, not this order, decides precedence). A malformed event
+    refuses (`MalformedRecord`): a reader that skipped it would understate exposure."""
     from beliefs import stored  # local: `stored` imports this module
 
     found: list[ExposureEvent] = []

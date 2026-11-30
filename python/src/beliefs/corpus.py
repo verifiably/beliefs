@@ -308,9 +308,9 @@ class Finding:
 
 
 def validated_node(node: Node) -> Node:
-    """Validate a fetched record's semantic stamp and source correction history.
+    """Validate a fetched record's semantic stamp, source identifiers and correction history.
 
-    A malformed source history raises `FacetPayloadRefused`.
+    A malformed or non-canonical stored identifier, or a malformed source history, raises `FacetPayloadRefused`.
     """
     if stored.semantic_hash_missing(node):
         raise SemanticHashMissing(
@@ -324,6 +324,10 @@ def validated_node(node: Node) -> Node:
             "(semantic-hash-stale); the node is an untrusted import, not a guaranteed mutation"
         )
     if node.kind == "source":
+        try:
+            stored.validate_source_identifiers(node)
+        except MalformedRecord as caught:
+            raise FacetPayloadRefused(f"{node.id}: {stored.SOURCE_FACET}: {caught}") from caught
         try:
             stored.validate_source_history(node)
         except MalformedRecord as caught:
@@ -2406,6 +2410,11 @@ def _record_findings(
             except FacetPayloadRefused as refused:
                 findings.append(Finding("error", "facet-payload-malformed", node.id, key, str(refused)))
         if node.kind == "source":
+            try:
+                stored.validate_source_identifiers(node)
+            except MalformedRecord as refused:
+                base_valid = False
+                findings.append(Finding("error", "facet-payload-malformed", node.id, stored.SOURCE_FACET, str(refused)))
             try:
                 stored.validate_source_history(node)
             except MalformedRecord as refused:

@@ -14,9 +14,17 @@ from collections.abc import Callable, Mapping
 from beliefs.errors import IdentifierMalformed
 from beliefs.identity import v1
 
-__all__ = ["SCHEMES", "SOURCE_ADDRESS_DOMAIN", "basis", "normalize", "normalized_identifiers", "source_address"]
+__all__ = [
+    "PROVIDER_REGISTRIES",
+    "SCHEMES",
+    "SOURCE_ADDRESS_DOMAIN",
+    "basis",
+    "normalize",
+    "normalized_identifiers",
+    "source_address",
+]
 
-SCHEMES = ("doi", "pmid", "isbn", "accession")
+SCHEMES = ("doi", "pmid", "isbn", "accession", "provider")
 SOURCE_ADDRESS_DOMAIN = "science.source-address.v1"
 
 _DOI_PREFIX = re.compile(r"^(?:doi:|https?://(?:dx\.)?doi\.org/)", re.IGNORECASE)
@@ -27,6 +35,25 @@ _ISBN_PREFIX = re.compile(r"^isbn:", re.IGNORECASE)
 _ISBN10 = re.compile(r"^[0-9]{9}[0-9X]$")
 _ISBN13 = re.compile(r"^97[89][0-9]{10}$")
 _ACCESSION = re.compile(r"^[A-Z]+[A-Z0-9_.]*$")
+
+# `provider` is `<registry>:<local>`. The registry table is closed and each registry owns its local
+# syntax; every class below is ASCII-only. The reader judges spelling, never product identity: whether a
+# well-formed name denotes the smallest standing product actually read is the minting program's review.
+_MIXED_COMPONENT = r"[A-Za-z0-9]+(?:[._-][A-Za-z0-9]+)*"
+_LOWER_COMPONENT = r"[a-z0-9]+(?:[._-][a-z0-9]+)*"
+_VERSION = r"v[1-9][0-9]*"
+_ARXIV_MODERN = re.compile(r"(?P<yy>[0-9]{2})(?P<mm>[0-9]{2})\.(?P<seq>[0-9]{4,5})" + _VERSION)
+_ARXIV_HISTORICAL = re.compile(r"[a-z]+(?:-[a-z]+)*/(?P<yy>[0-9]{2})(?P<mm>[0-9]{2})(?P<seq>[0-9]{3})" + _VERSION)
+_PROVIDER_LOCAL: Mapping[str, re.Pattern[str]] = {
+    "silso": re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*"),
+    "swpc": re.compile(rf"{_MIXED_COMPONENT}(?:/{_MIXED_COMPONENT})*"),
+    "helioviewer": re.compile(r"0|[1-9][0-9]*"),
+    "hek": re.compile(r"[A-Z]{2}"),
+    "cdaw": re.compile(_MIXED_COMPONENT),
+    "ncei": re.compile(rf"{_LOWER_COMPONENT}/{_LOWER_COMPONENT}"),
+    "donki": re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*/[A-Z][A-Z0-9]*"),
+}
+PROVIDER_REGISTRIES = (*_PROVIDER_LOCAL, "arxiv")
 
 
 def _refuse(scheme: str, value: object, reason: str, detail: str) -> IdentifierMalformed:
@@ -87,7 +114,45 @@ def _accession(value: object) -> str:
     return remainder
 
 
-_RULES: Mapping[str, Callable[[object], str]] = {"doi": _doi, "pmid": _pmid, "isbn": _isbn, "accession": _accession}
+def _arxiv(local: str) -> bool:
+    """An explicitly versioned arXiv article in its canonical metadata spelling. Modern IDs begin April 2007,
+    with four sequence digits through December 2014 and five thereafter; historical `archive/YYMMNNN` IDs run
+    July 1991 to March 2007 under their original lowercase archive, never a subject-class suffix."""
+    modern = _ARXIV_MODERN.fullmatch(local)
+    if modern is not None:
+        yymm, digits = int(modern["yy"] + modern["mm"]), 4 if int(modern["yy"]) < 15 else 5
+        return 1 <= int(modern["mm"]) <= 12 and yymm >= 704 and len(modern["seq"]) == digits and int(modern["seq"]) > 0
+    historical = _ARXIV_HISTORICAL.fullmatch(local)
+    if historical is None:
+        return False
+    year = int(historical["yy"]) + (1900 if int(historical["yy"]) >= 91 else 2000)
+    month = int(historical["mm"])
+    return 1 <= month <= 12 and (1991, 7) <= (year, month) <= (2007, 3) and int(historical["seq"]) > 0
+
+
+def _provider(value: object) -> str:
+    remainder = _remainder("provider", value, re.compile(r"^$"))
+    registry, colon, local = remainder.partition(":")
+    if not colon or registry not in PROVIDER_REGISTRIES:
+        raise _refuse(
+            "provider",
+            value,
+            "malformed",
+            f"a provider identifier is <registry>:<local>, registry one of {PROVIDER_REGISTRIES}",
+        )
+    pattern = _PROVIDER_LOCAL.get(registry)
+    if not (_arxiv(local) if pattern is None else pattern.fullmatch(local) is not None):
+        raise _refuse("provider", value, "malformed", f"the local part does not match the {registry} registry's syntax")
+    return remainder
+
+
+_RULES: Mapping[str, Callable[[object], str]] = {
+    "doi": _doi,
+    "pmid": _pmid,
+    "isbn": _isbn,
+    "accession": _accession,
+    "provider": _provider,
+}
 
 
 def normalize(scheme: str, value: object) -> str:

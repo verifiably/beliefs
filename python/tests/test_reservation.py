@@ -520,3 +520,169 @@ def test_bound_and_inputs_accept_a_tree_digest_and_basis_does_not():
     _assignment(inputs=(("set", tree),))
     with pytest.raises(MalformedRecord):
         _g("a", "reserved", basis=tree)
+
+
+# Frozen before day precision entered `observed_at` (beliefs-5c7f5b), computed by the reader at
+# beliefs 1556318: exact-second events, a midnight included, keep these addresses, and the base
+# contract and its compiled profile (pinned in test_profile.py) do not move.
+_FROZEN_EVENT_ADDRESSES = {
+    "2026-11-06T10:00:00Z": "exposure-event:3754714ea9f8745a96b79cb0331b55a2b6b2c765e0fa52ae7d81d50ae9aebd69",
+    "2026-11-06T00:00:00Z": "exposure-event:38672d4acf2f6794807327ef68780c91ccc079e564444d4e5059d23592535221",
+    "2024-02-29T00:00:00Z": "exposure-event:726d918252a15eadf39ce558a44b1d061dc49025552f2228bc87a29740a5fa42",
+}
+_FROZEN_KNOWLEDGE_MIDNIGHT = "exposure-event:64f0d7065ec22dfed5ad9b6a596c0fd46b7e987c6523375f895d0d3e7a47f80f"
+_FROZEN_BASE_CONTENT_IDENTITY = "5423b2ed43eb2abaae7a15c6cfb84c9d15af3380e041bc8a00f780d3f270a945"
+
+
+@pytest.mark.parametrize(("observed_at", "address"), sorted(_FROZEN_EVENT_ADDRESSES.items()))
+def test_an_exact_second_event_keeps_its_frozen_address(observed_at, address):
+    event = _event(observed_at=observed_at)
+    assert event.id == address
+    assert exposure_event_from_facet(event.facet()).id == address
+
+
+def test_a_knowledge_event_at_midnight_keeps_its_frozen_address():
+    assert _knowledge_event().id == _FROZEN_KNOWLEDGE_MIDNIGHT
+
+
+def test_the_base_contract_identity_is_frozen():
+    from beliefs.profile import shipped_base_contract
+
+    assert shipped_base_contract().content_identity == _FROZEN_BASE_CONTENT_IDENTITY
+
+
+# A look known only to its UTC day (beliefs-5c7f5b): `observed_at` takes a Gregorian `YYYY-MM-DD`
+# as a second canonical spelling; assignment times and interval endpoints stay whole seconds.
+
+
+@pytest.mark.parametrize("day", ["2024-02-29", "0001-01-01", "9999-12-31", "2026-11-06"])
+def test_a_utc_day_round_trips_unchanged_with_its_own_address(day):
+    event = _event(observed_at=day)
+    assert event.facet()["observed_at"] == day
+    back = exposure_event_from_facet(event.facet())
+    assert back == event and back.observed_at == day and back.id == event.id
+    assert event.identity() == v1.digest(EXPOSURE_EVENT_DOMAIN, event.facet())
+    assert event.id != _event(observed_at=f"{day}T00:00:00Z").id
+
+
+def test_a_day_and_midnight_on_it_are_distinct_and_midnight_keeps_its_frozen_address():
+    assert _event(observed_at="2026-11-06").id != _FROZEN_EVENT_ADDRESSES["2026-11-06T00:00:00Z"]
+    assert _event(observed_at="2026-11-06T00:00:00Z").id == _FROZEN_EVENT_ADDRESSES["2026-11-06T00:00:00Z"]
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "2023-02-29",  # not a leap year
+        "2026-04-31",
+        "2026-13-01",
+        "0000-01-01",  # year zero
+        "10000-01-01",
+        "2026-11",  # partial
+        "2026",
+        "2026-1-06",
+        "2026-11-6",
+        "2026-11-06Z",  # offsets and zones
+        "2026-11-06+00:00",
+        "2026-11-06T00:00:00+00:00",
+        "2026-11-06T00:00Z",
+        "20261106",
+        " 2026-11-06",
+        "2026-11-06\n",
+        "２０２６-11-06",  # fullwidth digits
+        "2026-١١-06",  # Arabic-Indic digits
+        "",
+    ],
+)
+def test_a_malformed_day_is_refused(bad):
+    with pytest.raises(MalformedRecord, match="observed_at"):
+        _event(observed_at=bad)
+
+
+def test_a_non_string_observed_at_is_refused():
+    with pytest.raises(MalformedRecord, match="observed_at"):
+        _event(observed_at=20261106)
+
+
+def test_interval_endpoints_and_assignment_times_still_require_whole_seconds():
+    with pytest.raises(MalformedRecord, match="interval unit"):
+        IntervalUnit("2026-11-01", "2026-11-06T00:00:00Z")
+    with pytest.raises(MalformedRecord, match="interval unit"):
+        IntervalUnit(OPEN, "2026-11-06")
+    with pytest.raises(MalformedRecord, match="assigned_at"):
+        _assignment(assigned_at="2026-11-06")
+    with pytest.raises(MalformedRecord, match="observed_at"):
+        _knowledge_event().__class__(**{**_knowledge_event().__dict__, "observed_at": "2026-11-06T10:00Z"})
+
+
+def test_a_day_event_with_several_sources_keeps_its_subjects_and_one_exposes_edge_each():
+    first, second = "source:" + "1" * 64, "source:" + "2" * 64
+    by_interval = _event(
+        subjects=(first, second),
+        units=(IntervalUnit("2026-10-01T00:00:00Z", "2026-11-01T00:00:00Z"),),
+        observed_at="2026-11-06",
+    )
+    by_term = _event(subjects=(first, second), units=(TermUnit("sun/cycle", "25"),), observed_at="2026-11-06")
+    assert by_interval.id != by_term.id
+    for event in (by_interval, by_term):
+        node = stored.exposure_event_node(event, title="t")
+        assert [(r.predicate, r.target) for r in node.relations if r.predicate == "exposes"] == [
+            ("exposes", first),
+            ("exposes", second),
+        ]
+        assert stored.exposure_event_value(node) == event
+    with pytest.raises(MalformedRecord, match="subjects"):
+        _event(subjects=(second, first), observed_at="2026-11-06")
+    with pytest.raises(MalformedRecord, match="subjects"):
+        _event(subjects=(first, first), observed_at="2026-11-06")
+
+
+def test_exposure_time_bounds():
+    bounds = reservation.observed_at_bounds
+    assert bounds("2026-11-06T10:00:00Z") == ("2026-11-06T10:00:00Z", "2026-11-06T10:00:00Z")
+    assert bounds("2026-11-06T00:00:00Z") == ("2026-11-06T00:00:00Z", "2026-11-06T00:00:00Z")
+    assert bounds("2026-11-06") == ("2026-11-06T00:00:00Z", "2026-11-06T23:59:59Z")
+    assert bounds("2024-02-29") == ("2024-02-29T00:00:00Z", "2024-02-29T23:59:59Z")
+    with pytest.raises(MalformedRecord, match="observed_at"):
+        bounds("2023-02-29")
+
+
+def test_day_bounds_decide_definite_and_possible_precedence_strictly():
+    earliest, latest = reservation.observed_at_bounds("2026-11-06")
+    noon, midnight, end, next_midnight = (
+        "2026-11-06T12:00:00Z",
+        "2026-11-06T00:00:00Z",
+        "2026-11-06T23:59:59Z",
+        "2026-11-07T00:00:00Z",
+    )
+    # definitely before an instant: the latest possible second, strictly earlier
+    assert not latest < noon and not latest < midnight and not latest < end
+    assert latest < next_midnight
+    # possibly before an instant: the earliest possible second, strictly earlier
+    assert earliest < noon and earliest < end and earliest < next_midnight
+    assert not earliest < midnight
+    # an exact second compares as before
+    exact_earliest, exact_latest = reservation.observed_at_bounds("2026-11-06T10:00:00Z")
+    assert exact_latest < noon and exact_earliest < noon and not exact_latest < "2026-11-06T10:00:00Z"
+
+
+class _View:
+    def __init__(self, nodes):
+        self._nodes = {n.id: n for n in nodes}
+
+    def iter_stored(self):
+        return iter(self._nodes.values())
+
+    def get(self, ref):
+        return self._nodes[ref]
+
+
+def test_listing_order_is_stored_spelling_then_address_with_a_day_ahead_of_its_seconds():
+    day = _event(observed_at="2026-11-06")
+    midnight = _event(observed_at="2026-11-06T00:00:00Z")
+    noon = _event(observed_at="2026-11-06T12:00:00Z")
+    before = _event(observed_at="2026-11-05T23:59:59Z")
+    after = _event(observed_at="2026-11-07")
+    events = [after, noon, midnight, day, before]
+    view = _View([stored.exposure_event_node(e, title="t") for e in events])
+    assert reservation.exposure_events(view) == (before, day, midnight, noon, after)

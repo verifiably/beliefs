@@ -3,7 +3,7 @@ relocation and the read side."""
 
 from __future__ import annotations
 
-from typing import TypedDict
+from typing import TypedDict, cast
 
 import pytest
 from authority import ACTOR, FULL, lacking
@@ -644,3 +644,97 @@ class TestRelocation:
         survivor, *_ = consolidate((left, ADDR_B), (right, ADDR_B), rationale="r", **REPORT)
         assert survivor.uid == corrected.uid and survivor.deprecated_ids == [ADDR_A]
         assert stored.identifier_corrections(survivor) == stored.identifier_corrections(corrected)
+
+
+P = {"provider": "arxiv:2401.12345v2"}
+PD = {"doi": CANONICAL_DOI, "provider": "arxiv:2401.12345v2"}
+ADDR_P = cast(str, source.source_address(P))
+
+
+class TestProviderIdentifiers:
+    """The lower-precedence `provider` scheme through the real write, read, correction and relocation paths."""
+
+    def test_a_provider_only_source_is_admitted_at_its_provider_address(self, writer):
+        minted = writer.add(stored.source_node(title="p", identifiers={"provider": " arxiv:2401.12345v2 "}))
+        assert minted.id == ADDR_P
+        assert writer.read_view.get(ADDR_P).facets[stored.SOURCE_FACET] == {"identifiers": P}
+
+    def test_a_secondary_provider_key_keeps_the_doi_address(self, writer):
+        minted = writer.add(stored.source_node(title="p", identifiers=PD))
+        assert minted.id == source.source_address({"doi": CANONICAL_DOI})
+
+    @pytest.mark.parametrize(
+        "value,reason", [("hek:ivo://x", "malformed"), ("HEK:FL", "malformed"), (" hek:FL", "non-canonical")]
+    )
+    def test_add_refuses_a_bad_secondary_provider_beside_a_valid_doi(self, writer, value, reason):
+        node = raw_source(
+            {"doi": CANONICAL_DOI, "provider": value}, node_id=source.source_address({"doi": CANONICAL_DOI})
+        )
+        with pytest.raises(IdentifierMalformed) as caught:
+            writer.add(node)
+        assert (caught.value.scheme, caught.value.reason) == ("provider", reason)
+
+    @pytest.mark.parametrize("value", ["hek:ivo://x", " hek:FL"])
+    def test_import_refuses_a_bad_secondary_provider_beside_a_valid_doi(self, tmp_path, value):
+        from beliefs.errors import ImportRefused
+
+        importer = _writer(tmp_path / "importer")
+        node = raw_source(
+            {"doi": CANONICAL_DOI, "provider": value}, node_id=source.source_address({"doi": CANONICAL_DOI})
+        )
+        with pytest.raises((ImportRefused, IdentifierMalformed)):
+            importer.import_bundle([node], **REPORT)
+        assert importer.read_view.resolve(node.id) is None
+
+    @pytest.mark.parametrize("value", ["hek:ivo://x", " hek:FL", "hek:FL "])
+    def test_stored_read_refuses_a_bad_secondary_provider_beside_a_valid_doi(self, writer, value):
+        minted = writer.add(stored.source_node(title="p", identifiers={"doi": CANONICAL_DOI, "provider": "hek:FL"}))
+
+        def mutate(node):
+            node.facets[stored.SOURCE_FACET]["identifiers"]["provider"] = value
+            stored.stamp_semantic_identity(node)
+
+        raw_edit_history(writer, minted.id, mutate)
+        with pytest.raises(FacetPayloadRefused) as caught:
+            writer.read_view.get(minted.id)
+        assert "provider" in str(caught.value)
+        assert any(
+            finding.code == "facet-payload-malformed"
+            and finding.ref == minted.id
+            and finding.detail == stored.SOURCE_FACET
+            for finding in corpus_check(writer.read_view, BASE)
+        )
+
+    def test_stored_read_refuses_a_non_canonical_value_of_an_older_scheme_too(self, writer):
+        minted = writer.add(stored.source_node(title="p", identifiers=B))
+
+        def mutate(node):
+            node.facets[stored.SOURCE_FACET]["identifiers"]["pmid"] = " 1"
+            stored.stamp_semantic_identity(node)
+
+        raw_edit_history(writer, minted.id, mutate)
+        with pytest.raises(FacetPayloadRefused):
+            writer.read_view.get(minted.id)
+
+    def test_a_correction_adds_a_doi_to_a_provider_only_source(self, writer, tmp_path):
+        minted = writer.add(stored.source_node(title="p", identifiers=P))
+        corrected = writer.correct_identifier(minted.id, PD, grounds="the DOI is this exact revision's")
+        assert corrected.uid == minted.uid
+        assert corrected.id == source.source_address({"doi": CANONICAL_DOI}) and corrected.deprecated_ids == [ADDR_P]
+        reopened = CorpusWriter(writer.root, Recorder, authority=FULL, profile=WITH_BIOLOGY)
+        current = reopened.read_view.get(corrected.id)
+        assert current.uid == minted.uid
+        assert current.facets[stored.SOURCE_FACET] == {"identifiers": PD}
+        (correction,) = stored.identifier_corrections(current)
+        assert (dict(correction.from_identifiers), dict(correction.to_identifiers)) == (P, PD)
+        assert reopened.read_view.resolve(ADDR_P) == corrected.id
+
+    def test_relocation_carries_a_provider_history(self, two_writers):
+        left, right = two_writers
+        minted = left.add(stored.source_node(title="p", identifiers=P))
+        corrected = left.correct_identifier(minted.id, PD, grounds="g")
+        move(left, right, corrected.id, **REPORT)
+        arrived = right.read_view.get(corrected.id)
+        assert arrived.uid == minted.uid and arrived.deprecated_ids == [ADDR_P]
+        assert stored.identifier_corrections(arrived) == stored.identifier_corrections(corrected)
+        assert right.read_view.resolve(ADDR_P) == corrected.id
