@@ -16,6 +16,8 @@
  *     classatom := "\" one of  \ ] - ^   | any code point except  \ [ ] - ^
  *                  (and no doubled & ~ | inside a class: engines read them as set operations)
  *     digits    := [0-9]{1,5}, at most 65535
+ *
+ * An unbounded quantifier may not enclose another unbounded quantifier.
  */
 
 import { MalformedContract } from "./errors.js";
@@ -30,6 +32,7 @@ const QUANTIFIERS = new Set(Array.from("*+?"));
 class Walk {
   readonly cps: string[];
   i = 0;
+  lastUnbounded = -1;
 
   constructor(
     pattern: string,
@@ -69,6 +72,7 @@ class Walk {
   }
 
   piece(): void {
+    const atomStart = this.i;
     const c = this.peek() as string;
     if (c === "(") {
       if (this.cps.slice(this.i, this.i + 3).join("") !== "(?:") throw this.refuse("has a group other than '(?:'");
@@ -90,11 +94,15 @@ class Walk {
     } else {
       this.i += 1;
     }
-    this.quantifier();
+    this.quantifier(atomStart);
   }
 
-  quantifier(): void {
+  quantifier(atomStart: number): void {
     const c = this.peek();
+    if (c === "*" || c === "+") {
+      if (this.lastUnbounded >= atomStart) throw this.refuse("has nested unbounded repetition");
+      this.lastUnbounded = this.i;
+    }
     if (c !== undefined && QUANTIFIERS.has(c)) {
       this.i += 1;
     } else if (c === "{") {

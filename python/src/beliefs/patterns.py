@@ -18,6 +18,7 @@ grammar (``ts/src/patterns.ts``) and are held to one agreement oracle,
                  (and no doubled & ~ | inside a class: engines read them as set operations)
     digits    := [0-9]{1,5}, at most 65535
 
+An unbounded quantifier may not enclose another unbounded quantifier.
 Engine options are fixed, never authored: ``re.DOTALL`` with ``fullmatch`` here,
 the ``s`` and ``u`` flags with ``^(?:...)$`` in TypeScript. Terms are matched
 after NFC normalization.
@@ -44,6 +45,7 @@ class _Walk:
     def __init__(self, pattern: str, where: str) -> None:
         self.cps = list(pattern)
         self.i = 0
+        self.last_unbounded = -1
         self.where = where
 
     def refuse(self, why: str) -> MalformedContract:
@@ -70,6 +72,7 @@ class _Walk:
             self.piece()
 
     def piece(self) -> None:
+        atom_start = self.i
         c = self.peek()
         assert c is not None
         if c == "(":
@@ -94,10 +97,14 @@ class _Walk:
             raise self.refuse(f"has {c!r} outside the portable subset")
         else:
             self.i += 1
-        self.quantifier()
+        self.quantifier(atom_start)
 
-    def quantifier(self) -> None:
+    def quantifier(self, atom_start: int) -> None:
         c = self.peek()
+        if c in ("*", "+"):
+            if self.last_unbounded >= atom_start:
+                raise self.refuse("has nested unbounded repetition")
+            self.last_unbounded = self.i
         if c in _QUANTIFIERS:
             self.i += 1
         elif c == "{":

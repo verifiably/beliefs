@@ -312,6 +312,30 @@
    "pattern": "id:xy",
    "term": "id:x",
    "matches": false
+  },
+  {
+   "name": "sibling-repetitions",
+   "pattern": "(?:a+)(?:b)*",
+   "term": "aaabb",
+   "matches": true
+  },
+  {
+   "name": "bounded-outer-repeat",
+   "pattern": "(?:a+){1,2}",
+   "term": "aa",
+   "matches": true
+  },
+  {
+   "name": "bounded-inner-repeat",
+   "pattern": "(?:a{2})+",
+   "term": "aaaa",
+   "matches": true
+  },
+  {
+   "name": "escaped-plus-and-class-star",
+   "pattern": "(?:\\+[ *])+",
+   "term": "+*",
+   "matches": true
   }
  ],
  "malformed": [
@@ -454,6 +478,18 @@
   {
    "name": "bound-six-digits-upper",
    "pattern": "a{1,000002}"
+  },
+  {
+   "name": "nested-stars",
+   "pattern": "(?:a*)*"
+  },
+  {
+   "name": "nested-plus-through-choice",
+   "pattern": "(?:x|(?:a+){2})+"
+  },
+  {
+   "name": "mixed-unbounded",
+   "pattern": "(?:a*b)+"
   }
  ]
 }

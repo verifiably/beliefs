@@ -283,6 +283,9 @@ and a list of them may not repeat a value.
   and matched whole, with `.` and negated classes matching any code point including line
   terminators: Python uses `re.DOTALL` with `fullmatch`, TypeScript uses
   `^(?:pattern)$` with the `s` and `u` flags, and authors set no flags.
+  An unbounded quantifier (`*` or `+`) on a group is refused if the group contains
+  another unbounded quantifier at any depth. Sibling repetitions and a bounded
+  repetition around an unbounded one are admitted.
   `fixtures/identifier-patterns-v1.json` is the oracle both implementations are tested
   against. Write a pattern as a single-quoted YAML scalar: a double-quoted scalar
   reads `\-` as an escape YAML does not define, and the document is refused.
