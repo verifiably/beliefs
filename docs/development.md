@@ -458,6 +458,23 @@ original v1 bytes in that archive; loading alone never changes a corpus pin.
   directions: an uninventoried caller and an inventoried function that no longer
   calls a primitive both fail, and the failure message names them.
 
+## Reader changes that keep the base
+
+The `provider` source scheme (`aeacab8`) and an exposure event's UTC-day
+`observed_at` (`e80fea3`) are additive changes to two Python readers,
+`stored.external_identifiers` and `stored.exposure_event_value`. The base contract
+document and its digest domains are unchanged, so base v6 and every compiled pin
+stay where they were and every existing address keeps its value
+(`test_source_address.py` and `test_reservation.py` pin vectors computed before the
+change). The cost is that a pin cannot tell a reader that admits the new values from
+one that does not. The release unit is therefore this reader together with the science
+clients that write and display the new values: science records the beliefs revisions
+it needs and qualifies each host once with one disposable fixture round trip
+([science's development guide](https://github.com/verifiably/science/blob/main/docs/development.md#provider-identifiers-and-utc-day-events)).
+A change to the provider registry table or a registry's syntax is another such reader
+release, with acceptance and refusal vectors and a consumer round trip. Keep an older
+reader and its corpus to reproduce old reads.
+
 ## Adding a record kind
 
 World kinds are declared by the base contract, so a new kind is a new base
