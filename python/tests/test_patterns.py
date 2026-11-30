@@ -42,3 +42,9 @@ def test_a_bound_past_the_interpreters_digit_limit_is_malformed_not_value_error(
     # is refused for its length first, inside the refusal family.
     with pytest.raises(MalformedContract, match="more than five digits"):
         check_portable_pattern("a{" + "9" * 5000 + "}", where="test")
+
+
+def test_identifier_class_matches_normalized_whole_terms() -> None:
+    identifiers = IdentifierClass("id:", "id:é")
+    assert identifiers.matches("id:e\u0301")
+    assert not identifiers.matches("id:e")

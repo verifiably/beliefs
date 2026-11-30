@@ -531,19 +531,19 @@ class TestSortDeclarations:
             parse(testing_document)
 
     @pytest.mark.parametrize(
-        "identifier_class",
+        "identifier_class, message",
         [
-            {"prefix": "EX", "pattern": "EX:cafe\u0301"},  # not NFC
-            {"prefix": "EX", "pattern": "OTHER:[a-z]+"},  # does not begin with the prefix
-            {"prefix": "EX", "pattern": "EX:\\d+"},  # outside the portable subset
-            {"prefix": "EX", "pattern": 5},
-            {"prefix": "EX"},
-            {"prefix": "EX", "pattern": "EX:.+", "flags": "i"},
+            ({"prefix": "EX", "pattern": "EX:cafe\u0301"}, "not NFC"),
+            ({"prefix": "EX", "pattern": "OTHER:[a-z]+"}, "does not begin with the prefix"),
+            ({"prefix": "EX", "pattern": "EX:\\d+"}, "escape outside"),
+            ({"prefix": "EX", "pattern": 5}, "prefix and pattern are strings"),
+            ({"prefix": "EX"}, "missing field.*pattern"),
+            ({"prefix": "EX", "pattern": "EX:.+", "flags": "i"}, "unknown field.*flags"),
         ],
     )
-    def test_a_malformed_identifier_class_is_refused(self, parse, testing_document, identifier_class):
+    def test_a_malformed_identifier_class_is_refused(self, parse, testing_document, identifier_class, message):
         testing_document["sorts"]["entity"]["identifier_class"] = identifier_class
-        with pytest.raises(MalformedContract):
+        with pytest.raises(MalformedContract, match=message):
             parse(testing_document)
 
     @pytest.mark.parametrize("categories", [["subset"], ["set", "set"], "set", [None]])
@@ -571,19 +571,19 @@ class TestTemplates:
             parse(testing_document)
 
     @pytest.mark.parametrize(
-        "edge",
+        "edge, message",
         [
-            {"cause": "cause", "effect": "cause"},
-            {"cause": "cause", "effect": "outcome"},
-            {"cause": "agent", "effect": "effect"},
-            {"cause": "cause"},
-            {"cause": "cause", "effect": "effect", "sign": "+"},
-            {"cause": 0, "effect": 1},
+            ({"cause": "cause", "effect": "cause"}, "distinct roles"),
+            ({"cause": "cause", "effect": "outcome"}, "effect.*is not a role"),
+            ({"cause": "agent", "effect": "effect"}, "cause.*is not a role"),
+            ({"cause": "cause"}, "missing field.*effect"),
+            ({"cause": "cause", "effect": "effect", "sign": "+"}, "unknown field.*sign"),
+            ({"cause": 0, "effect": 1}, "cause.*is not a role"),
         ],
     )
-    def test_a_malformed_edge_is_refused(self, parse, testing_document, edge):
+    def test_a_malformed_edge_is_refused(self, parse, testing_document, edge, message):
         testing_document["templates"]["affects"]["edge"] = edge
-        with pytest.raises(MalformedContract):
+        with pytest.raises(MalformedContract, match=message):
             parse(testing_document)
 
     @pytest.mark.parametrize("field", ["min", "max"])
@@ -594,31 +594,30 @@ class TestTemplates:
 
     @pytest.mark.parametrize("value", [True, False])
     def test_coefficients_on_a_one_role_is_refused(self, parse, testing_document, value):
-        # A coefficient has no meaning on a role holding one referent, so the
-        # field never reaches a `one` role's schema projection, even as `false`.
+        # A one-role declaration cannot override its projected default of false.
         testing_document["templates"]["affects"]["roles"]["cause"]["coefficients"] = value
         with pytest.raises(MalformedContract, match="coefficients.*`one`"):
             parse(testing_document)
 
     @pytest.mark.parametrize(
-        "role",
+        "role, message",
         [
-            {"arity": "several"},
-            {"arity": 2},
-            {"arity": "many", "min": -1},
-            {"arity": "many", "min": True},
-            {"arity": "many", "min": 3, "max": 2},
-            {"arity": "many", "max": 0},
-            {"arity": "many", "coefficients": "yes"},
-            {"arity": "many", "constraint": ["subset"]},
-            {"arity": "many", "constraint": ["set", "set"]},
-            {"arity": "many", "position": 0},
-            {},
+            ({"arity": "several"}, "arity is"),
+            ({"arity": 2}, "arity is"),
+            ({"arity": "many", "min": -1}, "min: expected an integer"),
+            ({"arity": "many", "min": True}, "min: expected an integer"),
+            ({"arity": "many", "min": 3, "max": 2}, "max: expected an integer"),
+            ({"arity": "many", "max": 0}, "max: expected an integer"),
+            ({"arity": "many", "coefficients": "yes"}, "coefficients: expected true or false"),
+            ({"arity": "many", "constraint": ["subset"]}, "not a role category"),
+            ({"arity": "many", "constraint": ["set", "set"]}, "appears twice"),
+            ({"arity": "many", "position": 0}, "unknown field.*position"),
+            ({}, "missing field.*arity"),
         ],
     )
-    def test_a_malformed_role_is_refused(self, parse, testing_document, role):
+    def test_a_malformed_role_is_refused(self, parse, testing_document, role, message):
         testing_document["templates"]["correlates-with"]["roles"]["parties"] = role
-        with pytest.raises(MalformedContract):
+        with pytest.raises(MalformedContract, match=message):
             parse(testing_document)
 
     def test_a_role_constraint_names_base_categories(self, parse, testing_document):
@@ -761,11 +760,14 @@ class TestInstantiationsAndBridges:
             parse(testing_document)
 
     @pytest.mark.parametrize("table", ["instantiations", "bridges"])
-    @pytest.mark.parametrize("sorts", [[], ["entity", "entity"], "entity"])
-    def test_a_role_lists_a_set_of_sorts(self, parse, testing_document, table, sorts):
+    @pytest.mark.parametrize(
+        ("sorts", "message"),
+        [([], "non-empty list"), (["entity", "entity"], "appears twice"), ("entity", "non-empty list")],
+    )
+    def test_a_role_lists_a_set_of_sorts(self, parse, testing_document, table, sorts, message):
         name = "promotes" if table == "bridges" else "affects-entity-outcome"
         testing_document[table][name]["roles"]["cause"] = sorts
-        with pytest.raises(MalformedContract):
+        with pytest.raises(MalformedContract, match=message):
             parse(testing_document)
 
     def test_the_schema_projections(self, parse, testing_document):
@@ -802,20 +804,20 @@ class TestEstimandKeys:
         assert bridge.schema_projection() != instantiation.schema_projection()
 
     @pytest.mark.parametrize(
-        "key",
+        "key, message",
         [
-            "promotes",
-            "operator:promotes",
-            "bridge:affects-entity-outcome",
-            "instantiation:nowhere",
-            "template:affects",
-            "instantiation:testing/promotes",
-            "instantiation:",
+            ("promotes", "not a typed target"),
+            ("operator:promotes", "not a typed target"),
+            ("bridge:affects-entity-outcome", "not a bridge"),
+            ("instantiation:nowhere", "is not a.*instantiation this contract declares"),
+            ("template:affects", "not a typed target"),
+            ("instantiation:testing/promotes", "not an identifier"),
+            ("instantiation:", "not an identifier"),
         ],
     )
-    def test_a_key_naming_no_declaration_of_its_kind_refuses(self, parse, testing_document, key):
+    def test_a_key_naming_no_declaration_of_its_kind_refuses(self, parse, testing_document, key, message):
         testing_document["estimands"][key] = copy.deepcopy(testing_document["estimands"]["bridge:promotes"])
-        with pytest.raises(MalformedContract):
+        with pytest.raises(MalformedContract, match=message):
             parse(testing_document)
 
 
@@ -1109,11 +1111,12 @@ class TestRetirementIsOneWay:
         with pytest.raises(SuccessionViolation, match="different canonical schema projection"):
             parse(edited, predecessor=contract)
 
-    def test_estimands_and_duration_conventions_carry_no_retired(self, parse, testing_document):
+    @pytest.mark.parametrize("value", [True, "yes"])
+    def test_estimands_and_duration_conventions_carry_no_retired(self, parse, testing_document, value):
         for section, name in (("estimands", "bridge:promotes"), ("duration_conventions", "mean-month")):
             document = copy.deepcopy(testing_document)
-            document[section][name]["retired"] = True
-            with pytest.raises(MalformedContract):
+            document[section][name]["retired"] = value
+            with pytest.raises(MalformedContract, match="unknown field.*retired"):
                 parse(document)
 
 

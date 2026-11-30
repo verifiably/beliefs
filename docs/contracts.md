@@ -27,11 +27,10 @@ value in both. Four kinds of document are refused by one reader only: a `%TAG`
 directive that restates the default `!!` handle and a tab after a mapping colon
 (Python refuses them), and an alias used as a mapping key and a reserved directive
 such as `%FOO` (TypeScript refuses them). It checks base contracts, the domain
-grammar described below and profile compilation against the same rules, with two
-known differences: the emptiness check on a `definition` strips JavaScript's
-whitespace set rather than Python's, so a value of only U+FEFF, or only U+0085 or
-U+001C–U+001F, is refused by one side and accepted by the other; and on a document
-with several faults the two sides can report different ones first. It computes contract content identities and checks successor lineage against an
+grammar described below and profile compilation against the same rules. A template
+definition must contain at least one character outside Python’s whitespace set. On
+a document with several faults the two sides can report different ones first. It
+computes contract content identities and checks successor lineage against an
 explicit predecessor through `parseDomainContract(text, source, base, predecessor?)`.
 Both languages accept boolean retirement on sorts, dimensions, templates,
 instantiations, bridges and scope relations, and refuse un-retirement. Other
@@ -655,7 +654,8 @@ operator is a compiled template or bridge; a bridge has its template's roles,
 sign aptness, forms and edge, and its own sorts and effective layers. The profile
 keeps an admission index from each template to the typed addresses
 (`instantiation:<namespace>/<name>`) of its instantiations across every activated
-contract. A claim's admitting set is every instantiation (or, for a bridge, the
+contract. An admission lookup requires an assignment for every declared role,
+including an empty sort set for an empty many-role filling. A claim's admitting set is every instantiation (or, for a bridge, the
 bridge itself) whose sorts for each role include every sort the claim puts there;
 authoring excludes retired declarations and decode does not. Estimand declarations
 are keyed by the compiled typed address of their target and looked up for an

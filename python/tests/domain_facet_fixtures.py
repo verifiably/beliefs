@@ -21,7 +21,7 @@ from profiles import biology, pins_for
 
 from beliefs import stored
 from beliefs.belief import Availability, SuppliedContext
-from beliefs.claim import Claim, Referent, build_claim
+from beliefs.claim import Claim, Qualifier, Referent, build_claim
 from beliefs.closure import RetractionEnumeration
 from beliefs.contract import domain
 from beliefs.contract.domain import ReleaseBinding
@@ -151,6 +151,10 @@ def _claim_of(facet: dict[str, Any]) -> Claim:
         profile_with(crossing=True),
         operator=facet["operator"],
         roles=roles,
+        qualifiers={
+            name: Qualifier(value["quantifier"], Referent(**value["restriction"]))
+            for name, value in facet["qualifiers"].items()
+        },
         form=facet["form"],
         polarity=facet["polarity"],
         layer=facet["layer"],

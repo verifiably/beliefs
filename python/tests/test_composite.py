@@ -220,7 +220,8 @@ class TestConstruction:
             classify(PROFILE, facet, {})
         assert caught.value.code == "composite-node-sort"
 
-    def test_a_retired_template_refuses(self, tmp_path):
+    @pytest.mark.parametrize(("family", "name"), [("templates", "affects"), ("bridges", "promotes")])
+    def test_a_retired_operator_refuses(self, tmp_path, family, name):
         import copy
 
         import yaml
@@ -228,11 +229,12 @@ class TestConstruction:
         document = yaml.safe_load((REPO / "fixtures/contracts/testing.yaml").read_text())
         successor = copy.deepcopy(document)
         successor["lineage"] = {"successor": TESTING.content_identity}
-        successor["templates"]["affects"]["retired"] = True
+        successor[family][name]["retired"] = True
         retired = compile_profile(
             BASE, [parse_domain_contract(successor, source="<r>", base=BASE, predecessor=TESTING)]
         )
-        view = _corpus(tmp_path, _proposition("ab", AB))
+        claim = _claim(f"testing/{name}", "EX:a", "EX:y")
+        view = _corpus(tmp_path, _proposition("ab", claim))
         with pytest.raises(CompositeError) as caught:
             build_composite(
                 retired, view, shape="dag", nodes=[A, C], members=["proposition:ab"], snapshot=CONSULTED, slug="x"
@@ -294,12 +296,16 @@ class TestConstruction:
 class TestTemplateEdges:
     """A member's edge is its template's `edge` role pair (R8, §6.6)."""
 
-    def test_edge_from_template_roles(self, tmp_path):
+    def test_edge_uses_template_roles_and_excludes_the_scoping_procedure(self, tmp_path):
         # Role names, not positions, carry direction: the claim names `effect` first.
         claim = build_claim(
             PROFILE,
             operator="testing/affects",
-            roles={"effect": Referent(OUTCOME, "EX:y"), "cause": Referent(ENTITY, "EX:b")},
+            roles={
+                "effect": Referent(OUTCOME, "EX:y"),
+                "within-model": Referent("testing/procedure-spec", "procedure:" + "a" * 64),
+                "cause": Referent(ENTITY, "EX:b"),
+            },
             layer="causal",
             polarity="negative",
         )

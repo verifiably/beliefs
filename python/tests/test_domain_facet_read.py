@@ -20,6 +20,18 @@ from beliefs.facet_read import FacetRead
 from beliefs.profile import compile_profile, shipped_base_contract
 
 
+def test_seeded_estimand_answers_the_qualified_claim():
+    from domain_facet_fixtures import CLAIM_FACET, estimand_for
+
+    qualified = {
+        **CLAIM_FACET,
+        "qualifiers": {
+            "testing/setting": {"quantifier": "generic", "restriction": {"sort": "testing/entity", "term": "EX:here"}}
+        },
+    }
+    assert estimand_for(qualified).claim != estimand_for(CLAIM_FACET).claim
+
+
 def _gathered(kwargs):
     return {k: v for k, v in kwargs.items() if k != "availability"}
 

@@ -19,7 +19,7 @@
  * computes no compiled identity.
  */
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { Claim, Member, Qualifier, Referent, type RoleFilling, buildClaim } from "../src/claim.js";
 import { parseBaseContract, parseDomainContract } from "../src/contract.js";
@@ -137,9 +137,17 @@ function referentsOf(projection: FixtureProjection): FixtureReferent[] {
   return found;
 }
 
-const byName = (name: string): FixtureRow => fixture.vector.find((row) => row.name === name) as FixtureRow;
+function byName(name: string): FixtureRow {
+  const row = fixture.vector.find((entry) => entry.name === name);
+  if (!row) throw new Error(`missing claim parity fixture row: ${name}`);
+  return row;
+}
 
 describe("the fixture is about this profile", () => {
+  it("retires the v1 fixture", () => {
+    expect(existsSync(new URL("fixtures/claim-identity-v1.json", REPO_ROOT))).toBe(false);
+  });
+
   it("pins the encodings this implementation carries", () => {
     expect(fixture.claim_domain).toBe(CLAIM_DOMAIN);
     expect(fixture.identity_contract).toBe("science.identity.v1");
@@ -273,7 +281,6 @@ describe("the hard cases are present", () => {
     // composed one. An implementation that normalized at parse time, or not at
     // all, fails exactly one of the two comparisons.
     const row = byName("affects-decomposed-restriction");
-    expect(row).toBeDefined();
     const restriction = row.projection.qualifiers["testing/population"].restriction.term;
     expect(restriction).toBe(CAFE_NFD_TERM);
     expect(restriction.normalize("NFC")).not.toBe(restriction);
@@ -285,13 +292,14 @@ describe("the hard cases are present", () => {
   it("the astral and BMP pair project in code point order", () => {
     const row = byName("correlates-event-product-astral-bmp");
     const written = (row.claim.roles.parties as FixtureMember[]).map((member) => member.term);
-    const projected = (row.projection.roles.parties as FixtureMember[]).map((member) => member.term);
+    const parties = projectClaim(build(row)).roles.parties;
+    if (!Array.isArray(parties)) throw new Error("parties must project as members");
+    const projected = parties.map((member) => member.term);
     expect(written).toEqual(["EX:\u{1f600}", "EX:\uff21"]);
     expect(projected).toEqual(["EX:\uff21", "EX:\u{1f600}"]);
     // UTF-16 code-unit order is the reverse, so an implementation comparing
     // with `<` on UTF-16 strings projects this row wrongly.
-    const utf16 = [...projected].sort();
-    expect(utf16).toEqual(["EX:\u{1f600}", "EX:\uff21"]);
+    expect(projected).not.toEqual([...written].sort());
   });
 });
 
@@ -315,7 +323,7 @@ describe("the components go through the constructor", () => {
     const inapt = byName("transforms-structural");
     expect(inapt.claim.polarity).toBeNull();
     const tampered = { ...inapt, claim: { ...inapt.claim, polarity: "positive" } };
-    expect(() => build(tampered)).toThrow(/sign/);
+    expect(() => build(tampered)).toThrow("testing/transforms is sign-inapt");
   });
 });
 

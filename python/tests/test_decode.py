@@ -466,6 +466,9 @@ class TestDecodeIsAFunctionOfItsArguments:
         for wire in [
             affects(operator=""),
             affects(roles="cause"),
+            affects(roles=[ref(ENTITY, GENE)]),
+            correlates(ref(ENTITY, GENE)),
+            correlates({**member(ENTITY, GENE), "extra": 1}),
             affects(roles={"cause": ref(ENTITY, GENE), "effect": ref(OUTCOME_SORT, 7)}),  # type: ignore[arg-type]
             affects(roles={"cause": ref(ENTITY, GENE), "effect": OUTCOME}),
             affects(qualifiers=[]),
@@ -956,10 +959,11 @@ class TestStoredClaimTerms:
         )
         assert restrictions == (Referent(sort=COHORT, term=ADULTS), Referent(sort=ENTITY, term=OTHER_GENE))
 
-    def test_a_non_identifier_term_is_a_malformed_stored_value(self):
+    @pytest.mark.parametrize("term", [7, ""])
+    def test_a_non_identifier_term_is_a_malformed_stored_value(self, term):
         facet = {
             **project_claim_facet(),
-            "roles": {"cause": ref(ENTITY, GENE), "effect": {"sort": OUTCOME_SORT, "term": 7}},
+            "roles": {"cause": ref(ENTITY, GENE), "effect": {"sort": OUTCOME_SORT, "term": term}},
         }
         with pytest.raises(MalformedWireClaim):
             stored_claim_terms(stored.proposition_node("p", title="p", claim=facet))

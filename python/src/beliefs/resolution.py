@@ -395,8 +395,7 @@ def _require_record_id(record: object, kind: str) -> str:
     """A held record id in the kernel's record-id grammar for its kind: the
     identifier class of every sort bound to the kind, so an id outside it is a
     member no claim can name — `_require_term`'s defect, arriving by inventory."""
-    _require_term(record, f"kind {kind!r}")
-    assert isinstance(record, str)
+    record = _require_term(record, f"kind {kind!r}")
     prefix = "dataset:sha256:" if kind == "dataset" else f"{kind}:"
     if not re.fullmatch(f"{re.escape(prefix)}{_HEX64}", record):
         raise ResolutionError(

@@ -271,13 +271,14 @@ def _estimand(profile, claim, *, aspect=None):
     )
 
 
-class TestRoleSorts:
-    @pytest.fixture()
-    def crossing_profile(self, base_contract, testing_document):
-        crossing = _parse(base_contract, _crossing_document(), "<crossing>")
-        testing = _parse(base_contract, testing_document, "<test>")
-        return compile_profile(base_contract, [crossing, testing])
+@pytest.fixture()
+def crossing_profile(base_contract, testing_document):
+    crossing = _parse(base_contract, _crossing_document(), "<crossing>")
+    testing = _parse(base_contract, testing_document, "<test>")
+    return compile_profile(base_contract, [crossing, testing])
 
+
+class TestRoleSorts:
     def test_walk_reaches_admitting_instantiations_and_sorts(self, base_contract, testing_document, crossing_profile):
         """Case 12: `crossing` instantiates `testing`'s template; a claim it
         admits reads both namespaces."""
@@ -323,8 +324,7 @@ class TestRoleSorts:
         assert claim_contracts(claim, later, claim) == {"testing", "crossing"}
 
     def test_within_model_sort_contract_is_consulted(self, base_contract, testing_document):
-        """`crossing` declares only the procedure sort here: a claim reaches it
-        through its `within-model` referent or not at all."""
+        """The scoped claim reaches `crossing` only through its procedure sort."""
         document = _crossing_document()
         document["sorts"]["model"] = {"binding": {"kind": "world-kind", "world_kind": "procedure"}}
         profile = compile_profile(
@@ -384,12 +384,6 @@ class TestRoleSorts:
 class TestEstimandPairing:
     """P5 and P14: each estimand is paired with the claim of its assessment's
     target, never with the claim its own `claim` field names."""
-
-    @pytest.fixture()
-    def crossing_profile(self, base_contract, testing_document):
-        crossing = _parse(base_contract, _crossing_document(), "<crossing>")
-        testing = _parse(base_contract, testing_document, "<test>")
-        return compile_profile(base_contract, [crossing, testing])
 
     def test_estimand_declaration_contract_is_consulted_with_claim(self, crossing_profile):
         local = _affects(crossing_profile, ENTITY_LOCAL)

@@ -5,7 +5,7 @@ import unicodedata
 import pytest
 
 from beliefs.claim import Member, Referent, canonical_members, member_key
-from beliefs.errors import CoefficientRefused, DuplicateMember
+from beliefs.errors import CoefficientRefused, DuplicateMember, UntypedReferent
 
 COMPOSED = unicodedata.normalize("NFC", "é")
 DECOMPOSED = unicodedata.normalize("NFD", "é")
@@ -13,9 +13,9 @@ DECOMPOSED = unicodedata.normalize("NFD", "é")
 
 def test_members_sort_by_nfc_key() -> None:
     assert COMPOSED != DECOMPOSED
-    e1 = Member(Referent("x", COMPOSED))
+    accented = Member(Referent("x", COMPOSED))
     z = Member(Referent("x", "z"))
-    ordered = canonical_members([e1, z], where="role")
+    ordered = canonical_members([accented, z], where="role")
     assert [m.referent.term for m in ordered] == ["z", COMPOSED]
     ordered = canonical_members([Member(Referent("x", DECOMPOSED)), z], where="role")
     assert [m.referent.term for m in ordered] == ["z", DECOMPOSED]
@@ -45,3 +45,17 @@ def test_member_keeps_spelling() -> None:
     ordered = canonical_members([Member(Referent("x", DECOMPOSED))], where="role")
     assert ordered[0].referent.term == DECOMPOSED
     assert ordered[0].coefficient == 1
+
+
+def test_sort_precedes_term_in_nfc_order() -> None:
+    accented = Member(Referent(DECOMPOSED, "a"))
+    plain = Member(Referent("z", "b"))
+    assert canonical_members([accented, plain], where="role") == (plain, accented)
+    assert member_key(accented.referent) == (COMPOSED, "a")
+
+
+def test_untyped_member_refusals() -> None:
+    with pytest.raises(UntypedReferent, match="not a Member"):
+        canonical_members([Referent("x", "a")], where="role")  # type: ignore[list-item]
+    with pytest.raises(UntypedReferent, match="not a Referent"):
+        Member("a")  # type: ignore[arg-type]

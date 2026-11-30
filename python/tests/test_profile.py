@@ -569,6 +569,11 @@ class TestAdmission:
         with pytest.raises(ProfileError, match="agent"):
             compiled.admitting("testing/affects", {"cause": ENTITY, "agent": ENTITY}, authoring=True)
 
+    @pytest.mark.parametrize("operator", ["testing/affects", "testing/promotes"])
+    def test_an_omitted_role_refuses(self, compiled, operator):
+        with pytest.raises(ProfileError, match="missing.*effect"):
+            compiled.admitting(operator, {"cause": ENTITY}, authoring=True)
+
     def test_admitting_excludes_retired_at_authoring(self, base_contract, parse, testing_document, testing):
         document = successor(testing_document, testing)
         document["instantiations"]["affects-entity-entity"]["retired"] = True

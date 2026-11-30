@@ -2599,27 +2599,36 @@ def _unknown_entry_tags(node: Node) -> tuple[Finding, ...]:
             "register-entry-unknown",
             node.id,
             key,
-            f"{node.id}: entry {key!r} names kind {key.partition(':')[0]!r}, not one of {', '.join(ENTRY_KINDS)}",
+            f"{node.id}: entry {key!r} has no kind tag"
+            if ":" not in key
+            else f"{node.id}: entry {key!r} names kind {key.partition(':')[0]!r}, not one of {', '.join(ENTRY_KINDS)}",
         )
         for key in sorted(key for key in entries if isinstance(key, str))
-        if key.partition(":")[0] not in ENTRY_KINDS
+        if ":" not in key or key.partition(":")[0] not in ENTRY_KINDS
     )
 
 
 def _register_chain_ends(registers: Mapping[str, AssumptionsRegister]) -> tuple[str, ...]:
     """The registers compared to the pin: every chain head (a register no held
-    register names as `previous`), then every member of a cycle no head reaches.
+    register of the same namespace names as `previous`), then every member of a cycle no head reaches.
     One walk down `previous` from each head with a visited set; a `previous` that
     is not held ends its chain. Every register off a head's walk lies on a
     cycle, since each names at most one predecessor (Review Focus 3)."""
-    named = {register.previous for register in registers.values() if register.previous is not None}
+    predecessors = {
+        identity: register.previous
+        for identity, register in registers.items()
+        if register.previous is not None
+        and register.previous in registers
+        and registers[register.previous].describes.partition(":")[0] == register.describes.partition(":")[0]
+    }
+    named = set(predecessors.values())
     heads = tuple(sorted(identity for identity in registers if identity not in named))
     visited: dict[str, None] = {}
     for head in heads:
         current: str | None = head
         while current is not None and current in registers and current not in visited:
             visited[current] = None
-            current = registers[current].previous
+            current = predecessors.get(current)
     return heads + tuple(sorted(identity for identity in registers if identity not in visited))
 
 

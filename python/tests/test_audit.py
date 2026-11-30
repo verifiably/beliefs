@@ -1745,6 +1745,11 @@ class TestRegisterHygiene:
         assert _register_codes(bare_writer) == []
         assert successor != earlier
 
+    def test_foreign_successor_does_not_hide_stale_register(self, bare_writer):
+        stale = _mint_register(bare_writer, [], describes="testing:" + "0" * 64)
+        _mint_register(bare_writer, [], describes="other:" + "1" * 64, previous=stale)
+        assert _register_codes(bare_writer) == [("register-stale", stale, "testing")]
+
     def test_register_missing_for_activated_contract(self, bare_writer, tmp_path):
         assert _register_codes(bare_writer) == [("register-missing", "corpus.yaml", "testing")]
         _mint_register(bare_writer, ["sort:testing/entity"])
@@ -1763,6 +1768,7 @@ class TestRegisterHygiene:
         )
         facet = register_projection(_register_value(["sort:testing/entity"]))
         facet["entries"]["operator:testing/x"] = dict(_PROSE)  # type: ignore[index]
+        facet["entries"]["sort"] = dict(_PROSE)  # type: ignore[index]
         tagged = stored._node("assumptions-register", "ab" * 32, "tagged", {"assumptions-register": facet}, ())
         raw_write(bare_writer.root, tagged)
         unknown = [
@@ -1774,9 +1780,11 @@ class TestRegisterHygiene:
                 (stray, "bridge:testing/population"),
                 (stray, "sort:other/entity"),
                 (tagged.id, "operator:testing/x"),
+                (tagged.id, "sort"),
             ]
         )
         findings = corpus.corpus_check(reopen(bare_writer.root), bare_writer.profile)
+        assert any(f.detail == "sort" and "has no kind tag" in f.message for f in findings)
         assert all(f.severity == "error" for f in findings if f.code == "register-entry-unknown")
         assert ("facet-payload-malformed", tagged.id) in {(f.code, f.ref) for f in findings}
 

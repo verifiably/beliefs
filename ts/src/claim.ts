@@ -296,12 +296,13 @@ function checkedClaim(profile: ProfileSpec, parts: ClaimParts, authoring: boolea
   }
 
   // (2) The roles present.
-  const roles = parts.roles as unknown;
-  if (!(roles instanceof Map)) {
+  const suppliedRoles = parts.roles as unknown;
+  if (!(suppliedRoles instanceof Map)) {
     throw new RoleRefused(
       `the roles of a claim over ${operator} are not a mapping from role name to a referent or members. Roles are named, never positional.`,
     );
   }
+  const roles = new Map(suppliedRoles);
   for (const name of roles.keys()) {
     if (typeof name !== "string") {
       throw new RoleRefused(`a role of a claim over ${operator} is named ${String(name)}, not a role name`);
@@ -343,6 +344,7 @@ function checkedClaim(profile: ProfileSpec, parts: ClaimParts, authoring: boolea
     for (const referent of referentsOf(value))
       checkReferent(profile, referent, `role ${name} of ${operator}`, worldKind, authoring);
   }
+  const qualifiers = new Map<string, Qualifier>();
   for (const [dimension, qualifier] of parts.qualifiers) {
     if (!Qualifier.is(qualifier)) {
       throw new UntypedQualifier(
@@ -351,6 +353,7 @@ function checkedClaim(profile: ProfileSpec, parts: ClaimParts, authoring: boolea
     }
     // The restriction needs no type check here: `Qualifier` owns that invariant.
     checkReferent(profile, qualifier.restriction, `the restriction on ${dimension}`, null, authoring);
+    qualifiers.set(dimension, qualifier);
   }
 
   // (5) Admission: some declaration lists every referent's sort for its role.
@@ -377,7 +380,7 @@ function checkedClaim(profile: ProfileSpec, parts: ClaimParts, authoring: boolea
 
   // (6) Qualifiers: claim-side dimensions applying to this operator.
   const applying = new Set(claimDimensions(profile, operator));
-  for (const [dimension, qualifier] of parts.qualifiers) {
+  for (const [dimension, qualifier] of qualifiers) {
     if (!Object.hasOwn(profile.dimensions, dimension)) {
       throw new UndeclaredDimension(`no dimension ${dimension} in this profile.`);
     }
@@ -409,34 +412,35 @@ function checkedClaim(profile: ProfileSpec, parts: ClaimParts, authoring: boolea
   }
 
   // (7) The form, and the polarity it permits.
-  if (!template.forms.includes(parts.form)) {
+  const { form, polarity } = parts;
+  if (!template.forms.includes(form)) {
     throw new FormRefused(
-      `${operator} admits form(s) ${JSON.stringify(template.forms)}; ${JSON.stringify(parts.form)} is not among ` +
+      `${operator} admits form(s) ${JSON.stringify(template.forms)}; ${JSON.stringify(form)} is not among ` +
         `them. "${NULL_FORM}" is admitted only where the template declares it, and only a sign-apt template may.`,
     );
   }
   let tag: string;
-  if (parts.form === NULL_FORM) {
-    if (parts.polarity !== null) {
+  if (form === NULL_FORM) {
+    if (polarity !== null) {
       throw new PolarityRefused(
         `a "${NULL_FORM}"-form claim asserts an absent effect, which has no sign: there is no polarity to supply — not even ${grammar.signInaptTag}, which the projection carries on the claim's behalf.`,
       );
     }
     tag = grammar.signInaptTag;
   } else if (template.signApt) {
-    if (parts.polarity === null) {
+    if (polarity === null) {
       throw new PolarityRefused(
         `${operator} is sign-apt, so a polar claim asserts a polarity — one of ${JSON.stringify(grammar.polarities)}. ${grammar.signInaptTag} is not among them: it says the operator has no sign to assert, which is a different fact from asserting none.`,
       );
     }
-    if (!grammar.polarities.includes(parts.polarity)) {
+    if (!grammar.polarities.includes(polarity)) {
       throw new PolarityRefused(
-        `polarity ${parts.polarity} is outside the base contract's closed set ${JSON.stringify(grammar.polarities)}.`,
+        `polarity ${polarity} is outside the base contract's closed set ${JSON.stringify(grammar.polarities)}.`,
       );
     }
-    tag = parts.polarity;
+    tag = polarity;
   } else {
-    if (parts.polarity !== null) {
+    if (polarity !== null) {
       throw new PolarityRefused(
         `${operator} is sign-inapt: Polarity(op) is the unit type, so there is no polarity to supply — not even ${grammar.signInaptTag}, which the projection carries on the claim's behalf and an author never chooses.`,
       );
@@ -445,13 +449,14 @@ function checkedClaim(profile: ProfileSpec, parts: ClaimParts, authoring: boolea
   }
 
   // (8) The layer: the template's, or a bridge's own narrowing.
-  if (!declaration.layers.includes(parts.layer)) {
+  const { layer } = parts;
+  if (!declaration.layers.includes(layer)) {
     throw new InadmissibleLayer(
-      `${operator} admits layers ${JSON.stringify(declaration.layers)}; ${parts.layer} is not among them.`,
+      `${operator} admits layers ${JSON.stringify(declaration.layers)}; ${layer} is not among them.`,
     );
   }
 
-  return new Claim(MINT, { ...parts, roles: held, polarity: tag });
+  return new Claim(MINT, { operator, roles: held, qualifiers, form, polarity: tag, layer });
 }
 
 function requireReferent(value: unknown, where: string): Referent {
@@ -474,10 +479,10 @@ function members(value: unknown, role: CompiledRole, where: string): readonly Me
       `${where} is a \`many\` role and does not hold an array; it holds Members, each a referent with its coefficient.`,
     );
   }
-  for (const item of value) {
+  const items: readonly Member[] = [...value];
+  for (const item of items) {
     if (!Member.is(item)) throw new UntypedReferent(`${where} holds a value that is not a Member`);
   }
-  const items = value as readonly Member[];
   if (items.length < role.min || (role.max !== null && items.length > role.max)) {
     throw new RoleRefused(
       `${where} holds ${items.length} member(s); its declared member count is [${role.min}, ${role.max === null ? "∞" : role.max}].`,

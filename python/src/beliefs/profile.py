@@ -904,7 +904,8 @@ class ProfileSpec:
         does; decode passes ``False``, since a historical claim stays typeable
         through a retired declaration. A reserved role (``within-model``) is
         admitted on every operator by the kernel, so it reaches no declaration;
-        a role the template does not declare refuses.
+        every declared role needs an entry, including an empty sort set for an empty
+        many-role filling. An undeclared role refuses.
         """
         declared = self.operator(operator)
         template = self.template_of(declared)
@@ -917,6 +918,9 @@ class ProfileSpec:
             if not isinstance(sorts, frozenset):
                 raise ProfileError(f"{operator!r}: role {role!r} carries {sorts!r}, not a frozenset of sort terms")
             roles[role] = sorts
+        missing = template.roles.keys() - roles.keys()
+        if missing:
+            raise ProfileError(f"{operator!r}: assignment is missing declared roles {sorted(missing)}")
         routes: tuple[tuple[str, CompiledInstantiation | CompiledBridge], ...]
         if isinstance(declared, CompiledBridge):
             routes = ((f"bridge:{declared.term}", declared),)

@@ -273,7 +273,8 @@ order, each refused with its own error:
 3. each `one` role holds one referent; each `many` role holds members whose count
    lies within the role's `min` and `max` (`RoleRefused`), whose coefficients are 1
    unless the role declares `coefficients: true` (`CoefficientRefused`), and no two
-   of which share a canonical member key (`DuplicateMember`);
+   of which share a canonical member key (`DuplicateMember`). A filling with
+   the wrong type raises `UntypedReferent`;
 4. every referent, in a role or a qualifier's restriction, has a sort the profile
    declares (`UndeclaredSort`) and a term matching that sort's identifier class
    after NFC normalization (`IdentifierClassMismatch`); for a sort bound to a world
@@ -324,7 +325,9 @@ one of five outcomes: `member`, `not-member`, `not-consulted`, `not-present` or
   `not-member`, whatever the snapshot holds, so the check is always performed;
 - `world-kind`: `member` when the snapshot's inventory of that kind holds the term
   as a record id, else `not-member`, and `not-consulted` when the snapshot carries
-  no inventory of the kind.
+  no inventory of the kind. Snapshots are built independently of a profile.
+  Their identity includes the inventories supplied, including kinds unused by
+  the profile reading them.
 
 Only `not-member` refuses (`UnboundReferent`). An accepted decode returns a
 binding-check receipt holding the claim identity, the snapshot identity and one
@@ -1022,19 +1025,21 @@ profile's activated domain contracts; none of these refuses a write:
 
 - `register-missing` (warning, on `corpus.yaml`): an activated domain contract that
   no register in the corpus describes.
-- `register-stale` (warning, on the register): a register that heads its chain (no
-  held register names it as `previous`) describes a pinned namespace at another
-  identity. A `previous` naming a register not held ends the chain there; registers
-  on a cycle have no head, and each is compared to the pin.
+- `register-stale` (warning, on the register): a chain head describes a pinned
+  namespace at another identity. Chains follow `previous` links between held
+  registers describing the same namespace. A register with no successor in
+  that namespace is a head. Each register in a cycle unreachable from a head
+  is also compared to the pin.
 - `register-entry-unknown` (error, on the register): an entry key whose kind is not
   one of the 22 declaration families (its reader refuses such a register too), or, for a register
   describing the pinned identity, a key naming no declaration of that kind and target
   owned by that contract. A register describing another identity reports `register-stale`
   alone.
 - `bridging-register-uncited` (warning, on the proposition): a spec targets a
-  proposition whose operator is a bridge, and no register it cites carries the entry
-  `bridge:<operator>`. An entry for an instantiation or template of the same name does
-  not count.
+  proposition whose operator is a bridge, and no cited register held in this
+  corpus carries the entry `bridge:<operator>`. An entry for an instantiation or template of the same name does
+  not count. The write door can resolve a cited register through a read mount, while
+  this audit checks the corpus on its own.
 
 A namespace whose manifest pin disagrees with the profile (`profile-mismatch`
 reports it) has no pin to compare against, so it gets no `register-missing` or

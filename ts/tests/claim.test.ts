@@ -15,7 +15,7 @@
  */
 
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parse, stringify } from "yaml";
 import { Claim, type ClaimParts, Member, Qualifier, Referent, buildClaim } from "../src/claim.js";
 import { parseBaseContract, parseDomainContract } from "../src/contract.js";
@@ -261,6 +261,26 @@ describe("the checks follow the typing rule, in order", () => {
     ]);
   });
 
+  it.each([AFFECTS, PROMOTES])("refuses incomplete role assignments for %s", (operator) => {
+    const assignment = new Map([["cause", new Set(["testing/entity"])]]);
+    expect(() => admitting(profile, operator, assignment)).toThrow(/missing.*effect/);
+  });
+
+  it("reads each author-supplied field once", () => {
+    const reads: string[] = [];
+    const authored = toParts({ qualifiers: { [POPULATION]: new Qualifier("generic", adults) } });
+    const iterations = vi.spyOn(authored.qualifiers, Symbol.iterator);
+    const parts = new Proxy(authored, {
+      get(target, key, receiver) {
+        reads.push(String(key));
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    buildClaim(profile, parts);
+    expect(iterations).toHaveBeenCalledTimes(1);
+    expect(reads.sort()).toEqual(["form", "layer", "operator", "polarity", "qualifiers", "roles"]);
+  });
+
   it("(5) admits a many role by every member's sort", () => {
     correlates(parties(outcome, gene));
     expect(() => correlates(parties(gene, new Referent("testing/event", "EX:event-1")))).toThrow(
@@ -341,6 +361,7 @@ describe("the checks follow the typing rule, in order", () => {
     const onBridge = build({ operator: PROMOTES, roles: { cause: gene, effect: outcome, "within-model": MODEL } });
     expect(onTemplate.roles["within-model"]).toBe(MODEL);
     expect(onBridge.roles["within-model"]).toBe(MODEL);
+    expect(claimIdentity(onBridge)).not.toBe(claimIdentity(build({ operator: PROMOTES })));
     expect(() => build({ roles: { cause: gene, effect: outcome, "within-model": [new Member(MODEL)] } })).toThrow(
       UntypedReferent,
     );

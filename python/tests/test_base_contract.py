@@ -99,6 +99,13 @@ class TestTagsThatMustNotCollapse:
 
 
 class TestRefusals:
+    @pytest.mark.parametrize("closed_set", ["quantifiers", "layers"])
+    def test_claim_grammar_collision_precedes_malformed_kinds(self, document, closed_set):
+        document["claim_grammar"][closed_set] *= 2
+        document["kinds"] = []
+        with pytest.raises(TagCollision, match=closed_set):
+            parse(document)
+
     def test_an_unknown_field_is_refused_never_ignored(self, document):
         broken = copy.deepcopy(document)
         broken["extra"] = 1

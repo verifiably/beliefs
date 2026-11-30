@@ -333,10 +333,11 @@ class TestEachPositionParticipatesInIdentity:
         assert project_claim(null)["form"] == "null"
         assert claim_identity(polar) != claim_identity(null)
 
-    def test_within_model_changes_identity(self, affects, gene, outcome):
+    @pytest.mark.parametrize("operator", [AFFECTS, PROMOTES])
+    def test_within_model_changes_identity(self, affects, gene, outcome, operator):
         # Case 7: "in model M" never shares an identity with the world claim.
-        world = affects()
-        modelled = affects(roles={"cause": gene, "effect": outcome, "within-model": MODEL})
+        world = affects(operator=operator)
+        modelled = affects(operator=operator, roles={"cause": gene, "effect": outcome, "within-model": MODEL})
         assert project_claim(modelled)["roles"]["within-model"] == {  # type: ignore[index]
             "sort": MODEL.sort,
             "term": MODEL.term,
@@ -389,13 +390,22 @@ class TestQualificationParticipatesInIdentity:
         assert claim_identity(restricted) != claim_identity(both)
         assert claim_identity(affects()) != claim_identity(restricted)
 
-    def test_the_dimension_key_participates(self, affects):
-        # Two qualifiers whose quantifier and term agree and whose dimensions
-        # differ. Without the key in the projection these would differ only in
-        # the restriction's sort.
-        by_population = affects({POPULATION: Qualifier("generic", Referent("testing/cohort", "EX:adults"))})
-        by_setting = affects({SETTING: Qualifier("generic", Referent("testing/entity", "EX:adults"))})
-        assert claim_identity(by_population) != claim_identity(by_setting)
+    def test_the_dimension_key_participates(
+        self, base_contract, testing, parse, crossing_document, adults, gene, outcome
+    ):
+        profile = compile_profile(base_contract, [testing, parse(crossing_document)])
+
+        def restricted(dimension):
+            return build_claim(
+                profile,
+                operator=AFFECTS,
+                roles={"cause": gene, "effect": outcome},
+                qualifiers={dimension: Qualifier("generic", adults)},
+                polarity="positive",
+                layer="causal",
+            )
+
+        assert claim_identity(restricted(POPULATION)) != claim_identity(restricted("crossing/scope"))
 
     def test_qualifier_key_order_is_inert(self, affects, adults, gene):
         # `science.identity.v1` sorts object keys at encode time, so this is

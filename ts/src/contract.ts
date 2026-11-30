@@ -1637,7 +1637,8 @@ function parseTemplate(name: string, value: unknown, where: string, base: BaseCo
 
   let definition: string | null = null;
   if ("definition" in body) {
-    if (typeof body.definition !== "string" || body.definition.trim() === "") {
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: Python str.isspace includes these four separators.
+    if (typeof body.definition !== "string" || /^[\p{White_Space}\u001c-\u001f]*$/u.test(body.definition)) {
       throw new MalformedContract(`${where}: definition is prose, found ${shown(body.definition)}`);
     }
     definition = body.definition;

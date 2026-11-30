@@ -13,7 +13,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import final
+from typing import cast, final
 
 from nodes.core.errors import RefError
 from nodes.core.node import Node
@@ -255,9 +255,9 @@ def classify(profile: ProfileSpec, facet: CompositeFacet, claims: Mapping[str, C
                         "composite-member-outside-nodes",
                         f"member {member}: {position.label()} ({referent.sort}, {referent.term}) is not a declared node",
                     )
-        cause_referent, effect_referent = claim.roles[cause_role], claim.roles[effect_role]
-        # Both edge roles are `one`, so each holds a referent.
-        assert isinstance(cause_referent, Referent) and isinstance(effect_referent, Referent)
+        # The checked claim holds a single referent for each validated one-role.
+        cause_referent = cast(Referent, claim.roles[cause_role])
+        effect_referent = cast(Referent, claim.roles[effect_role])
         edges.append(
             Edge(
                 cause=declared[(cause_referent.sort, cause_referent.term)],

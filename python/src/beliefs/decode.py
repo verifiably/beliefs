@@ -41,7 +41,7 @@ from nodes.core.node import Node
 
 from beliefs.claim import Claim, Member, Qualifier, Referent, member_key
 from beliefs.errors import (
-    ClaimError,
+    CoefficientRefused,
     MalformedWireClaim,
     MalformedWireEstimand,
     UnboundReferent,
@@ -240,7 +240,7 @@ def _require_declared_arity(profile: ProfileSpec, operator: str, roles: _WireRol
         one = role is None or role.arity == _ONE
         if one and not isinstance(value, Referent):
             raise MalformedWireClaim(
-                f"roles[{name!r}]: {operator!r} declares {name!r} a `one` role, and the wire holds a list; a `one` "
+                f"roles[{name!r}]: the wire holds a list for a `one` role; a `one` "
                 "role is a single {sort, term} referent"
             )
         if not one and isinstance(value, Referent):
@@ -353,9 +353,8 @@ def stored_claim_terms(node: Node) -> tuple[tuple[Referent, ...], tuple[Referent
     `MalformedWireClaim`, a referent that is not an identifier included."""
     try:
         _operator, roles, qualifiers, _form, _polarity, _layer = _wire_parts(_stored_wire(node))
-    except ClaimError as refused:
-        # A non-identifier sort or term, or a coefficient below 1, is a malformed
-        # stored value to a reader that types nothing.
+    except CoefficientRefused as refused:
+        # A coefficient below 1 is a malformed stored value to this shape-only reader.
         raise MalformedWireClaim(f"{node.id}: {refused}") from refused
     referents: list[Referent] = []
     for name in sorted(roles):

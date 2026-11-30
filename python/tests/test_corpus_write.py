@@ -1491,6 +1491,45 @@ class TestTheAssumptionsRegister:
             with pytest.raises(RegisterNotCurrent, match=reason):
                 typed_writer.add(stored.analysis_spec_node(spec))
 
+    @pytest.mark.parametrize("malformed", [True, False], ids=["malformed", "wrong-kind-alias"])
+    def test_cited_register_must_restore_as_a_register(self, typed_writer, malformed):
+        from fixtures_cut4 import raw_write
+
+        register = typed_writer.add(stored.assumptions_register_node(self._register()))
+        spec = self._spec(typed_writer, [register.id])
+        receiver = CorpusWriter(typed_writer.root / "receiver", Recorder, authority=FULL, profile=typed_writer.profile)
+        receiver.add(typed_writer.read_view.get(spec.target))
+        if malformed:
+            receiver.add(register)
+            del register.facets["assumptions-register"]["entries"]
+            stored.stamp_semantic_identity(register)
+            raw_write(receiver.root, register)
+            reason = "is malformed"
+        else:
+            dataset = stored.dataset_node(title="aliased", resources=pinned("aliased"))
+            dataset.deprecated_ids.append(register.id)
+            receiver.add(dataset)
+            reason = "not a register"
+        with pytest.raises(RegisterNotCurrent, match=reason):
+            receiver.add(stored.analysis_spec_node(spec))
+
+    def test_import_refuses_a_spec_citing_a_stale_register(self, tmp_path):
+        from test_stored import _testing_writer
+
+        writer = _testing_writer(tmp_path / "corpus")
+        stale = writer.add(stored.assumptions_register_node(self._register("testing:" + "0" * 64)))
+        spec = stored.analysis_spec_node(self._spec(writer, [stale.id]))
+        with pytest.raises(ImportRefused, match="not the pinned") as refused:
+            writer.import_bundle(
+                [spec],
+                observer="o",
+                instrument="i",
+                opened_at="2026-09-14T00:00:00Z",
+                closed_at="2026-09-14T00:00:01Z",
+            )
+        assert refused.value.member == spec.id
+        assert not writer.read_view.holds(spec.id)
+
     def test_spec_citing_current_register_writes(self, typed_writer):
         from beliefs.register import register_identity
 

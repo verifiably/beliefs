@@ -247,9 +247,19 @@ describe("the base contract's declarations", () => {
       expect(() => parseBaseContract(bad, "<bad>")).toThrow(new RegExp(kind));
     }
   });
+  it.each([
+    {},
+    { "within-model": { world_kind: "procedure" }, other: { world_kind: "procedure" } },
+    { other: { world_kind: "procedure" } },
+  ])("requires exactly the operated reserved roles", (reservedRoles) => {
+    const document = parse(SHIPPED);
+    document.claim_grammar.reserved_roles = reservedRoles;
+    expect(() => parseBaseContract(stringify(document), "<bad>")).toThrow(/reserved_roles: does not declare exactly/);
+  });
   it("refuses a malformed reserved role entry", () => {
     for (const entry of ["null", "{}", "{ world_kind: procedure, extra: 1 }", "{ world_kind: null }"]) {
       const bad = SHIPPED.replace("within-model: { world_kind: procedure }", `within-model: ${entry}`);
+      expect(bad).not.toBe(SHIPPED);
       expect(() => parseBaseContract(bad, "<bad>")).toThrow(/reserved_roles/);
     }
   });
@@ -281,6 +291,16 @@ describe("a domain contract's facets", () => {
     expect(() => parseDomainContract(`${TESTING}\nkinds: {}\n`, "<bad>", base)).toThrow(/declares no kinds/);
     expect(() => parseDomainContract(`${TESTING}\nrelations: {}\n`, "<bad>", base)).toThrow(/declares no relations/);
   });
+  it("uses the Python whitespace set for a template definition", () => {
+    const document = parse(TESTING);
+    for (const point of [0x85, 0x1c, 0x1d, 0x1e, 0x1f]) {
+      document.templates.affects.definition = String.fromCodePoint(point);
+      expect(() => parseDomainContract(stringify(document), "<blank>", base)).toThrow(/definition is prose/);
+    }
+    document.templates.affects.definition = "\ufeff";
+    expect(parseDomainContract(stringify(document), "<nonblank>", base).templates.affects.definition).toBe("\ufeff");
+  });
+
   it("carries an edge on a causal template, by role, and compiles it there", () => {
     const domain = parseDomainContract(TESTING, "fixtures/contracts/testing.yaml", base);
     expect(domain.templates.affects.edge).toEqual({ cause: "cause", effect: "effect" });

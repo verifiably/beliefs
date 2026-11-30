@@ -762,6 +762,8 @@ def parse_base_contract(document: object, *, source: str) -> BaseContract:
     ):
         _require_operated(declared, supported, f"{measurement_where}: {set_name}")
 
+    quantifiers = _closed_set(grammar["quantifiers"], f"{grammar_where}: quantifiers")
+    layers = _closed_set(grammar["layers"], f"{grammar_where}: layers")
     facets = parse_facet_declarations(root["facets"], where=f"{source}: facets", namespace=None)
     kinds: dict[str, KindDecl] = {}
     for kind_name, body_value in _mapping(root["kinds"], f"{source}: kinds").items():
@@ -792,10 +794,10 @@ def parse_base_contract(document: object, *, source: str) -> BaseContract:
 
     claim_grammar = ClaimGrammar(
         version=grammar_version,
-        quantifiers=_closed_set(grammar["quantifiers"], f"{grammar_where}: quantifiers"),
+        quantifiers=quantifiers,
         polarities=polarities,
         sign_inapt_tag=sign_inapt_tag,
-        layers=_closed_set(grammar["layers"], f"{grammar_where}: layers"),
+        layers=layers,
         forms=v2_sets["forms"],
         role_categories=v2_sets["role_categories"],
         binding_kinds=v2_sets["binding_kinds"],

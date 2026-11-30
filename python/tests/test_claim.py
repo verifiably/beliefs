@@ -711,12 +711,21 @@ class TestTheAuthoringBoundaryRefusesRetiredVocabulary:
         with pytest.raises(WithdrawnFromAuthoring, match="the operator is retired"):
             build_claim(profile, operator=AFFECTS, roles=cause_effect, polarity="positive", layer="causal")
 
-    def test_a_bridge_over_a_retired_template_is_withdrawn_but_decodable(self, retire, cause_effect):
+    @pytest.mark.parametrize(
+        ("section", "name", "reason"),
+        [
+            ("templates", "affects", "template 'testing/affects' is retired"),
+            ("bridges", "promotes", "the operator is retired"),
+        ],
+    )
+    def test_a_retired_bridge_or_template_withdraws_the_bridge_but_allows_decode(
+        self, retire, cause_effect, section, name, reason
+    ):
         # R7 reaches a bridge through its template: retiring `affects` withdraws
         # `promotes` from authoring, as it withdraws the bridge's composite
         # membership, and decode still types a historical claim through it.
-        profile = retire("templates", "affects")
-        with pytest.raises(WithdrawnFromAuthoring, match="template 'testing/affects' is retired"):
+        profile = retire(section, name)
+        with pytest.raises(WithdrawnFromAuthoring, match=reason):
             build_claim(profile, operator=PROMOTES, roles=cause_effect, polarity="positive", layer="causal")
         claim = Claim._checked(
             profile,

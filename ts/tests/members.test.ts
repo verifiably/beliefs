@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Member, Referent, canonicalMembers, memberKey } from "../src/claim.js";
-import { CoefficientRefused, DuplicateMember } from "../src/errors.js";
+import { CoefficientRefused, DuplicateMember, UntypedReferent } from "../src/errors.js";
 
 const COMPOSED = "é".normalize("NFC");
 const DECOMPOSED = "é".normalize("NFD");
@@ -12,6 +12,21 @@ describe("members", () => {
     expect(canonicalMembers([m(COMPOSED), m("z")], "role").map((x) => x.referent.term)).toEqual(["z", COMPOSED]);
     expect(canonicalMembers([m(DECOMPOSED), m("z")], "role").map((x) => x.referent.term)).toEqual(["z", DECOMPOSED]);
     expect(memberKey(new Referent("x", COMPOSED))).toEqual(memberKey(new Referent("x", DECOMPOSED)));
+  });
+
+  it("orders by normalized sort before term and freezes the result", () => {
+    const first = new Member(new Referent("z", "b"));
+    const last = new Member(new Referent(DECOMPOSED, "a"));
+    const sorted = canonicalMembers([last, first], "role");
+    expect(sorted).toEqual([first, last]);
+    expect(Object.isFrozen(sorted)).toBe(true);
+    expect(memberKey(last.referent)).toEqual([COMPOSED, "a"]);
+  });
+
+  it("refuses an untyped member or referent at the boundary", () => {
+    const bare: unknown = "bare";
+    expect(() => canonicalMembers([bare as Member], "role")).toThrow(/role holds a value that is not a Member/);
+    expect(() => new Member(bare as Referent)).toThrow(UntypedReferent);
   });
 
   it("refuses a duplicate by key", () => {

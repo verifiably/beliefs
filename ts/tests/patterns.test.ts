@@ -21,6 +21,12 @@ describe("identifier patterns", () => {
     expect(() => checkPortablePattern(row.pattern, "test")).toThrow(MalformedContract);
   });
 
+  it("matches normalized whole terms through the identifier class", () => {
+    const identifiers = new IdentifierClass("id:", "id:é");
+    expect(identifiers.matches("id:e\u0301")).toBe(true);
+    expect(identifiers.matches("id:e")).toBe(false);
+  });
+
   it("takes the prefix as literal text", () => {
     expect(new IdentifierClass("HGNC", "HGNC:[1-9][0-9]*").matches("HGNC:5")).toBe(true);
     expect(() => new IdentifierClass("HGNC", "[H]GNC:1")).toThrow(MalformedContract);

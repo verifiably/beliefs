@@ -1050,7 +1050,7 @@ export function templateOf(profile: ProfileSpec, operator: CompiledOperator): Co
  * whose sort set for every role contains every sort the claim puts in that role;
  * for a bridge, the bridge itself when its own sort sets do. A reserved role
  * (`within-model`) is admitted on every operator by the kernel, so it reaches no
- * declaration; a role the template does not declare refuses. Historical inventories
+ * declaration; the assignment must fill every declared role and no other ordinary role. Historical inventories
  * retain retired routes; buildClaim filters them at the authoring boundary.
  */
 export function admitting(
@@ -1070,6 +1070,8 @@ export function admitting(
     }
     roles.push([role, sorts]);
   }
+  const missing = Object.keys(template.roles).filter((role) => !assignment.has(role));
+  if (missing.length) throw new ProfileError(`${operator} assignment is missing role(s) ${missing.sort().join(", ")}`);
   const routes: readonly (readonly [string, CompiledInstantiation | CompiledBridge])[] =
     declared.kind === "bridge"
       ? [[`bridge:${declared.term}`, declared]]

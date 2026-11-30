@@ -30,7 +30,7 @@ def codes(findings) -> list[tuple[str, str]]:
 def subject(findings) -> tuple:
     """`findings` without `register-missing`. The fixture worlds' corpora carry
     no assumptions register, so each owes one for every activated domain
-    contract (design §9.2); `test_a_clean_world_audits_clean` asserts that
+    contract (design §9.2); `test_each_corpus_owes_its_own_register` asserts that
     warning, and a test whose subject is another finding sets it aside here."""
     return tuple(finding for finding in findings if finding.code != "register-missing")
 
@@ -56,7 +56,7 @@ def inventory(*roots: Path) -> dict[str, bytes]:
     return {str(path): path.read_bytes() for root in roots for path in root.rglob("*") if path.is_file()}
 
 
-def test_a_clean_world_audits_clean(tmp_path):
+def test_each_corpus_owes_its_own_register(tmp_path):
     world, _roots, published = two_corpus_world(tmp_path)
 
     audit = audit_world(world, published, evidence=NO_EVIDENCE, profile=WITH_BIOLOGY)
@@ -65,6 +65,29 @@ def test_a_clean_world_audits_clean(tmp_path):
     owed = [("register-missing", "biology")]
     assert {corpus_id: codes(findings) for corpus_id, findings in audit.corpora.items()} == {ALPHA: owed, BETA: owed}
     assert audit.world == ()
+
+
+def test_world_audit_reports_the_corpus_register_findings(tmp_path):
+    from test_audit import _mint_register, _promotes_spec
+    from test_stored import _testing_writer
+
+    writer = _testing_writer(tmp_path / "corpus")
+    stale = _mint_register(writer, [], describes="testing:" + "0" * 64)
+    unknown = _mint_register(writer, ["template:testing/missing"])
+    uncited = _promotes_spec(writer)
+    corpus_id = writer.read_view.corpus_id
+    world = world_over(tmp_path, {corpus_id: writer.root})
+    published = publish(world, (corpus_id,), hold_shipped(world))
+    audit = audit_world(world, published, evidence=NO_EVIDENCE, profile=writer.profile)
+    assert {
+        (f.code, f.ref, f.detail)
+        for f in audit.corpora[corpus_id]
+        if f.code.startswith("register-") or f.code == "bridging-register-uncited"
+    } == {
+        ("register-stale", stale, "testing"),
+        ("register-entry-unknown", unknown, "template:testing/missing"),
+        ("bridging-register-uncited", "proposition:promotes", uncited),
+    }
 
 
 def test_a_raw_written_record_is_drift_and_judged_and_skipped_by_recomputation(tmp_path):

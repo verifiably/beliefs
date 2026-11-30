@@ -162,6 +162,8 @@ def test_an_arm_resolved_elsewhere_is_not_a_vocabulary_key(profile, sort):
         build_snapshot(readable={binding: []})
     with pytest.raises(ResolutionError, match="would never be read"):
         build_snapshot(unreadable=[binding])
+    with pytest.raises(ResolutionError, match="would never be read"):
+        build_snapshot(not_present={binding: "beta"})
 
 
 def test_world_kind_not_consulted_without_inventory_member_with_one(profile):

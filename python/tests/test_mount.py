@@ -13,9 +13,6 @@ from beliefs.mount import compile_mount_profile
 from beliefs.profile import compile_profile, shipped_base_contract, shipped_coordination
 from beliefs.world.registry import CorpusManifest, manifest_bytes
 
-# What the package ships under base v2: the base and the coordination contract.
-# No domain pack ships until beliefs-709bd9's genesis (design section 12).
-SHIPPED = compile_profile(shipped_base_contract(), [], coordination=shipped_coordination(2))
 LOCAL = compile_profile(shipped_base_contract(), [biology("fixture")], coordination=shipped_coordination(2))
 COORD_ONLY = compile_profile(shipped_base_contract(), [], coordination=shipped_coordination(2))
 
@@ -103,7 +100,7 @@ def test_a_malformed_pin_is_the_manifests_refusal(tmp_path):
 
 def test_each_compiled_profile_is_accepted_by_the_resolver(tmp_path):
     roots = {
-        _root(tmp_path, "a", pins_for(SHIPPED), "a" * 32): (),
+        _root(tmp_path, "a", pins_for(COORD_ONLY), "a" * 32): (),
         _root(tmp_path, "b", pins_for(LOCAL), "b" * 32): (biology("fixture"),),
         _root(tmp_path, "c", pins_for(WITH_BIOLOGY), "d" * 32): (biology("fixture"),),
     }
@@ -112,7 +109,7 @@ def test_each_compiled_profile_is_accepted_by_the_resolver(tmp_path):
 
 
 def test_arguments_are_typed(tmp_path):
-    root = _root(tmp_path, "a", pins_for(SHIPPED))
+    root = _root(tmp_path, "a", pins_for(COORD_ONLY))
     with pytest.raises(TypeError):
         compile_mount_profile(str(root))  # type: ignore[arg-type]
     with pytest.raises(UnparsedContract):
