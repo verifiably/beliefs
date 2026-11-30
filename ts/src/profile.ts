@@ -1060,7 +1060,8 @@ export function admitting(
 ): readonly string[] {
   const declared = resolveOperator(profile, operator);
   const template = templateOf(profile, declared);
-  const roles: [string, ReadonlySet<string>][] = [];
+  const roles: [string, string[]][] = [];
+  const missing = new Set(Object.keys(template.roles));
   for (const [role, sorts] of assignment) {
     if (Object.hasOwn(profile.claimGrammar.reservedRoles, role)) continue;
     if (!Object.hasOwn(template.roles, role)) {
@@ -1068,19 +1069,18 @@ export function admitting(
         `${JSON.stringify(operator)} declares no role ${JSON.stringify(role)}; its roles are ${JSON.stringify(Object.keys(template.roles).sort())}`,
       );
     }
-    roles.push([role, sorts]);
+    missing.delete(role);
+    roles.push([role, [...sorts]]);
   }
-  const missing = Object.keys(template.roles).filter((role) => !assignment.has(role));
-  if (missing.length) throw new ProfileError(`${operator} assignment is missing role(s) ${missing.sort().join(", ")}`);
+  if (missing.size)
+    throw new ProfileError(`${operator} assignment is missing role(s) ${[...missing].sort().join(", ")}`);
   const routes: readonly (readonly [string, CompiledInstantiation | CompiledBridge])[] =
     declared.kind === "bridge"
       ? [[`bridge:${declared.term}`, declared]]
       : profile.admission[declared.term].map((address) => [address, declarationAt(profile, address)] as const);
   return Object.freeze(
     routes
-      .filter(([, route]) =>
-        roles.every(([role, sorts]) => [...sorts].every((sort) => route.roles[role].includes(sort))),
-      )
+      .filter(([, route]) => roles.every(([role, sorts]) => sorts.every((sort) => route.roles[role].includes(sort))))
       .map(([address]) => address),
   );
 }

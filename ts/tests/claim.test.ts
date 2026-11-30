@@ -263,7 +263,9 @@ describe("the checks follow the typing rule, in order", () => {
 
   it.each([AFFECTS, PROMOTES])("refuses incomplete role assignments for %s", (operator) => {
     const assignment = new Map([["cause", new Set(["testing/entity"])]]);
+    const lookup = vi.spyOn(assignment, "has");
     expect(() => admitting(profile, operator, assignment)).toThrow(/missing.*effect/);
+    expect(lookup).not.toHaveBeenCalled();
   });
 
   it("reads each author-supplied field once", () => {
