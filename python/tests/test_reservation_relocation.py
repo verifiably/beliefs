@@ -345,8 +345,8 @@ def _provider_world(writer: CorpusWriter) -> tuple[tuple[str, ...], str, tuple[E
     exact-second read, and the same series read on two days. Returns (sources, the redirected address, events)."""
     flares = writer.add(stored.source_node(title="HEK flares", identifiers={"provider": "hek:FL"})).id
     regions = writer.add(stored.source_node(title="HEK regions", identifiers={"provider": "hek:AR"})).id
-    omni = writer.add(
-        stored.source_node(title="OMNI 1-min", identifiers={"doi": "10.48322/45bb-8792", "provider": "swpc:SRS"})
+    srs_series = writer.add(
+        stored.source_node(title="SWPC SRS", identifiers={"doi": "10.1234/swpc-srs", "provider": "swpc:SRS"})
     ).id
     held = writer.add(stored.source_node(title="Preprint", identifiers={"provider": "arxiv:2401.12345v2"}))
     corrected = writer.correct_identifier(
@@ -355,14 +355,14 @@ def _provider_world(writer: CorpusWriter) -> tuple[tuple[str, ...], str, tuple[E
     events = (
         _provider_read((flares, regions), "2026-11-06"),
         _provider_read((flares, regions), "2026-11-06T00:00:00Z"),
-        _provider_read((omni,), "2024-02-29T12:00:00Z"),
-        _provider_read((omni,), "2026-11-05"),
-        _provider_read((omni,), "2026-11-07"),
+        _provider_read((srs_series,), "2024-02-29T12:00:00Z"),
+        _provider_read((srs_series,), "2026-11-05"),
+        _provider_read((srs_series,), "2026-11-07"),
         _provider_read((corrected.id,), "2026-11-06T12:00:00Z"),
     )
     for event in events:
         writer.add(_event_node(event))
-    return (flares, regions, omni, corrected.id), held.id, events
+    return (flares, regions, srs_series, corrected.id), held.id, events
 
 
 def _listing_order(events: tuple[ExposureEvent, ...]) -> tuple[ExposureEvent, ...]:

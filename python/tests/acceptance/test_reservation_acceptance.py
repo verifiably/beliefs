@@ -653,9 +653,10 @@ def test_provider_sources_and_day_reads_round_trip_on_the_durable_root(durable_r
         for n in (16, 17, 18, 19)
     )
     srs = writer.add(stored.source_node(title="SWPC SRS", identifiers={"provider": "swpc:SRS"})).id
-    omni = writer.add(
+    catalog = writer.add(
         stored.source_node(
-            title="OMNI HRO 1-min", identifiers={"doi": "10.48322/45bb-8792", "provider": "cdaw:UNIVERSAL_ver2"}
+            title="CDAW CME catalog v2",
+            identifiers={"doi": "10.1234/cdaw-universal-v2", "provider": "cdaw:UNIVERSAL_ver2"},
         )
     ).id
     held = writer.add(stored.source_node(title="Helioviewer source 14", identifiers={"provider": "helioviewer:14"}))
@@ -670,7 +671,7 @@ def test_provider_sources_and_day_reads_round_trip_on_the_durable_root(durable_r
         _provider_read(flsum, "2026-11-06T00:00:00Z", "A real midnight look, an exact second."),
         _provider_read((srs,), "2024-02-29", "One daily SRS issue on the leap day."),
         _provider_read((srs,), "2026-11-05T09:30:00Z", "A later SRS issue, read to the second."),
-        _provider_read((omni,), "2026-11-04T08:00:00Z", "The one-minute OMNI series."),
+        _provider_read((catalog,), "2026-11-04T08:00:00Z", "The CME catalog."),
         _provider_read((corrected.id,), "2026-11-03", "The datasource the image request named."),
     )
     for index, event in enumerate(events):
@@ -681,8 +682,8 @@ def test_provider_sources_and_day_reads_round_trip_on_the_durable_root(durable_r
     view = reopen(durable_root)
     assert view.resolve(held.id) == corrected.id
     assert stored.identifier_corrections(view.get(corrected.id))[0].from_identifiers == {"provider": "helioviewer:14"}
-    assert view.get(omni).id == omni and view.get(omni).facets[stored.SOURCE_FACET]["identifiers"] == {
-        "doi": "10.48322/45bb-8792",
+    assert view.get(catalog).id == catalog and view.get(catalog).facets[stored.SOURCE_FACET]["identifiers"] == {
+        "doi": "10.1234/cdaw-universal-v2",
         "provider": "cdaw:UNIVERSAL_ver2",
     }
     for event in events:

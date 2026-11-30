@@ -471,8 +471,12 @@ one that does not. The release unit is therefore this reader together with the s
 clients that write and display the new values: science records the beliefs revisions
 it needs and qualifies each host once with one disposable fixture round trip
 ([science's development guide](https://github.com/verifiably/science/blob/main/docs/development.md#provider-identifiers-and-utc-day-events)).
-A change to the provider registry table or a registry's syntax is another such reader
-release, with acceptance and refusal vectors and a consumer round trip. Keep an older
+The same release makes every read of a stored source validate its whole identifier
+map: a stored unknown scheme or non-canonical value, which the older reader ignored,
+is now `FacetPayloadRefused` and a `facet-payload-malformed` finding on the `source`
+facet. Before a real world is read with the new reader, run a read-only `corpus_check`
+of it and resolve any such finding. A change to the provider registry table or a
+registry's syntax is another such reader release, with acceptance and refusal vectors and a consumer round trip. Keep an older
 reader and its corpus to reproduce old reads.
 
 ## Adding a record kind
