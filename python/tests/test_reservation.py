@@ -520,3 +520,32 @@ def test_bound_and_inputs_accept_a_tree_digest_and_basis_does_not():
     _assignment(inputs=(("set", tree),))
     with pytest.raises(MalformedRecord):
         _g("a", "reserved", basis=tree)
+
+
+# Frozen before day precision entered `observed_at` (beliefs-5c7f5b), computed by the reader at
+# beliefs 1556318: exact-second events, a midnight included, keep these addresses, and the base
+# contract and its compiled profile (pinned in test_profile.py) do not move.
+_FROZEN_EVENT_ADDRESSES = {
+    "2026-11-06T10:00:00Z": "exposure-event:3754714ea9f8745a96b79cb0331b55a2b6b2c765e0fa52ae7d81d50ae9aebd69",
+    "2026-11-06T00:00:00Z": "exposure-event:38672d4acf2f6794807327ef68780c91ccc079e564444d4e5059d23592535221",
+    "2024-02-29T00:00:00Z": "exposure-event:726d918252a15eadf39ce558a44b1d061dc49025552f2228bc87a29740a5fa42",
+}
+_FROZEN_KNOWLEDGE_MIDNIGHT = "exposure-event:64f0d7065ec22dfed5ad9b6a596c0fd46b7e987c6523375f895d0d3e7a47f80f"
+_FROZEN_BASE_CONTENT_IDENTITY = "5423b2ed43eb2abaae7a15c6cfb84c9d15af3380e041bc8a00f780d3f270a945"
+
+
+@pytest.mark.parametrize(("observed_at", "address"), sorted(_FROZEN_EVENT_ADDRESSES.items()))
+def test_an_exact_second_event_keeps_its_frozen_address(observed_at, address):
+    event = _event(observed_at=observed_at)
+    assert event.id == address
+    assert exposure_event_from_facet(event.facet()).id == address
+
+
+def test_a_knowledge_event_at_midnight_keeps_its_frozen_address():
+    assert _knowledge_event().id == _FROZEN_KNOWLEDGE_MIDNIGHT
+
+
+def test_the_base_contract_identity_is_frozen():
+    from beliefs.profile import shipped_base_contract
+
+    assert shipped_base_contract().content_identity == _FROZEN_BASE_CONTENT_IDENTITY
