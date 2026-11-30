@@ -319,3 +319,141 @@ def test_a_published_assignment_and_its_events_admit_at_an_empty_destination(cer
     published = ReadView.opened_at(exported)
     assert assignment_head(published, "sun-epochs") == successor
     assert exposure_events(published) == tuple(events)
+
+
+# --- provider sources and a look known only to its UTC day ----------------------------------------
+
+
+def _provider_read(subjects: tuple[str, ...], observed_at: str) -> ExposureEvent:
+    """A provider read over interval units on an observation-time axis, as sun's twenty deferred reads are."""
+    return _event(
+        subjects=tuple(sorted(subjects)),
+        units=(IntervalUnit(_T[0], _T[1]),),
+        read_class="provider-read",
+        bound=(),
+        account="Read the named products.",
+        observer=ACTOR,
+        recorded_by=ACTOR,
+        observed_at=observed_at,
+        evidence=(),
+    )
+
+
+def _provider_world(writer: CorpusWriter) -> tuple[tuple[str, ...], str, tuple[ExposureEvent, ...]]:
+    """Two provider-only sources, a DOI-basis source with a secondary provider key, and one provider-only
+    source corrected to gain a DOI (its old address redirects). A multi-subject day read, a single-series
+    exact-second read, and the same series read on two days. Returns (sources, the redirected address, events)."""
+    flares = writer.add(stored.source_node(title="HEK flares", identifiers={"provider": "hek:FL"})).id
+    regions = writer.add(stored.source_node(title="HEK regions", identifiers={"provider": "hek:AR"})).id
+    omni = writer.add(
+        stored.source_node(title="OMNI 1-min", identifiers={"doi": "10.48322/45bb-8792", "provider": "swpc:SRS"})
+    ).id
+    held = writer.add(stored.source_node(title="Preprint", identifiers={"provider": "arxiv:2401.12345v2"}))
+    corrected = writer.correct_identifier(
+        held.id, {"doi": "10.1234/preprint-v2", "provider": "arxiv:2401.12345v2"}, grounds="the DOI is this revision's"
+    )
+    events = (
+        _provider_read((flares, regions), "2026-11-06"),
+        _provider_read((flares, regions), "2026-11-06T00:00:00Z"),
+        _provider_read((omni,), "2024-02-29T12:00:00Z"),
+        _provider_read((omni,), "2026-11-05"),
+        _provider_read((omni,), "2026-11-07"),
+        _provider_read((corrected.id,), "2026-11-06T12:00:00Z"),
+    )
+    for event in events:
+        writer.add(_event_node(event))
+    return (flares, regions, omni, corrected.id), held.id, events
+
+
+def _listing_order(events: tuple[ExposureEvent, ...]) -> tuple[ExposureEvent, ...]:
+    return tuple(sorted(events, key=lambda event: (event.observed_at, event.id)))
+
+
+def test_provider_sources_and_day_reads_import_and_move_whole(source_writer, destination_writer, tmp_path):
+    sources, redirected, events = _provider_world(source_writer)
+    view = source_writer.read_view
+    assert view.resolve(redirected) == sources[3]
+    assert exposure_events(view) == _listing_order(events)
+    assert [event.observed_at for event in exposure_events(view)][:3] == [
+        "2024-02-29T12:00:00Z",
+        "2026-11-05",
+        "2026-11-06",
+    ]
+    for event in events:
+        assert _edges(source_writer, event.id) == [("exposes", ref) for ref in event.subjects]
+
+    imported = _writer(tmp_path / "imported", domains=PINS.domains)
+    bundle = [view.get(ref) for ref in (*sources, *(event.id for event in events))]
+    imported.import_bundle(bundle, observer="o", instrument="i", opened_at="T0", closed_at="T1")
+    for node in bundle:
+        assert node_to_markdown(imported.read_view.get(node.id)) == node_to_markdown(node)
+    assert imported.read_view.resolve(redirected) == sources[3]
+    assert exposure_events(imported.read_view) == _listing_order(events)
+
+    for ref in (*sources, *(event.id for event in events)):
+        moved, _, _ = relocation.move(source_writer, destination_writer, ref, **MOVE_FIELDS)
+        assert moved.id == ref and not source_writer.read_view.holds(ref)
+    assert destination_writer.read_view.resolve(redirected) == sources[3]
+    assert stored.identifier_corrections(destination_writer.read_view.get(sources[3]))[0].from_identifiers == {
+        "provider": "arxiv:2401.12345v2"
+    }
+    assert exposure_events(destination_writer.read_view) == _listing_order(events)
+
+
+def test_provider_sources_and_day_reads_publish_and_admit_at_an_empty_destination(certified_work):
+    """The new forms through the real publication engine on the certified volume: provider-only and
+    secondary-key sources, a corrected source with its redirect, and day and second reads."""
+    base = Path(certified_work).resolve()
+    alpha_id, alpha_writer = _corpus(base / "alpha", BASE)
+    sources, redirected, events = _provider_world(alpha_writer)
+    root = _root(tuple(sorted(event.id for event in events)))
+    alpha_writer.add(_assignment_node(root))
+    selected = (root.id, *sources, *(event.id for event in events))
+
+    written = base / "written"
+    _corpus(written, V2)
+    config = WorldConfig(base / "world", "e" * 32, (base / "alpha", written))
+    init_world_root(config, authority=FULL)
+    world = open_world(config, authority=FULL)
+    world.admit(base / "alpha", provenance=Fresh())
+    world.admit(written, provenance=Fresh())
+    epoch.build_epoch(world, coverage=frozenset({alpha_id}), bindings=hold_shipped(world))
+    resolver = CoordinationResolver({config.corpus_roots[0]: BASE, config.corpus_roots[1]: V2})
+    project = open_corpus(written, authority=FULL, profile=V2, coordination_resolver=resolver).mint_coordination(
+        "project", content=content_for("project", query=_addresses(*selected))
+    )
+    ops, dest = base / "ops", base / "dest"
+    ops.mkdir()
+    dest.mkdir()
+    outcome = publish(
+        open_corpus(written, authority=PUBLISHES, profile=V2, coordination_resolver=resolver),
+        resolver,
+        open_world(config, authority=PUBLISHES),
+        view=coordination_revision(project, shared_view_kinds=()).address,
+        destination=Destination.local(str(dest)),
+        operations_root=ops,
+        staging_profile=V2,
+        clock=Clock(),
+        seam=moment_seam(),
+    )
+    assert type(outcome) is Published, outcome
+
+    exported = dest / outcome.corpus_id
+    recipient = WorldConfig(base / "recipient", "c" * 32, (exported,))
+    init_world_root(recipient, authority=FULL)
+    recipient_world = open_world(recipient, authority=FULL)
+    observers = ObserverSet(
+        (ArtifactCarrier.from_bytes((dest / f"{outcome.corpus_id}.head-artifact.v1").read_bytes()),)
+    )
+    _, report = admit_publication(recipient_world, exported, observers)
+    assert report.outcome == "validated"
+    built = epoch.build_epoch(
+        recipient_world, coverage=frozenset({outcome.corpus_id}), bindings=hold_shipped(recipient_world)
+    )
+    view = open_world_view(recipient_world, built)
+    for ref in selected:
+        assert node_to_markdown(view.get(ref)) == node_to_markdown(alpha_writer.read_view.get(ref))
+    published = ReadView.opened_at(exported)
+    assert published.resolve(redirected) == sources[3]
+    assert assignment_head(published, "sun-epochs") == root
+    assert exposure_events(published) == _listing_order(events)

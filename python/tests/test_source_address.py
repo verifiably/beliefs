@@ -304,6 +304,22 @@ class TestRefusalOrder:
         assert set(source._RULES) == set(source.SCHEMES)
 
 
+# Computed by the reader before the provider scheme (beliefs 1556318); a secondary provider key on
+# any of these maps must leave the address where it was.
+OLD_SOURCE_ADDRESSES = {
+    (("doi", "10.1234/abc.def"),): "bfdd80cf1e2c6d1f156da51a1b7e085985ca8e1c02b8592dfbc239c442e990dd",
+    (("pmid", "12345"),): "8e2aa77202899912130944e03f698206f93ec6faaf4d8c1e6847b9eec5e65db9",
+    (("isbn", "9780306406157"),): "100a01e02e86c86b9ff98b55ee22d44b4ca63823421eeb2dc006382d3ce9e463",
+    (("accession", "GSE24080"),): "25c756f48e4c09005d2870cfdc48b3e82b1a47c3697825372242946796439921",
+    (("accession", "PMC1193645.2"),): "d42b20dbdd3efe14e9503c0c182cd9cd25c00fd567a46d3eb7e1163478244e6d",
+    (
+        ("doi", "10.48322/45bb-8792"),
+        ("pmid", "1"),
+    ): "12b0285ab4cb1c852ba34506e1bd1c886e13d1074a160ee6af42af4b50099079",
+    (("doi", "10.48550/arxiv.2401.12345"),): "14eac4576bf5098ca6de84ad64c2bc1f0d213dcd14653e46828884c85e72709b",
+}
+
+
 class TestBasisAndAddress:
     def test_precedence_over_every_non_empty_subset(self):
         full = {
@@ -334,6 +350,11 @@ class TestBasisAndAddress:
             == "source:8e2aa77202899912130944e03f698206f93ec6faaf4d8c1e6847b9eec5e65db9"
         )
         assert source.SOURCE_ADDRESS_DOMAIN == "science.source-address.v1"
+
+    @pytest.mark.parametrize(("pairs", "digest"), sorted(OLD_SOURCE_ADDRESSES.items()))
+    def test_an_address_minted_before_the_provider_scheme_stays_put(self, pairs, digest):
+        assert source.source_address(dict(pairs)) == f"source:{digest}"
+        assert source.source_address({**dict(pairs), "provider": "helioviewer:14"}) == f"source:{digest}"
 
     def test_a_provider_only_basis(self):
         assert source.basis({"provider": "helioviewer:14"}) == ("provider", "helioviewer:14")

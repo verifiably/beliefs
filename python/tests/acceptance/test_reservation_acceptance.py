@@ -34,7 +34,7 @@ from profiles import pins_for
 from beliefs import stored
 from beliefs.audit import NO_EVIDENCE, audit_corpus
 from beliefs.corpus import CorpusWriter, corpus_check
-from beliefs.errors import ReservationRefused
+from beliefs.errors import MalformedRecord, ReservationRefused
 from beliefs.permit import Authority, WritePermit
 from beliefs.projection import project_claim
 from beliefs.reservation import (
@@ -618,5 +618,89 @@ def test_corpus_check_is_clean_after_the_chain(durable_root):
     _, section, _ = _mm_chain(writer)
     view = reopen(durable_root)
     assert assignment_head(view, "mm-roster") == section
+    assert corpus_check(view, TESTING_PROFILE) == ()
+    assert audit_corpus(view, evidence=NO_EVIDENCE, profile=TESTING_PROFILE) == ()
+
+
+# --- provider sources and looks known only to their UTC day ----------------------------------------
+
+
+def _provider_read(subjects: tuple[str, ...], observed_at: str, account: str) -> ExposureEvent:
+    return _read(
+        subjects=tuple(sorted(subjects)),
+        units=(IntervalUnit("2026-10-29T00:00:00Z", "2026-11-06T00:00:00Z"),),
+        read_class="provider-read",
+        account=account,
+        observer="sun/rehearsal",
+        observed_at=observed_at,
+    )
+
+
+def test_provider_sources_and_day_reads_round_trip_on_the_durable_root(durable_root):
+    """Crosswalk-shaped sources (provider-only, a DOI basis with a secondary provider key, a correction that
+    redirects) and reads of both precisions, written through the composition root's writer and read back from
+    disk: subjects, units, effects and exact `exposes` edges; mixed day/second order; corpus_check and the
+    corpus audit clean."""
+    writer = carry_registers(_writer(durable_root))
+    hek = {
+        code: writer.add(stored.source_node(title=f"HEK {code}", identifiers={"provider": f"hek:{code}"})).id
+        for code in ("AR", "CE", "FL")
+    }
+    flsum = tuple(
+        writer.add(
+            stored.source_node(title=f"GOES-{n} flsum", identifiers={"provider": f"ncei:goes{n}/xrsf-l2-flsum_science"})
+        ).id
+        for n in (16, 17, 18, 19)
+    )
+    srs = writer.add(stored.source_node(title="SWPC SRS", identifiers={"provider": "swpc:SRS"})).id
+    omni = writer.add(
+        stored.source_node(
+            title="OMNI HRO 1-min", identifiers={"doi": "10.48322/45bb-8792", "provider": "cdaw:UNIVERSAL_ver2"}
+        )
+    ).id
+    held = writer.add(stored.source_node(title="Helioviewer source 14", identifiers={"provider": "helioviewer:14"}))
+    corrected = writer.correct_identifier(
+        held.id,
+        {"doi": "10.1234/helioviewer-14", "provider": "helioviewer:14"},
+        grounds="fixture: a DOI for the series",
+    )
+    events = (
+        _provider_read(tuple(hek.values()), "2026-11-06", "Coverage request over three collections that UTC day."),
+        _provider_read(flsum, "2026-11-06", "The four-spacecraft flare summary; later looks are in the account."),
+        _provider_read(flsum, "2026-11-06T00:00:00Z", "A real midnight look, an exact second."),
+        _provider_read((srs,), "2024-02-29", "One daily SRS issue on the leap day."),
+        _provider_read((srs,), "2026-11-05T09:30:00Z", "A later SRS issue, read to the second."),
+        _provider_read((omni,), "2026-11-04T08:00:00Z", "The one-minute OMNI series."),
+        _provider_read((corrected.id,), "2026-11-03", "The datasource the image request named."),
+    )
+    for index, event in enumerate(events):
+        _event_node(writer, event, f"provider read {index}")
+    with pytest.raises(MalformedRecord, match="not a calendar date"):
+        _provider_read((srs,), "2023-02-29", "No such day.")
+
+    view = reopen(durable_root)
+    assert view.resolve(held.id) == corrected.id
+    assert stored.identifier_corrections(view.get(corrected.id))[0].from_identifiers == {"provider": "helioviewer:14"}
+    assert view.get(omni).id == omni and view.get(omni).facets[stored.SOURCE_FACET]["identifiers"] == {
+        "doi": "10.48322/45bb-8792",
+        "provider": "cdaw:UNIVERSAL_ver2",
+    }
+    for event in events:
+        node = view.get(event.id)
+        assert stored.exposure_event_value(node) == event
+        assert _relations(node) == {("exposes", ref) for ref in event.subjects}
+    listed = exposure_events(view)
+    assert listed == tuple(sorted(events, key=lambda event: (event.observed_at, event.id)))
+    assert [event.observed_at for event in listed] == [
+        "2024-02-29",
+        "2026-11-03",
+        "2026-11-04T08:00:00Z",
+        "2026-11-05T09:30:00Z",
+        "2026-11-06",
+        "2026-11-06",
+        "2026-11-06T00:00:00Z",
+    ]
+    assert exposure_events(view, subject=srs) == (events[3], events[4])
+    assert events[1].id != events[2].id
     assert corpus_check(view, TESTING_PROFILE) == ()
     assert audit_corpus(view, evidence=NO_EVIDENCE, profile=TESTING_PROFILE) == ()
