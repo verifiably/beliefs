@@ -257,6 +257,15 @@ def mechanism_layout(tmp_path):
     for name in (".gitignore", ".tt.toml", "justfile", "README.md", "AGENTS.md"):
         shutil.copyfile(REPO_ROOT / name, checkout.root / name)
     authored_baseline(checkout.root)
+    # The pre-commit hook also runs the code checks (ruff, pyright, tsc, biome) since
+    # justfile 3dcd09d. They are not this fixture's subject and the synthetic checkout
+    # carries no ts/ tree, so the copied justfile's code check is an explicit no-op.
+    justfile = checkout.root / "justfile"
+    lines = justfile.read_text().splitlines(keepends=True)
+    code_check = [i for i, line in enumerate(lines) if line.startswith("check_code_cmd := ")]
+    assert len(code_check) == 1, "the justfile no longer has one check_code_cmd; update this stub"
+    lines[code_check[0]] = 'check_code_cmd := "true"\n'
+    justfile.write_text("".join(lines))
     # The real hook and shipped-contract checker run. Unrelated host-wide hygiene
     # commands remain the route fixture's explicit stubs.
     (checkout.root / "python/tools/check_doc_links.py").write_text(
