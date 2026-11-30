@@ -89,6 +89,180 @@ class TestNormalizeAccession:
         assert caught.value.reason == "malformed"
 
 
+class TestNormalizeProvider:
+    """`<registry>:<local>`, one closed registry table, each registry its own local syntax. The kernel
+    judges syntax only: a well-formed name outside sun's crosswalk passes, so no product allowlist
+    hides in the reader."""
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            # the crosswalk spellings (spec, crosswalk for the twenty reads)
+            "swpc:primary/xray-flares-7-day",
+            "swpc:SRS",
+            "helioviewer:14",
+            "hek:FL",
+            "hek:AR",
+            "hek:CE",
+            "cdaw:UNIVERSAL_ver2",
+            "silso:cyclesminmax",
+            "ncei:goes16/xrsf-l2-avg1m_science",
+            "ncei:goes19/xrsf-l2-flsum_science",
+            "donki:M2M_CATALOG/CME",
+            "donki:M2M_CATALOG/IPS",
+            # well-formed names no fixture uses
+            "silso:sunspot-number",
+            "silso:2024",
+            "swpc:json/goes/secondary/xrays-1-day",
+            "swpc:a.b_c-d",
+            "helioviewer:0",
+            "helioviewer:180577513",
+            "hek:SS",
+            "cdaw:halo.list-v3",
+            "ncei:goes18/euvs-l2-avg1m_science",
+            "ncei:a.b/c_d-e",
+            "donki:ALL/CME",
+            "donki:SWRC_CATALOG/GST",
+            "donki:A1_B2/X9",
+            "arxiv:2401.12345v2",
+            "arxiv:0704.0001v1",
+            "arxiv:1412.9999v3",
+            "arxiv:1501.00001v1",
+            "arxiv:math/0309136v1",
+            "arxiv:hep-th/9107001v12",
+            "arxiv:cond-mat/0703999v1",
+        ],
+    )
+    def test_canonical_values_round_trip(self, value):
+        assert source.normalize("provider", value) == value
+
+    def test_outer_whitespace_and_nfc_are_authoring_normalization(self):
+        assert source.normalize("provider", "  hek:FL\n") == "hek:FL"
+        # A decomposed é is not in any grammar; NFC first means the refusal names the composed form.
+        with pytest.raises(IdentifierMalformed) as caught:
+            source.normalize("provider", "cdaw:cafe\u0301")
+        assert caught.value.reason == "malformed"
+
+    @pytest.mark.parametrize(
+        "spelling,canonical",
+        [("swpc:SRS", "swpc:SRS"), ("swpc:srs", "swpc:srs"), ("cdaw:UNIVERSAL_ver2", "cdaw:UNIVERSAL_ver2")],
+    )
+    def test_local_case_is_preserved(self, spelling, canonical):
+        assert source.normalize("provider", spelling) == canonical
+
+    def test_case_significant_spellings_are_distinct_addresses(self):
+        assert source.source_address({"provider": "swpc:SRS"}) != source.source_address({"provider": "swpc:srs"})
+
+    def test_a_different_registry_is_a_different_address(self):
+        assert source.source_address({"provider": "cdaw:FL"}) != source.source_address({"provider": "hek:FL"})
+
+    @pytest.mark.parametrize(
+        "bad",
+        [
+            # registry prefix
+            "HEK:FL",
+            "Hek:FL",
+            "url:FL",
+            "pmcid:PMC1",
+            "hek",
+            ":FL",
+            "hek:",
+            "hek :FL",
+            "hek: FL",
+            # embedded whitespace
+            "swpc:primary/ xray",
+            "swpc:SR S",
+            "swpc:SRS\tX",
+            # empty components and separators
+            "swpc:/SRS",
+            "swpc:SRS/",
+            "swpc:a//b",
+            "swpc:a..b",
+            "swpc:-a",
+            "ncei:goes16",
+            "ncei:goes16/",
+            "ncei:goes16/a/b",
+            "donki:M2M_CATALOG",
+            "donki:/CME",
+            "donki:M2M_CATALOG/",
+            "donki:M2M__CATALOG/CME",
+            # per-registry local syntax
+            "silso:CyclesMinMax",
+            "silso:cycles_minmax",
+            "silso:-cycles",
+            "silso:TableCyclesMiMa.txt",
+            "helioviewer:014",
+            "helioviewer:-1",
+            "helioviewer:1e3",
+            "helioviewer:\u0661\u0664",  # Arabic-Indic digits
+            "helioviewer:\uff11\uff14",  # fullwidth digits
+            "hek:F",
+            "hek:fl",
+            "hek:FLA",
+            "hek:ivo://helio-informatics.org/FL_FlareDetective-TriggerModule_20251030_053914",
+            "cdaw:UNIVERSAL ver2",
+            "cdaw:a/b",
+            "ncei:GOES16/xrsf",
+            "ncei:goes16/XRSF",
+            "donki:m2m_catalog/CME",
+            "donki:M2M_CATALOG/cme",
+            "donki:1M2M/CME",
+            "donki:M2M_CATALOG/C_ME",
+            "swpc:caf\u00e9",
+        ],
+    )
+    def test_malformed(self, bad):
+        with pytest.raises(IdentifierMalformed) as caught:
+            source.normalize("provider", bad)
+        assert (caught.value.scheme, caught.value.reason) == ("provider", "malformed")
+
+    @pytest.mark.parametrize(
+        "bad",
+        [
+            "arxiv:2401.12345",  # unversioned
+            "arxiv:2401.12345v0",
+            "arxiv:2401.12345v01",
+            "arxiv:2401.12345V2",
+            "arxiv:2413.12345v1",  # month 13
+            "arxiv:2400.12345v1",  # month 00
+            "arxiv:2401.00000v1",  # zero sequence
+            "arxiv:0703.0001v1",  # before the modern scheme
+            "arxiv:0704.00001v1",  # five digits before 2015
+            "arxiv:1412.00001v1",
+            "arxiv:1501.0001v1",  # four digits from 2015
+            "arxiv:2401.1234v1",
+            "arxiv:math.GT/0309136v1",  # subject-class suffix
+            "arxiv:Math/0309136v1",
+            "arxiv:math/0309136",
+            "arxiv:math/030913v1",  # two sequence digits
+            "arxiv:math/03091366v1",  # four sequence digits
+            "arxiv:math/0313136v1",  # month 13
+            "arxiv:math/0309000v1",  # zero sequence
+            "arxiv:math/9106001v1",  # before July 1991
+            "arxiv:math/0704001v1",  # after March 2007
+            "arxiv:-math/0309136v1",
+            "arxiv:math-/0309136v1",
+            "arxiv:hep--th/9901001v1",
+            "arxiv:arXiv:2401.12345v2",
+            "arxiv:2401.\u0661\u0662\u0663\u0664\u0665v2",
+        ],
+    )
+    def test_arxiv_refusals(self, bad):
+        with pytest.raises(IdentifierMalformed) as caught:
+            source.normalize("provider", bad)
+        assert (caught.value.scheme, caught.value.reason) == ("provider", "malformed")
+
+    def test_not_a_string(self):
+        with pytest.raises(IdentifierMalformed) as caught:
+            source.normalize("provider", 14)
+        assert caught.value.reason == "not-a-string"
+
+    def test_empty(self):
+        with pytest.raises(IdentifierMalformed) as caught:
+            source.normalize("provider", "  ")
+        assert caught.value.reason == "empty"
+
+
 class TestRefusalOrder:
     def test_not_a_string_precedes_every_value_rule(self):
         with pytest.raises(IdentifierMalformed) as caught:
@@ -125,16 +299,22 @@ class TestRefusalOrder:
         assert (caught.value.reason, caught.value.scheme) == ("malformed", "pmid")
 
     def test_one_tuple_in_precedence_order(self):
-        assert source.SCHEMES == ("doi", "pmid", "isbn", "accession")
+        assert source.SCHEMES == ("doi", "pmid", "isbn", "accession", "provider")
         assert stored.ACCEPTED_EXTERNAL_IDENTIFIERS is source.SCHEMES
         assert set(source._RULES) == set(source.SCHEMES)
 
 
 class TestBasisAndAddress:
     def test_precedence_over_every_non_empty_subset(self):
-        full = {"doi": CANONICAL_DOI, "pmid": "1", "isbn": "9780306406157", "accession": "GSE1"}
-        precedence = ("doi", "pmid", "isbn", "accession")
-        for size in range(1, 5):
+        full = {
+            "doi": CANONICAL_DOI,
+            "pmid": "1",
+            "isbn": "9780306406157",
+            "accession": "GSE1",
+            "provider": "helioviewer:14",
+        }
+        precedence = ("doi", "pmid", "isbn", "accession", "provider")
+        for size in range(1, 6):
             for schemes in combinations(precedence, size):
                 subset = {k: full[k] for k in schemes}
                 expected = min(schemes, key=precedence.index)
@@ -154,6 +334,16 @@ class TestBasisAndAddress:
             == "source:8e2aa77202899912130944e03f698206f93ec6faaf4d8c1e6847b9eec5e65db9"
         )
         assert source.SOURCE_ADDRESS_DOMAIN == "science.source-address.v1"
+
+    def test_a_provider_only_basis(self):
+        assert source.basis({"provider": "helioviewer:14"}) == ("provider", "helioviewer:14")
+        expected = v1.digest(source.SOURCE_ADDRESS_DOMAIN, {"scheme": "provider", "value": "helioviewer:14"})
+        assert source.source_address({"provider": "helioviewer:14"}) == f"source:{expected}"
+
+    def test_a_secondary_provider_key_leaves_a_doi_address_alone(self):
+        assert source.source_address({"doi": CANONICAL_DOI, "provider": "helioviewer:14"}) == source.source_address(
+            {"doi": CANONICAL_DOI}
+        )
 
     def test_two_records_with_different_selected_bases_are_two_addresses(self):
         assert source.source_address({"pmid": "1"}) != source.source_address({"doi": CANONICAL_DOI, "pmid": "1"})

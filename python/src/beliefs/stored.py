@@ -212,6 +212,7 @@ __all__ = [
     "used_facet_namespaces",
     "validate_lineage_basis",
     "validate_source_history",
+    "validate_source_identifiers",
     "verification_derivation",
     "verification_value",
 ]
@@ -502,8 +503,9 @@ def _correction_map(raw: object, where: str) -> Mapping[str, str]:
         canonical = source_basis_projection.normalized_identifiers(raw)
     except IdentifierMalformed as caught:
         raise MalformedRecord(f"{where}: {caught}") from caught
-    if canonical != raw:
-        raise MalformedRecord(f"{where}: holds a non-canonical identifier")
+    for scheme, value in canonical.items():
+        if raw[scheme] != value:
+            raise MalformedRecord(f"{where}: holds a non-canonical {scheme} identifier {raw[scheme]!r}")
     return MappingProxyType(canonical)
 
 
@@ -579,6 +581,12 @@ def held_source_addresses(history: Sequence[IdentifierCorrection]) -> frozenset[
             addresses.add(address)
         addresses |= held_source_addresses(correction.absorbed)
     return frozenset(addresses)
+
+
+def validate_source_identifiers(node: Node) -> Mapping[str, str]:
+    """The stored identifier map, every entry an accepted scheme in canonical form, or raise `MalformedRecord`.
+    A valid basis does not excuse a malformed or non-canonical secondary identifier."""
+    return _correction_map((_facet(node, SOURCE_FACET) or {}).get("identifiers"), f"{node.id}: source identifiers")
 
 
 def validate_source_history(node: Node) -> tuple[IdentifierCorrection, ...]:
