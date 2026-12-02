@@ -164,6 +164,7 @@ WORLD_AUDIT_CODES = frozenset(
         "assignment-ref-unresolved",
         "assignment-applies-scoped",
         "assignment-unit-sort-undeclared",
+        "assignment-unit-duplicated",
         "assignment-fork",
         "assignment-scope-mismatch",
         "assignment-changes-without-evidence",
@@ -718,7 +719,12 @@ def check_reservation_assignment(
     value = stored.reservation_assignment_value(node)  # MalformedRecord → derivation-malformed, by the loop's catch
     reader = _CitedReader(view)
     refusal = assignment_record_refusal(
-        value, node.relations, kind_of=reader.kind_of, assignment_of=reader.assignment_of, sorts=profile.sorts
+        value,
+        node.relations,
+        kind_of=reader.kind_of,
+        assignment_of=reader.assignment_of,
+        sorts=profile.sorts,
+        canonical=reader.live_address,
     )
     if refusal is not None or value.predecessor is None:
         return reader.outcome(node, refusal or assignment_succession_refusal(value, None))

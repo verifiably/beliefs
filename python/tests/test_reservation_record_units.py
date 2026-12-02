@@ -19,13 +19,14 @@ from test_reservation_boundary import _code, _import, _node, _root, _successor, 
 from beliefs import audit, stored
 from beliefs.audit import NO_EVIDENCE, audit_corpus
 from beliefs.corpus import CorpusWriter
-from beliefs.errors import MalformedRecord, ReservationRefused
+from beliefs.errors import ImportRefused, MalformedRecord, ReservationRefused
 from beliefs.publish_request import closure_missing
 from beliefs.reservation import (
     Group,
     IntervalUnit,
     RecordUnit,
     ReservationAssignment,
+    TermUnit,
     assignment_changes,
     assignment_changes_of,
     exposure_event_from_facet,
@@ -154,6 +155,34 @@ def test_a_fresh_write_naming_a_superseded_address_is_refused_with_the_live_one(
         writer.add(stored.exposure_event_node(replace(event, recorded_by=writer.authority.actor), title="e"))
     assert _code(caught) == "exposure-ref-unresolved"
     assert writer.add(_node(_assignment(_group("reserved", new)))).id
+
+
+def test_two_spellings_of_one_record_in_two_groups_refuse_wherever_they_are_judged(writer, tmp_path):
+    old = _source(writer, _doi(1))
+    new = _corrected(writer, old, _doi(2))
+    split = _assignment(_group("reserved", old), _group("open", new))
+    with pytest.raises(ReservationRefused) as caught:
+        writer.add(_node(split))
+    assert _code(caught) == "assignment-ref-unresolved"
+
+    view = writer.read_view
+    outcome = audit.check_reservation_assignment(view, _node(split), profile=WITH_BIOLOGY)
+    assert outcome.contradiction is not None and outcome.contradiction.code == "assignment-unit-duplicated"
+
+    destination = _writer(tmp_path / "destination")
+    with pytest.raises(ImportRefused) as refused:
+        _import(destination, [view.get(new), _node(split)])
+    cause = refused.value.__cause__
+    assert isinstance(cause, ReservationRefused) and cause.code == "assignment-unit-duplicated"
+
+
+def test_a_record_unit_root_refuses_a_term_unit_successor(writer):
+    root = _assignment(_group("reserved", _source(writer, _doi(1))))
+    writer.add(_node(root))
+    terms = (Group((TermUnit("biology/gene", "EX:a"),), "reserved", None, None),)
+    with pytest.raises(ReservationRefused) as caught:
+        _supersede(writer, _successor(root, groups=terms, evidence=("task:x-1",)))
+    assert _code(caught) == "assignment-scope-mismatch"
 
 
 # --- succession across a correction ----------------------------------------------

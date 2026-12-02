@@ -1569,7 +1569,10 @@ as one link of a chain. Its fields are:
 - `assigned_at`: a whole-second UTC timestamp, and `assigned_by`: an actor.
 
 Groups are sorted by their first unit. Across all groups the units have one shape,
-no unit sits in two groups, and interval units do not overlap (they may touch). A
+no unit sits in two groups, and interval units do not overlap (they may touch). The
+reader compares units as written; the boundary, an import and the audit also compare
+record units by the record they resolve to, so two spellings of one corrected source
+are one unit (`assignment-unit-duplicated`). A
 record whose intervals overlap, whose `applies` is set without `scope`, or whose
 `evidence` or `prior_runs` names a world kind the slot does not admit is refused by
 the reader, so it reads as `facet-payload-malformed` and has no separate audit code. The id is
@@ -1629,8 +1632,9 @@ duplicate-free set, so order is free and a missing, extra or doubled edge is not
   a `flagged` assessment, a `run:` entry of `prior_runs`, `scope`, `applies` or
   `predecessor`, or a record unit, that resolves to no record or the wrong kind; or,
   on a fresh write, a record unit naming a deprecated address, whose detail names the
-  live one); `assignment-applies-scoped` (`applies` names a scoped assignment);
-  `assignment-unit-sort-undeclared`.
+  live one); `assignment-unit-duplicated` (two record units, in two groups or one,
+  resolve to one record); `assignment-applies-scoped` (`applies` names a scoped
+  assignment); `assignment-unit-sort-undeclared`.
 - Its chain, judged over the write root (or an import's union), never a read mount:
   `assignment-root-exists` (a second root for the same `chain` and `scope`) and
   `assignment-superseded` (the predecessor already has a successor).
@@ -1657,8 +1661,8 @@ written.
 `audit_corpus` and `audit_world` recompute the same checks over stored records and
 report them as findings, with these codes (all in `WORLD_AUDIT_CODES`):
 `exposure-edge-mismatch`, `exposure-ref-unresolved`, `exposure-unit-sort-undeclared`,
-`assignment-edge-mismatch`, `assignment-ref-unresolved`, `assignment-applies-scoped`,
-`assignment-unit-sort-undeclared`, `assignment-fork`, `assignment-scope-mismatch`,
+`assignment-edge-mismatch`, `assignment-ref-unresolved`, `assignment-unit-duplicated`,
+`assignment-applies-scoped`, `assignment-unit-sort-undeclared`, `assignment-fork`, `assignment-scope-mismatch`,
 `assignment-changes-without-evidence`, `assignment-suspension-unflagged`,
 `assignment-flagged-without-suspension` and `assignment-unchanged`. The audit judges
 record units as an import does: a deprecated address that still resolves is accepted,

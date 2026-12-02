@@ -843,7 +843,8 @@ def assignment_record_refusal(
     `supersedes` edge names its `predecessor`, a root carries none), every kernel reference (each record
     unit's included) resolves to a record of the kind its slot names, a fresh write names each record unit
     by its live address, `applies` names a program-level assignment, and each unit sort is declared; the
-    first failure in that order. `assignment_of` reads a resolved `applies` whole (None
+    first failure in that order. With `canonical`, two record units resolving to one record also refuse
+    (`assignment-unit-duplicated`), after the references resolve. `assignment_of` reads a resolved `applies` whole (None
     when it cannot be read here, which skips the check); it is never asked for an `UNREAD` reference."""
     from beliefs import stored  # local: `stored` imports this module
 
@@ -879,6 +880,10 @@ def assignment_record_refusal(
         )
     if unresolved is not None:
         return unresolved
+    if canonical is not None:
+        regrouped = _record_unit_regrouped(value, canonical)
+        if regrouped is not None:
+            return regrouped
     if value.applies is not None and value.applies not in unread:
         applied = assignment_of(value.applies)
         if applied is not None and applied.scope:
@@ -889,6 +894,23 @@ def assignment_record_refusal(
     return _undeclared_unit_sort(
         (unit for group in value.groups for unit in group.units), sorts, code="assignment-unit-sort-undeclared"
     )
+
+
+def _record_unit_regrouped(value: ReservationAssignment, canonical: Canonical) -> CheckRefusal | None:
+    """No unit sits in two groups, judged by identity: two record units that resolve to one record are one
+    unit, so two spellings of a corrected source may not stand in two groups, nor twice in one."""
+    seen: dict[str, str] = {}
+    for unit in (u for group in value.groups for u in group.units):
+        if not isinstance(unit, RecordUnit):
+            continue
+        live = canonical(unit.record) or unit.record
+        if live in seen:
+            return CheckRefusal(
+                "assignment-unit-duplicated",
+                f"the units {seen[live]!r} and {unit.record!r} both name the record {live!r}; a unit sits in one group",
+            )
+        seen[live] = unit.record
+    return None
 
 
 _SUCCESSION_KEYS = frozenset({"predecessor", "assigned_at", "assigned_by"})
