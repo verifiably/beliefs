@@ -31,6 +31,7 @@ from beliefs.holdings.acquisition_log import (
 )
 from beliefs.holdings.adapter import DatasetAnswer, dataset_observations
 from beliefs.holdings.boundary import write
+from beliefs.holdings.heads import seal_heads
 from beliefs.holdings.receipt import derive_holdings
 from beliefs.holdings.records import Absent, Found, HoldingsObservation, Incomplete, StoreLocator, StoreTreeLocator
 from beliefs.holdings.reduce import holdings_rule_bundle
@@ -235,16 +236,7 @@ def reduce(world, binding, writer: CorpusWriter) -> Reduction:
         chain_view=seam.inspect_registered,
         state_facts=seam.state_facts,
     )
-    view = ReadView.opened_at(writer.root)
-    standing: dict[str, tuple[HoldingsObservation, ...]] = {}
-    heads = [*active, *(head for entry in blocked for head in cast(list[dict[str, object]], entry["heads"]))]
-    for head in heads:
-        location = cast(str, head["location"])
-        record = stored.holdings_observation_value(view.get(f"holdings-observation:{head['head']}"))
-        standing[location] = (*standing.get(location, ()), record)
-    unsettled = frozenset(
-        cast(str, entry["location"]) for entry in blocked if "unsettled" in cast(list[str], entry["reasons"])
-    )
+    standing, unsettled = seal_heads(active, blocked, [ReadView.opened_at(writer.root)])
     return Reduction(active, blocked, standing, unsettled)
 
 

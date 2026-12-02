@@ -553,6 +553,17 @@ observation, so an `absent` left there reads as contested beside the new `found`
 unsettled location left out stays blocked, since a later matched write does not clear an
 unmatched write intent.
 
+`seal_heads(active, blocked, views, *, locations=None)` (`holdings/heads.py`) reads both
+from one reduction's `active` and `blocked` outputs and read views covering every corpus
+it reduced, so a caller over several mounts reduces once, with detached inspection, and
+passes each mount's `ReadView`. `standing` gets each location's head observations,
+active or blocked, each resolved in whichever view holds it; `unsettled` gets every
+location blocked as unsettled, with or without heads. `locations` narrows both to the
+canonical locations named, each of which then appears in `standing`, with `()` when it
+has no head. A head that no view holds, that two views hold with different values, or
+that observes another location raises `AcquisitionRefused`: the views do not cover the
+reduction. It only reads.
+
 An interrupted seal leaves its intent unfinished and only whole objects in the store.
 Sealing the same set again, with `standing` and `unsettled` from a fresh reduction,
 repairs it: step 3 re-checks the interrupted locations, the log and journals are written
