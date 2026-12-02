@@ -1,6 +1,6 @@
 """Exposure events and reservation assignments as pure values.
 
-The field rules, the two unit shapes with their sort order, the facet round
+The field rules, the three unit shapes with their sort order, the facet round
 trip, the content identity and the derived group changes of the two kinds
 declared in the exposure and reservation kinds design (2026-11-08), and the
 checks the write boundary raises and the audit reports (one pure function per
@@ -37,15 +37,18 @@ __all__ = [
     "EFFECTS",
     "EXPOSURE_EVENT_DOMAIN",
     "OPEN",
+    "RECORD_UNIT_KINDS",
     "RESERVATION_ASSIGNMENT_DOMAIN",
     "ROLES",
     "UNREAD",
+    "Canonical",
     "CheckRefusal",
     "ExposureEvent",
     "Group",
     "GroupChange",
     "IntervalUnit",
     "KindOf",
+    "RecordUnit",
     "RecordView",
     "ReservationAssignment",
     "TermUnit",
@@ -60,6 +63,7 @@ __all__ = [
     "exposure_event_refusal",
     "exposure_events",
     "observed_at_bounds",
+    "record_unit_refs",
     "reservation_assignment_from_facet",
     "unit_facet",
     "unit_from_facet",
@@ -73,6 +77,7 @@ ROLES = ("open", "reserved", "unresolved", "withheld")
 CHANNELS = ("read", "knowledge")
 EFFECTS = ("exposing", "non-exposing")
 OPEN = "open"
+RECORD_UNIT_KINDS = ("dataset", "source")
 
 _TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 _DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
@@ -249,22 +254,44 @@ class IntervalUnit:
             raise _refuse(f"an interval unit must start before it ends: {self.start!r} .. {self.end!r}")
 
 
-Unit = TermUnit | IntervalUnit
+@sealed
+@final
+@dataclass(frozen=True)
+class RecordUnit:
+    """A unit that is one world record: a `source:` or `dataset:` reference, the kinds an exposure event's
+    subjects admit. It is compared as written here; the checks compare it by the record it resolves to."""
+
+    record: str
+
+    def __post_init__(self) -> None:
+        _prefixed(self.record, tuple(f"{kind}:" for kind in RECORD_UNIT_KINDS), "a record unit's record")
+
+
+Unit = TermUnit | IntervalUnit | RecordUnit
+_UNIT_TYPES = (TermUnit, IntervalUnit, RecordUnit)
 
 
 def unit_shape(unit: Unit) -> str:
-    return "term" if isinstance(unit, TermUnit) else "interval"
+    if isinstance(unit, TermUnit):
+        return "term"
+    if isinstance(unit, RecordUnit):
+        return "record"
+    return "interval"
 
 
 def unit_sort_key(unit: Unit) -> tuple[str, str, str]:
     if isinstance(unit, TermUnit):
         return ("term", unit.sort, unit.term)
+    if isinstance(unit, RecordUnit):
+        return ("record", unit.record, "")
     return ("interval", "" if unit.start == OPEN else unit.start, "~" if unit.end == OPEN else unit.end)
 
 
 def unit_facet(unit: Unit) -> dict[str, str]:
     if isinstance(unit, TermUnit):
         return {"sort": unit.sort, "term": unit.term}
+    if isinstance(unit, RecordUnit):
+        return {"record": unit.record}
     return {"start": unit.start, "end": unit.end}
 
 
@@ -278,18 +305,20 @@ def unit_from_facet(value: Mapping[str, object]) -> Unit:
         return TermUnit(value["sort"], value["term"])  # type: ignore[arg-type]
     if keys == {"start", "end"}:
         return IntervalUnit(value["start"], value["end"])  # type: ignore[arg-type]
-    raise _refuse(f"a unit carries `sort` and `term` or `start` and `end`, not {sorted(keys)}")
+    if keys == {"record"}:
+        return RecordUnit(value["record"])  # type: ignore[arg-type]
+    raise _refuse(f"a unit carries `sort` and `term`, `start` and `end`, or `record`, not {sorted(keys)}")
 
 
 def _units(value: object, where: str) -> tuple[Unit, ...]:
     entries = _tuple(value, where)
     for entry in entries:
-        if not isinstance(entry, (TermUnit, IntervalUnit)):
+        if not isinstance(entry, _UNIT_TYPES):
             raise _refuse(f"{where}: {entry!r} is not a unit")
     units: tuple[Unit, ...] = entries  # type: ignore[assignment]
     _sorted_distinct(units, where, unit_sort_key)
     if len({unit_shape(u) for u in units}) > 1:
-        raise _refuse(f"{where} mixes term and interval units")
+        raise _refuse(f"{where} mixes unit shapes")
     return units
 
 
@@ -619,7 +648,7 @@ class GroupChange:
     suspended: bool
 
     def __post_init__(self) -> None:
-        if not isinstance(self.unit, (TermUnit, IntervalUnit)):  # pyright: ignore[reportUnnecessaryIsInstance]
+        if not isinstance(self.unit, _UNIT_TYPES):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise _refuse(f"GroupChange.unit: {self.unit!r} is not a unit")
         _one_of(self.kind, CHANGE_KINDS, "GroupChange.kind")
         if self.kind == "added":
@@ -631,19 +660,43 @@ class GroupChange:
                 raise _refuse("GroupChange.suspended must be a bool")
 
 
-def assignment_changes(predecessor: ReservationAssignment, successor: ReservationAssignment) -> tuple[GroupChange, ...]:
-    held: dict[Unit, Group] = {u: g for g in successor.groups for u in g.units}
-    covered: set[Unit] = {u for g in predecessor.groups for u in g.units}
+Canonical = Callable[[str], "str | None"]
+"""The caller's identity for a record unit: the live address of the record a reference resolves to, through
+a deprecated address as the world's address map does, or None when it resolves to nothing readable here."""
+
+
+def _identity(unit: Unit, canonical: Canonical | None) -> Unit:
+    """The unit as the comparisons see it: a record unit by its record's live address when the caller can
+    resolve it, every other unit (and an unresolved record unit) as written."""
+    if canonical is None or not isinstance(unit, RecordUnit):
+        return unit
+    live = canonical(unit.record)
+    return unit if live is None else RecordUnit(live)
+
+
+def _group_identity(group: Group, canonical: Canonical | None) -> tuple[frozenset[Unit], str, str | None, str | None]:
+    return frozenset(_identity(u, canonical) for u in group.units), group.role, group.label, group.basis
+
+
+def assignment_changes(
+    predecessor: ReservationAssignment, successor: ReservationAssignment, *, canonical: Canonical | None = None
+) -> tuple[GroupChange, ...]:
+    """The derived group changes, matching each predecessor group by its first unit among all of the
+    successor's units. With `canonical`, record units compare by the record they resolve to, so a
+    successor that respells a record unit after its source was corrected changes nothing; the change still
+    names the unit as the record wrote it."""
+    held: dict[Unit, Group] = {_identity(u, canonical): g for g in successor.groups for u in g.units}
+    covered: set[Unit] = {_identity(u, canonical) for g in predecessor.groups for u in g.units}
     changes: list[GroupChange] = []
     for group in predecessor.groups:
-        found = held.get(group.first)
-        if found is not None and found == group:
+        found = held.get(_identity(group.first, canonical))
+        if found is not None and _group_identity(found, canonical) == _group_identity(group, canonical):
             continue
         changes.append(
             GroupChange(group.first, "absent" if found is None else "changed", group.role, group.role == "reserved")
         )
     for group in successor.groups:
-        if group.first not in covered:
+        if _identity(group.first, canonical) not in covered:
             changes.append(GroupChange(group.first, "added", None, False))
     return tuple(changes)
 
@@ -717,11 +770,47 @@ def _undeclared_unit_sort(units: Iterable[Unit], sorts: Container[str], *, code:
     return None
 
 
-def exposure_event_refusal(
-    value: ExposureEvent, relations: Sequence[Relation], *, kind_of: KindOf, sorts: Container[str]
+def _record_refs(units: Iterable[Unit]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(unit.record for unit in units if isinstance(unit, RecordUnit)))
+
+
+def record_unit_refs(value: ExposureEvent | ReservationAssignment) -> tuple[str, ...]:
+    """The references a record's record units name, as written, first occurrence first. No edge carries
+    them, so a walk that follows references (publication closure, retention) reads them here."""
+    if isinstance(value, ExposureEvent):
+        return _record_refs(value.units)
+    return _record_refs(u for group in value.groups for u in group.units)
+
+
+def _superseded_record_unit(
+    refs: tuple[str, ...], *, canonical: Canonical | None, fresh: bool, code: str
 ) -> CheckRefusal | None:
-    """An exposure event's edges mirror its facet as a set, every kernel reference resolves to a record of
-    the kind its slot names, and each unit sort is declared; the first failure in that order."""
+    """A fresh write names each record unit by its record's live address; an import, a relocation and the
+    audit accept a deprecated address that still resolves, since the record cannot say whether its
+    address was live when it was written."""
+    if not fresh:
+        return None
+    if canonical is None:
+        raise ValueError("a fresh write's record-unit check needs the caller's canonical resolution")
+    for ref in refs:
+        live = canonical(ref)
+        if live is not None and live != ref:
+            return CheckRefusal(code, f"the unit {ref!r} is a superseded address of {live!r}; name the live address")
+    return None
+
+
+def exposure_event_refusal(
+    value: ExposureEvent,
+    relations: Sequence[Relation],
+    *,
+    kind_of: KindOf,
+    sorts: Container[str],
+    canonical: Canonical | None = None,
+    fresh: bool = False,
+) -> CheckRefusal | None:
+    """An exposure event's edges mirror its facet as a set, every kernel reference (each record unit's
+    included) resolves to a record of the kind its slot names, a fresh write names each record unit by its
+    live address, and each unit sort is declared; the first failure in that order."""
     from beliefs import stored  # local: `stored` imports this module
 
     if not _mirrors(relations, stored.exposure_event_relations(value)):
@@ -730,8 +819,11 @@ def exposure_event_refusal(
         ("subject", value.subjects, ("dataset", "source")),
         ("proposition", value.propositions, ("proposition",)),
         ("evidence", value.kernel_evidence(), ("act-report", "run", "holdings-observation")),
+        ("unit", _record_refs(value.units), RECORD_UNIT_KINDS),
     )
-    unresolved = _unresolved_ref(slots, kind_of=kind_of, code="exposure-ref-unresolved")
+    unresolved = _unresolved_ref(slots, kind_of=kind_of, code="exposure-ref-unresolved") or _superseded_record_unit(
+        _record_refs(value.units), canonical=canonical, fresh=fresh, code="exposure-ref-unresolved"
+    )
     if unresolved is not None:
         return unresolved
     return _undeclared_unit_sort(value.units, sorts, code="exposure-unit-sort-undeclared")
@@ -744,11 +836,15 @@ def assignment_record_refusal(
     kind_of: KindOf,
     assignment_of: Callable[[str], ReservationAssignment | None],
     sorts: Container[str],
+    canonical: Canonical | None = None,
+    fresh: bool = False,
 ) -> CheckRefusal | None:
     """An assignment's own record, before its chain: edges mirror its facet (a successor's one
-    `supersedes` edge names its `predecessor`, a root carries none), every kernel reference resolves to a
-    record of the kind its slot names, `applies` names a program-level assignment, and each unit sort is
-    declared; the first failure in that order. `assignment_of` reads a resolved `applies` whole (None
+    `supersedes` edge names its `predecessor`, a root carries none), every kernel reference (each record
+    unit's included) resolves to a record of the kind its slot names, a fresh write names each record unit
+    by its live address, `applies` names a program-level assignment, and each unit sort is declared; the
+    first failure in that order. With `canonical`, two record units resolving to one record also refuse
+    (`assignment-unit-duplicated`), after the references resolve. `assignment_of` reads a resolved `applies` whole (None
     when it cannot be read here, which skips the check); it is never asked for an `UNREAD` reference."""
     from beliefs import stored  # local: `stored` imports this module
 
@@ -771,11 +867,23 @@ def assignment_record_refusal(
         ("scope", () if value.scope is None else (value.scope,), ("proposition",)),
         ("applies", () if value.applies is None else (value.applies,), ("reservation-assignment",)),
         ("predecessor", () if value.predecessor is None else (value.predecessor,), ("reservation-assignment",)),
+        ("unit", _record_refs(u for group in value.groups for u in group.units), RECORD_UNIT_KINDS),
     )
     unread: set[str] = set()
     unresolved = _unresolved_ref(slots, kind_of=kind_of, code="assignment-ref-unresolved", unread=unread)
+    if unresolved is None:
+        unresolved = _superseded_record_unit(
+            _record_refs(u for group in value.groups for u in group.units),
+            canonical=canonical,
+            fresh=fresh,
+            code="assignment-ref-unresolved",
+        )
     if unresolved is not None:
         return unresolved
+    if canonical is not None:
+        regrouped = _record_unit_regrouped(value, canonical)
+        if regrouped is not None:
+            return regrouped
     if value.applies is not None and value.applies not in unread:
         applied = assignment_of(value.applies)
         if applied is not None and applied.scope:
@@ -786,6 +894,23 @@ def assignment_record_refusal(
     return _undeclared_unit_sort(
         (unit for group in value.groups for unit in group.units), sorts, code="assignment-unit-sort-undeclared"
     )
+
+
+def _record_unit_regrouped(value: ReservationAssignment, canonical: Canonical) -> CheckRefusal | None:
+    """No unit sits in two groups, judged by identity: two record units that resolve to one record are one
+    unit, so two spellings of a corrected source may not stand in two groups, nor twice in one."""
+    seen: dict[str, str] = {}
+    for unit in (u for group in value.groups for u in group.units):
+        if not isinstance(unit, RecordUnit):
+            continue
+        live = canonical(unit.record) or unit.record
+        if live in seen:
+            return CheckRefusal(
+                "assignment-unit-duplicated",
+                f"the units {seen[live]!r} and {unit.record!r} both name the record {live!r}; a unit sits in one group",
+            )
+        seen[live] = unit.record
+    return None
 
 
 _SUCCESSION_KEYS = frozenset({"predecessor", "assigned_at", "assigned_by"})
@@ -799,13 +924,14 @@ def _derivation(value: ReservationAssignment) -> dict[str, object]:
 
 
 def assignment_succession_refusal(
-    value: ReservationAssignment, predecessor: ReservationAssignment | None
+    value: ReservationAssignment, predecessor: ReservationAssignment | None, *, canonical: Canonical | None = None
 ) -> CheckRefusal | None:
     """An assignment against its predecessor, after the chain's linearity: a successor keeps its
     predecessor's chain, scope and unit shape, changes the derivation, and evidences every derived
     change; then, for a root or a successor alike, every suspension is flagged and a flag needs one. The
     first failure in that order. `predecessor` is the record `value.predecessor` names, read whole, and
-    None exactly for a root."""
+    None exactly for a root. `canonical` resolves record units of both assignments, so a respelled record
+    unit is not a change (`assignment_changes`); every caller that can resolve passes it."""
     if (predecessor is None) != (value.predecessor is None):
         raise ValueError("assignment_succession_refusal takes the predecessor exactly when the value names one")
     changes: tuple[GroupChange, ...] = ()
@@ -821,7 +947,7 @@ def assignment_succession_refusal(
                 "assignment-unchanged",
                 "the facet, but for predecessor, assigned_at and assigned_by, equals the predecessor's",
             )
-        changes = assignment_changes(predecessor, value)
+        changes = assignment_changes(predecessor, value, canonical=canonical)
         if changes and not value.evidence:
             return CheckRefusal(
                 "assignment-changes-without-evidence",
@@ -896,11 +1022,14 @@ def assignment_head(view: RecordView, chain: str, *, scope: str | None = None) -
     return members[heads[0]] if heads else None
 
 
-def assignment_changes_of(view: RecordView, ref: str) -> tuple[GroupChange, ...]:
-    """The group changes the assignment at `ref` makes from its predecessor; empty for a chain root."""
+def assignment_changes_of(view: RecordView, ref: str, *, canonical: Canonical | None = None) -> tuple[GroupChange, ...]:
+    """The group changes the assignment at `ref` makes from its predecessor; empty for a chain root.
+    `canonical` resolves record units as `assignment_changes` takes it."""
     from beliefs import stored  # local: `stored` imports this module
 
     value = stored.reservation_assignment_value(view.get(ref))
     if value.predecessor is None:
         return ()
-    return assignment_changes(stored.reservation_assignment_value(view.get(value.predecessor)), value)
+    return assignment_changes(
+        stored.reservation_assignment_value(view.get(value.predecessor)), value, canonical=canonical
+    )

@@ -633,7 +633,8 @@ the function's signature for its optional arguments. It runs these steps:
    reservation assignment's `supersedes` edge (so a published successor carries
    its predecessor chain; other kinds' `supersedes` edges stay outside it), and
    a selected source assertion's `anchored_in` target and `bears_on.proposition`
-   reference.
+   reference, and the record each record unit of a selected exposure event or
+   reservation assignment names (no edge carries those).
 3. Append the publish intent. Then write `selection.v1` and `request.v1`
    create-only under `<operations_root>/publish/<token>/`.
 4. Stage the selected records, together with one `publication` marker, in a fresh

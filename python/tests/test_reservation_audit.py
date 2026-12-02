@@ -457,6 +457,7 @@ def test_every_new_code_is_in_world_audit_codes():
         "assignment-ref-unresolved",
         "assignment-applies-scoped",
         "assignment-unit-sort-undeclared",
+        "assignment-unit-duplicated",
         "assignment-fork",
         "assignment-scope-mismatch",
         "assignment-changes-without-evidence",

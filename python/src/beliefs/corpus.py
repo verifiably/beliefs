@@ -1762,6 +1762,12 @@ def run_value(view: ReadView | WorldReadView, ref: str) -> RunValue:
     return RunValue(ref=ref, spec=stored.run_spec(node) or "", inputs=inputs)
 
 
+def _live_address(view: ReadView | _ImportView | MountCitations) -> Callable[[str], str | None]:
+    """A reservation record unit's identity in `view`: the live address of the record a reference names,
+    through a deprecated address as the view resolves one, or None when the view holds no such record."""
+    return lambda ref: view.get(ref).id if view.holds(ref) else None
+
+
 def _absence_of(view: ReadView | WorldReadView | EligibilityView, ref: str) -> str | None:
     """Return the absent corpus recorded for `ref`; propagate refusals."""
     from beliefs.world.read import NotPresent
@@ -5163,14 +5169,17 @@ class CorpusWriter:
         self, node: Node, *, view: ReadView | _ImportView | MountCitations, provenance: bool
     ) -> None:
         """An exposure event's edges mirror its facet as a duplicate-free set, every kernel reference
-        resolves to a record of the kind its slot names, each unit sort is declared, and the recorder is
-        the bound actor (kept as written under provenance)."""
+        resolves to a record of the kind its slot names, a fresh write names each record unit by its live
+        address (an import or relocation accepts a deprecated one), each unit sort is declared, and the
+        recorder is the bound actor (kept as written under provenance)."""
         value = stored.exposure_event_value(node)
         refusal = exposure_event_refusal(
             value,
             node.relations,
             kind_of=lambda ref: view.get(ref).kind if view.holds(ref) else None,
             sorts=self._profile.sorts,
+            canonical=_live_address(view),
+            fresh=not provenance,
         )
         if refusal is not None:
             raise ReservationRefused(refusal.code, f"{node.id}: {refusal.detail}")
@@ -5274,12 +5283,15 @@ class CorpusWriter:
         itself is skipped, since import and relocation judge it against a view that already holds it,
         and a malformed neighbour is the audit's finding, not this write's refusal."""
         value = stored.reservation_assignment_value(node)
+        canonical = _live_address(view)
         refusal = assignment_record_refusal(
             value,
             node.relations,
             kind_of=lambda ref: view.get(ref).kind if view.holds(ref) else None,
             assignment_of=lambda ref: stored.reservation_assignment_value(view.get(ref)),
             sorts=self._profile.sorts,
+            canonical=canonical,
+            fresh=not provenance,
         )
         if refusal is not None:
             raise ReservationRefused(refusal.code, f"{node.id}: {refusal.detail}")
@@ -5287,7 +5299,7 @@ class CorpusWriter:
         predecessor = (
             None if value.predecessor is None else stored.reservation_assignment_value(view.get(value.predecessor))
         )
-        refusal = assignment_succession_refusal(value, predecessor)
+        refusal = assignment_succession_refusal(value, predecessor, canonical=canonical)
         if refusal is not None:
             raise ReservationRefused(refusal.code, f"{node.id}: {refusal.detail}")
         if not provenance and value.assigned_by != self._authority.actor:

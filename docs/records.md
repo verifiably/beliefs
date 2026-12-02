@@ -1476,17 +1476,30 @@ feeds a belief.
 
 ### Units
 
-A unit is one of two shapes, and a list of units holds one shape only:
+A unit is one of three shapes, and a list of units holds one shape only:
 
 - a term unit, `{sort, term}`: `sort` is `<namespace>/<name>`, each half starting
   with a lowercase letter (`[a-z][a-z0-9-]*`), and `term` a non-empty string. The
   sort must be declared in the compiled profile;
 - an interval unit, `{start, end}`: each end is a whole-second UTC timestamp
   (`YYYY-MM-DDTHH:MM:SSZ`) or the word `open`. The two ends cannot both be `open`, and a
-  closed interval starts strictly before it ends.
+  closed interval starts strictly before it ends;
+- a record unit, `{record}`: a `source:` or `dataset:` reference, the kinds an
+  exposure event's `subjects` admit. It names data a program identifies by a world
+  record rather than by a sort of its own.
 
-Units sort by shape, then by sort and term, or by start and end with an open start
-first and an open end last. A list of units is sorted and has no repeats.
+Units sort by shape, then by sort and term, by start and end with an open start
+first and an open end last, or by the reference as written. A list of units is sorted
+and has no repeats.
+
+A record unit's identity is its record's live address: a reference written as one of
+a source's `deprecated_ids` and one written as its live address name the same unit.
+Wherever a caller supplies a resolution (`Canonical`, the live address a reference
+resolves to), the derived group changes compare record units that way (below), so a
+successor that respells a unit after its source was corrected changes nothing.
+`record_unit_refs(value)` returns the references an event's or assignment's record
+units name. No edge carries them, so a walk that follows references reads them from
+the facet: publication closure does.
 
 ### Exposure events
 
@@ -1556,7 +1569,10 @@ as one link of a chain. Its fields are:
 - `assigned_at`: a whole-second UTC timestamp, and `assigned_by`: an actor.
 
 Groups are sorted by their first unit. Across all groups the units have one shape,
-no unit sits in two groups, and interval units do not overlap (they may touch). A
+no unit sits in two groups, and interval units do not overlap (they may touch). The
+reader compares units as written; the boundary, an import and the audit also compare
+record units by the record they resolve to, so two spellings of one corrected source
+are one unit (`assignment-unit-duplicated`). A
 record whose intervals overlap, whose `applies` is set without `scope`, or whose
 `evidence` or `prior_runs` names a world kind the slot does not admit is refused by
 the reader, so it reads as `facet-payload-malformed` and has no separate audit code. The id is
@@ -1573,8 +1589,12 @@ roots or two heads rather than choose one (or `MalformedRecord` when a stored
 assignment in the view is malformed).
 
 A successor's group changes are derived at read time, never stored.
-`assignment_changes_of(view, ref)` returns them (empty for a root). Groups are
-matched by their first unit:
+`assignment_changes_of(view, ref, *, canonical=None)` returns them (empty for a root),
+and `assignment_changes(predecessor, successor, *, canonical=None)` derives them from two
+values. Groups are matched by their first unit, looked up among all of the other
+record's units; with `canonical`, record units compare by their live addresses and a
+group's units compare as a set, so a respelling that moves another unit to a group's
+first place still finds it:
 
 - a predecessor group whose first unit sits in no successor group is `absent`;
 - a predecessor group whose first unit sits in a successor group that is not equal
@@ -1603,14 +1623,18 @@ of the following, in this order. Edges are compared with the facet's as a
 duplicate-free set, so order is free and a missing, extra or doubled edge is not.
 
 - An event: `exposure-edge-mismatch`; `exposure-ref-unresolved` (a subject,
-  proposition or kernel evidence reference that resolves to no record, or to a
-  record of the wrong kind); `exposure-unit-sort-undeclared`.
+  proposition, kernel evidence reference or record unit that resolves to no record,
+  or to a record of the wrong kind; or, on a fresh write, a record unit naming a
+  deprecated address, whose detail names the live one); `exposure-unit-sort-undeclared`.
 - An assignment's own record: `assignment-edge-mismatch` (including a successor
   without exactly one `supersedes` edge to its predecessor, and a root with one);
   `assignment-ref-unresolved` (an event, an `exposure-event:` entry of `evidence`,
-  a `flagged` assessment, a `run:` entry of `prior_runs`, or `scope`, `applies` or
-  `predecessor`, that resolves to no record or the wrong kind); `assignment-applies-scoped` (`applies` names a scoped assignment);
-  `assignment-unit-sort-undeclared`.
+  a `flagged` assessment, a `run:` entry of `prior_runs`, `scope`, `applies` or
+  `predecessor`, or a record unit, that resolves to no record or the wrong kind; or,
+  on a fresh write, a record unit naming a deprecated address, whose detail names the
+  live one); `assignment-unit-duplicated` (two record units, in two groups or one,
+  resolve to one record); `assignment-applies-scoped` (`applies` names a scoped
+  assignment); `assignment-unit-sort-undeclared`.
 - Its chain, judged over the write root (or an import's union), never a read mount:
   `assignment-root-exists` (a second root for the same `chain` and `scope`) and
   `assignment-superseded` (the predecessor already has a successor).
@@ -1621,6 +1645,13 @@ duplicate-free set, so order is free and a missing, extra or doubled edge is not
   suspended group and no `flagged` list); `assignment-flagged-without-suspension`
   (`flagged` present and no suspension, a root's included).
 
+Record units are checked by when the check runs. A fresh write (`add`, `supersede`)
+names each record unit by its record's live address. An import, `move` and
+`consolidate` judge under provenance and accept a deprecated address that still
+resolves through the view's address map, since a record cannot say whether its address
+was live when it was written; the succession checks resolve the units of both
+assignments in every one of these paths.
+
 Last, `recorded_by` (an event) or `assigned_by` (an assignment) must equal the bound
 actor (`ActorMismatch` otherwise); import, `move` and `consolidate` keep the actor as
 written.
@@ -1630,10 +1661,12 @@ written.
 `audit_corpus` and `audit_world` recompute the same checks over stored records and
 report them as findings, with these codes (all in `WORLD_AUDIT_CODES`):
 `exposure-edge-mismatch`, `exposure-ref-unresolved`, `exposure-unit-sort-undeclared`,
-`assignment-edge-mismatch`, `assignment-ref-unresolved`, `assignment-applies-scoped`,
-`assignment-unit-sort-undeclared`, `assignment-fork`, `assignment-scope-mismatch`,
+`assignment-edge-mismatch`, `assignment-ref-unresolved`, `assignment-unit-duplicated`,
+`assignment-applies-scoped`, `assignment-unit-sort-undeclared`, `assignment-fork`, `assignment-scope-mismatch`,
 `assignment-changes-without-evidence`, `assignment-suspension-unflagged`,
-`assignment-flagged-without-suspension` and `assignment-unchanged`.
+`assignment-flagged-without-suspension` and `assignment-unchanged`. The audit judges
+record units as an import does: a deprecated address that still resolves is accepted,
+so a stale address written around the boundary is not detectable here.
 
 `assignment-fork` reports the two chain conditions above (two successors of one
 predecessor, or two roots of one chain and scope); `add`, `supersede` and `import`
