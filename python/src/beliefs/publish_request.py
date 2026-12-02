@@ -21,6 +21,7 @@ from beliefs.identity import v1
 from beliefs.intents.publish import Destination
 from beliefs.profile import SHIPPED_COORDINATION_VERSIONS, ProfileSpec, shipped_coordination
 from beliefs.publication import _attributions_malformed
+from beliefs.reservation import record_unit_refs
 
 __all__ = [
     "ATTRIBUTING_COORDINATION",
@@ -76,6 +77,12 @@ def _closes_over(node: Node, relation: Relation) -> bool:
     return False
 
 
+_RECORD_UNIT_READERS = {
+    "exposure-event": stored.exposure_event_value,
+    "reservation-assignment": stored.reservation_assignment_value,
+}
+
+
 def _record_missing(view, endpoint: str, chosen: set[str], missing: set[str]) -> None:
     live = view.resolve(endpoint)
     if live is None:
@@ -87,8 +94,10 @@ def _record_missing(view, endpoint: str, chosen: set[str], missing: set[str]) ->
 def closure_missing(view, selected: tuple[str, ...]) -> tuple[str, ...]:
     """Every closure endpoint of a selected record outside the selection, by its live address or by
     its stored spelling when it does not resolve: world-relation endpoints, a selected reservation
-    assignment's `supersedes` target, and a selected source assertion's `anchored_in` target and
-    `bears_on.proposition` reference (skipped if its facet is malformed, which staging refuses).
+    assignment's `supersedes` target, a selected source assertion's `anchored_in` target and
+    `bears_on.proposition` reference, and the record each record unit of a selected exposure event or
+    reservation assignment names (no edge carries those); a malformed facet is skipped, which staging
+    refuses.
     `view` answers `get(id)` and `resolve(ref)`."""
     chosen = set(selected)
     missing: set[str] = set()
@@ -107,6 +116,13 @@ def closure_missing(view, selected: tuple[str, ...]) -> tuple[str, ...]:
             except MalformedRecord:
                 continue
             _record_missing(view, value.bears_on.proposition, chosen, missing)
+        elif node.kind in _RECORD_UNIT_READERS:
+            try:
+                refs = record_unit_refs(_RECORD_UNIT_READERS[node.kind](node))
+            except MalformedRecord:
+                continue
+            for ref in refs:
+                _record_missing(view, ref, chosen, missing)
     return tuple(sorted(missing))
 
 

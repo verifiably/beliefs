@@ -652,6 +652,16 @@ class _CitedReader:
         except _UNREADABLE_NEIGHBOUR as refused:
             return self._skip(ref, f"{ref} is malformed here: {refused}")
 
+    def live_address(self, ref: str) -> str | None:
+        """A record unit's identity: the live address its reference resolves to here, or None when the
+        record is absent or unreadable here (then the unit compares as written)."""
+        if not self._view.holds(ref):
+            return None
+        try:
+            return self._view.get(ref).id
+        except _UNREADABLE_NEIGHBOUR:
+            return None
+
     def assignment_of(self, ref: str) -> ReservationAssignment | None:
         try:
             return stored.reservation_assignment_value(self._view.get(ref))
@@ -703,7 +713,8 @@ def check_reservation_assignment(
     record, reported rather than raised. The chain's linearity between them is
     `check_assignment_chains`'s, one pass over the corpus; the assigner's binding is a write-time
     authority check and is not repeated. Without a readable predecessor no change is derived, so the
-    succession checks are not judged."""
+    succession checks are not judged. Record units are judged as an import judges them: a deprecated
+    address that still resolves is accepted, and succession compares them by their live addresses."""
     value = stored.reservation_assignment_value(node)  # MalformedRecord → derivation-malformed, by the loop's catch
     reader = _CitedReader(view)
     refusal = assignment_record_refusal(
@@ -716,7 +727,7 @@ def check_reservation_assignment(
     predecessor = reader.assignment_of(value.predecessor)
     if predecessor is None:
         return reader.outcome(node, None)
-    return reader.outcome(node, assignment_succession_refusal(value, predecessor))
+    return reader.outcome(node, assignment_succession_refusal(value, predecessor, canonical=reader.live_address))
 
 
 def check_assignment_chains(
