@@ -87,3 +87,41 @@ def test_a_head_no_view_holds_refuses(sealing, certified_work):  # noqa: F811 - 
 
     with pytest.raises(AcquisitionRefused, match=f"holdings-observation:{head}"):
         seal_heads(active, blocked, [ReadView.opened_at(other)])
+
+
+def test_a_head_observing_another_location_refuses(sealing, certified_work):  # noqa: F811 - the imported fixture
+    ctx, _store_id, writer, work = sealing
+    seal_acquisition(ctx, writer, request_for(work, MEMBERS, fetched_log(MEMBERS)))
+    world, binding = world_over(certified_work, ctx.observer_root)
+    active, blocked = _reduced(world, binding, writer.corpus_id)
+    first, second = active
+    swapped = [{**first, "location": second["location"]}, second]
+
+    with pytest.raises(AcquisitionRefused, match="observes another location"):
+        seal_heads(swapped, blocked, [ReadView.opened_at(writer.root)])
+
+
+class _Disagreeing:
+    """A view holding every ref with one fixed node: another corpus's copy that differs."""
+
+    def __init__(self, node):
+        self._node = node
+
+    def holds(self, ref: str) -> bool:
+        return True
+
+    def get(self, ref: str):
+        return self._node
+
+
+def test_views_that_disagree_on_a_head_refuse(sealing, certified_work):  # noqa: F811 - the imported fixture
+    ctx, _store_id, writer, work = sealing
+    seal_acquisition(ctx, writer, request_for(work, MEMBERS, fetched_log(MEMBERS)))
+    world, binding = world_over(certified_work, ctx.observer_root)
+    active, blocked = _reduced(world, binding, writer.corpus_id)
+    view = ReadView.opened_at(writer.root)
+    other = view.get("holdings-observation:" + cast(str, active[1]["head"]))
+    stub = cast(ReadView, _Disagreeing(other))
+
+    with pytest.raises(AcquisitionRefused, match="disagree"):
+        seal_heads(active[:1], blocked, [view, stub])

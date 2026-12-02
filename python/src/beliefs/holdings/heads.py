@@ -47,7 +47,8 @@ def seal_heads(
     blocked, each resolved in whichever view holds it; `unsettled` is the
     locations the reduction blocks as unsettled, headless or not. `locations`
     (canonical) narrows both, and each named location appears in `standing`,
-    with `()` when it has no head; without it every reduced location appears.
+    with `()` when it has no head; without it every location with a head
+    appears, and a headless unsettled location appears only in `unsettled`.
     A head no view holds, that the views disagree on, or that observes another
     location raises `AcquisitionRefused`: the views do not cover the reduction.
     Reads only; detached inspection keeps the reduction itself write-free."""
