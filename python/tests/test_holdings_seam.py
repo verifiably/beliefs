@@ -467,3 +467,73 @@ def test_a_malformed_store_path_is_a_store_write_refusal(certified_work):
             with pytest.raises(StoreWriteRefused):
                 call()
     assert science_root._log_seam().inspect_detached(root) == before
+
+
+def _object_source(data: bytes, *, declared: bytes | None = None):
+    from io import BytesIO
+
+    from beliefs.holdings.seam import ObjectSource
+
+    expected = data if declared is None else declared
+    return ObjectSource("sha256:" + sha256(expected).hexdigest(), len(expected), lambda: BytesIO(data))
+
+
+def test_store_ensure_objects_creates_and_reuses_without_registering(certified_work):
+    from beliefs.tree import object_path
+
+    root = _store(certified_work)
+    seam = holdings_seam()
+    one, two = _object_source(b"first"), _object_source(b"second")
+    before = science_root._inspect_registered(root)
+    assert seam.store_ensure_objects(root, (two, one)).created == (two.digest, one.digest)
+    assert (root / object_path(one.digest)).read_bytes() == b"first"
+    assert (root / object_path(two.digest)).read_bytes() == b"second"
+    assert seam.store_ensure_objects(root, (two, one)).created == ()
+    assert science_root._inspect_registered(root) == before
+
+
+def test_store_ensure_objects_refuses_mismatched_existing_bytes(certified_work):
+    from beliefs.tree import object_path
+
+    root = _store(certified_work)
+    source = _object_source(b"first")
+    target = root / object_path(source.digest)
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"other")
+    with pytest.raises(StoreWriteRefused, match="existing-mismatch"):
+        holdings_seam().store_ensure_objects(root, (source,))
+    assert target.read_bytes() == b"other"
+
+
+def test_store_ensure_objects_refuses_wrong_payload_bytes(certified_work):
+    from beliefs.errors import MalformedRecord
+    from beliefs.tree import object_path
+
+    root = _store(certified_work)
+    source = _object_source(b"other", declared=b"first")
+    path = object_path(source.digest)
+    with pytest.raises(MalformedRecord, match=f"the bytes for {path} do not match their declared digest and size"):
+        holdings_seam().store_ensure_objects(root, (source,))
+    assert not (root / path).exists()
+
+
+def test_store_ensure_objects_refuses_a_root_without_writability(certified_work):
+    root = _store(certified_work)
+    cold = certified_work / "cold"
+    shutil.copytree(root, cold, symlinks=True)
+    with pytest.raises(StoreWriteRefused, match="does not grant writability"):
+        holdings_seam().store_ensure_objects(cold, (_object_source(b"first"),))
+    assert not (cold / "objects").exists()
+
+
+def test_store_ensure_objects_refuses_an_unsettled_chain(certified_work):
+    root = _store(certified_work)
+    seam = holdings_seam()
+    seam.store_write(root, "registered", b"old", "f" * 64)
+    view = science_root._inspect_registered(root)
+    assert isinstance(view, WellFormedView)
+    settlement = next(entry for entry in view.entries if isinstance(entry, SettledEntryView))
+    (root / ".#~chain" / settlement.digest).unlink()
+    with pytest.raises(StoreWriteRefused):
+        seam.store_ensure_objects(root, (_object_source(b"first"),))
+    assert not (root / "objects").exists()

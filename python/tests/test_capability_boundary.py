@@ -61,6 +61,7 @@ ENGINE_COMMANDS = (
     "read_path_state",
     "register_root",
     "run_transaction",
+    "ensure_files",
     "replicate_root",
     "fork_root",
     "read_pending_fork_operation",
@@ -410,12 +411,13 @@ class TestTheWorldPackageHoldsNoEngineCapability:
 
 # --- declarations over the composition surface ----------------------
 
-MUTATING_ENGINE_COMMANDS = ("register_root", "append_intent", "run_transaction")
-"""The three engine entry points that change a root. Everything else in
+MUTATING_ENGINE_COMMANDS = ("register_root", "append_intent", "run_transaction", "ensure_files")
+"""The engine entry points that change a root. Everything else in
 `ENGINE_COMMANDS` reads."""
 
 ENGINE_CALL_SITES = {
     "run_transaction": ["_mapped_submit.submit"],
+    "ensure_files": ["_store_ensure_objects"],  # Verified immutable object placement adds no registration.
     "register_root": [
         "init_corpus_root",
         "init_world_root",
@@ -557,7 +559,7 @@ def test_no_cooperative_mutation_path_skips_registration():
 
     Three facts, and no cooperative mutation path survives all three. First,
     `beliefs.root` is the only `atoms` importer, so no other module holds
-    engine capability at all. Second, the three mutating engine commands are
+    engine capability at all. Second, the mutating engine commands are
     named only there, and each is called from exactly the definitions the
     composition allows: **one** `run_transaction` site, the shared mapped
     submission, so every registered-surface mutation flows through it; the two
@@ -566,7 +568,7 @@ def test_no_cooperative_mutation_path_skips_registration():
     application mutations. Third, no module in
     Science reaches a byte of a file itself outside the two stated non-registered
     surfaces — so there is no path that mutates a registered root *without* the
-    engine, and no engine mutation that is not a registration.
+    engine, and create-only object placement is the sole exception to registration.
 
     What this does not cover is stated rather than implied: a *new* module
     reaching the filesystem through a primitive absent from

@@ -50,6 +50,8 @@ from atoms.chain.model import (
 )
 from atoms.coordinator.commands import (
     DestinationOverride,
+    EnsureRefusal,
+    EnsureRefused,
     LifecycleState,
     PathObserved,
     ReadNotAttempted,
@@ -61,6 +63,7 @@ from atoms.coordinator.commands import (
     TransactionOutcome,
     append_intent,
     capture_states,
+    ensure_files,
     inspect_chain,
     inspect_chain_detached,
     read_chain,
@@ -144,6 +147,7 @@ from beliefs.errors import (
     CorpusStateMalformed,
     EpochMalformed,
     LogEvidenceRefused,
+    MalformedRecord,
     ManifestMalformed,
     RegistryMalformed,
     StoreWriteRefused,
@@ -154,8 +158,10 @@ from beliefs.errors import (
 from beliefs.holdings.records import require_store_relative_path
 from beliefs.holdings.seam import (
     AbsentStateView,
+    EnsuredObjectsView,
     FileStateView,
     NonRegularStateView,
+    ObjectSource,
     PathObservedView,
     PathReadView,
     PathStateView,
@@ -171,6 +177,7 @@ from beliefs.profile import ProfileSpec
 from beliefs.runrecord import GuardedCommit
 from beliefs.series.evidence import SeriesStoreRead
 from beliefs.series.types import SeriesRefused
+from beliefs.tree import object_path
 from beliefs.world import (
     AdmissionRecord,
     CorpusSubject,
@@ -1311,6 +1318,43 @@ def _store_write(root: Path, path: str, content: bytes, intent: str) -> StoreOut
     )
 
 
+class _ObjectPayloads:
+    def __init__(self, sources: tuple[ObjectSource, ...]) -> None:
+        self._sources = {source.digest: source.open for source in sources}
+
+    def open(self, digest: str) -> IO[bytes]:
+        return self._sources[digest]()
+
+
+def _store_ensure_objects(root: Path, sources: tuple[ObjectSource, ...]) -> EnsuredObjectsView:
+    root = Path(root)
+    _require_writable_store(root, OBJECTS_PREFIX)
+    items = tuple(
+        (object_path(source.digest), FileState(source.digest, CREATED_FILE_MODE, source.size)) for source in sources
+    )
+    try:
+        installed = ensure_files(
+            _PRODUCTION_BACKEND,
+            str(root),
+            str(metadata_root_for(root)),
+            PRODUCTION_STORAGE,
+            items,
+            _ObjectPayloads(sources),
+        )
+    except EnsureRefused as caught:
+        if caught.reason is EnsureRefusal.PAYLOAD_MISMATCH:
+            raise MalformedRecord(
+                f"the bytes for {caught.path} do not match their declared digest and size"
+            ) from caught
+        raise StoreWriteRefused(caught.path, str(caught.reason)) from caught
+    except (ProjectApprovalRefused, PendingUnresolved, PreconditionRefused) as caught:
+        raise StoreWriteRefused(OBJECTS_PREFIX, str(caught)) from caught
+    except Exception as caught:
+        raise ExecutionError(str(caught), index=None, applied=None) from caught
+    digests = {path: state.content_hash for path, state in items}
+    return EnsuredObjectsView(tuple(digests[path] for path in installed))
+
+
 def _store_create(root: Path, path: str, content: bytes, intent: str) -> StoreOutcomeView:
     """Create one content-addressed object; an existing file is a routine refusal."""
     root = Path(root)
@@ -1863,6 +1907,7 @@ _HOLDINGS_SEAM = StoreActSeam(
     store_genesis=_store_genesis,
     store_refusal=_store_refusal,
     store_create=_store_create,
+    store_ensure_objects=_store_ensure_objects,
 )
 
 

@@ -625,6 +625,7 @@ class FakeSeam:
             store_genesis,
             lambda caught: isinstance(caught, ExecutionError) and caught.applied == 0,
             store_create,
+            lambda *_: pytest.fail("unexpected object placement"),
         )
 
 
@@ -1621,3 +1622,39 @@ def test_governed_job_can_be_cut_in_either_confined_launch(certified_work, monke
         session.seal(5)
     finally:
         session.close()
+
+
+def test_ledgered_ensure_locks_the_store_and_writes_no_act(tmp_path, monkeypatch):
+    from io import BytesIO
+
+    from beliefs.errors import BuildContended
+    from beliefs.holdings.seam import EnsuredObjectsView, ObjectSource
+
+    fake = FakeSeam(tmp_path / "corpus")
+    root = tmp_path / "store"
+    source = ObjectSource(STATE.content_hash, STATE.byte_len, lambda: BytesIO(b"x"))
+    reached = []
+
+    def ensure(store, objects):
+        with pytest.raises(BuildContended), _operation_lock_for(store).capture():
+            pytest.fail("the ensure call did not hold the store lock")
+        reached.append((store, objects))
+        if fake.raises is not None:
+            raise fake.raises
+        return EnsuredObjectsView(tuple(obj.digest for obj in objects))
+
+    build = fake.build
+    monkeypatch.setattr(fake, "build", lambda: replace(build(), store_ensure_objects=ensure))
+    session, _writer, ctx, _ = _holdings(tmp_path, fake)
+    with pytest.raises(SessionProtocolError):
+        ctx.seam.store_ensure_objects(tmp_path / "wrong", (source,))
+    assert reached == []
+    assert ctx.seam.store_ensure_objects(root, (source,)).created == (source.digest,)
+    fake.raises = OSError("interrupted object placement")
+    with pytest.raises(OSError, match="interrupted object placement"):
+        ctx.seam.store_ensure_objects(root, (source,))
+    assert reached == [(root, (source,)), (root, (source,))]
+    assert _ledger_acts(session) == ()
+    assert not session._ledger.failed
+    session.close_invocation("A", {"done": []})
+    session.close()

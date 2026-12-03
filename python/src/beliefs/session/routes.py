@@ -11,7 +11,7 @@ from nodes.core.frontmatter import node_from_markdown
 from nodes.core.write_plan import CreateOp, WritePlan
 
 from beliefs.errors import RunSessionRefused, SessionProtocolError, StoreWriteRefused
-from beliefs.holdings.seam import StoreActSeam, StoreOutcomeView
+from beliefs.holdings.seam import EnsuredObjectsView, ObjectSource, StoreActSeam, StoreOutcomeView
 from beliefs.permit import Authority
 from beliefs.profile import ProfileSpec
 from beliefs.runrecord import GuardedCommit, OperationPort
@@ -172,9 +172,10 @@ def ledgered_seam(session: WriterSession, invocation: str, inner: StoreActSeam) 
 
     A store call holds the session lock, then the store root's operation lock,
     across the call and its `act` line, so no other writer's line or close falls
-    between them. Holdings takes the observer root's operation lock only around an
+    between them. Object placement takes the same locks and creates no ledger act.
+    Holdings takes the observer root's operation lock only around an
     intent append or a publication, never around a store call, so a writer holds
-    one operation lock at a time. A store call that raises anything but
+    one operation lock at a time. A store transaction that raises anything but
     `StoreWriteRefused` (the composition root's pre-submission refusal of its
     arguments or of a non-writable store root, before anything reaches the engine)
     marks the ledger failed before the exception propagates: the engine registers
@@ -202,18 +203,23 @@ def ledgered_seam(session: WriterSession, invocation: str, inner: StoreActSeam) 
             return entry
 
     @contextmanager
-    def store_registration(root: Path) -> Iterator[None]:
+    def store_lock(root: Path) -> Iterator[None]:
         with session._hold(invocation):
             if Path(root) != session.store_root:
                 raise SessionProtocolError(f"a store call names {root}, not this session's store root")
             with inner.corpus_lock(root):
-                try:
-                    yield
-                except StoreWriteRefused:
-                    raise
-                except BaseException as caught:
-                    session._ledger.fail(f"a store call may have registered: {type(caught).__name__}: {caught}")
-                    raise
+                yield
+
+    @contextmanager
+    def store_registration(root: Path) -> Iterator[None]:
+        with store_lock(root):
+            try:
+                yield
+            except StoreWriteRefused:
+                raise
+            except BaseException as caught:
+                session._ledger.fail(f"a store call may have registered: {type(caught).__name__}: {caught}")
+                raise
 
     def store_write(root: Path, path: str, content: bytes, intent: str) -> StoreOutcomeView:
         with store_registration(root):
@@ -241,6 +247,12 @@ def ledgered_seam(session: WriterSession, invocation: str, inner: StoreActSeam) 
             session._record_store_act(invocation, entry=outcome.entry, intent=intent)
             return outcome
 
+    def store_ensure_objects(root: Path, sources: tuple[ObjectSource, ...]) -> EnsuredObjectsView:
+        if session.run:
+            raise RunSessionRefused("tree-write")
+        with store_lock(root):
+            return inner.store_ensure_objects(root, sources)
+
     return StoreActSeam(
         corpus_lock=corpus_lock,
         append_intent=guarded(inner.append_intent),
@@ -252,4 +264,5 @@ def ledgered_seam(session: WriterSession, invocation: str, inner: StoreActSeam) 
         store_genesis=guarded(inner.store_genesis),
         store_refusal=inner.store_refusal,
         store_create=store_create,
+        store_ensure_objects=store_ensure_objects,
     )

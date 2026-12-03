@@ -263,6 +263,7 @@ def holdings_context(tmp_path):
         # This fake never raises `ExecutionError`, so the predicate is never reached.
         store_refusal=lambda _caught: False,
         store_create=lambda *_: StoreOutcomeView("unused", (), "e" * 64),
+        store_ensure_objects=lambda *_: pytest.fail("unexpected object placement"),
     )
     ctx = ActContext(tmp_path / "corpus", tmp_path / "store", "o", "i", FULL, seam, WITH_BIOLOGY)
     return ctx, intents, published

@@ -6,7 +6,7 @@ from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TypeAlias
+from typing import BinaryIO, TypeAlias
 
 WritePlan: TypeAlias = Sequence[object]
 
@@ -60,6 +60,18 @@ class StoreOutcomeView:
 
 
 @dataclass(frozen=True)
+class ObjectSource:
+    digest: str
+    size: int
+    open: Callable[[], BinaryIO]
+
+
+@dataclass(frozen=True)
+class EnsuredObjectsView:
+    created: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class StoreActSeam:
     corpus_lock: Callable[[Path], AbstractContextManager[None]]
     append_intent: Callable[[Path, bytes], str]
@@ -75,3 +87,4 @@ class StoreActSeam:
     exception types."""
     store_create: Callable[[Path, str, bytes, str], StoreOutcomeView]
     """Create-only write of a content-addressed object under `objects/sha256/`."""
+    store_ensure_objects: Callable[[Path, tuple[ObjectSource, ...]], EnsuredObjectsView]

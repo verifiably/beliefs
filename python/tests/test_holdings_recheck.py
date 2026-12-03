@@ -93,6 +93,7 @@ class ScriptedStore:
             lambda _root: GENESIS,
             lambda _caught: False,
             unused,
+            unused,
         )
 
 
