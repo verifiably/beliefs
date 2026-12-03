@@ -1045,3 +1045,21 @@ def test_history_validation_refusals_and_digest_named_findings(tmp_path, key):
             assert f"digest={matched}" in result.findings[1].detail
         else:
             assert result.findings[1].detail.endswith("preimage=not-consulted")
+
+
+def test_held_states_follows_committed_finals_over_the_genesis_baseline():
+    removed = "gone"
+    head = genesis(("base", MANIFEST), (removed, OTHER))
+    view = chain(
+        head,
+        registration("a" * 64, "create", (("new", ABSENT),), (("new", RECORD),)),
+        settlement("a" * 64, "create", committed=True),
+        registration("b" * 64, "refused", (("other", ABSENT),), (("other", OTHER),)),
+        settlement("b" * 64, "refused", committed=False),
+        registration("c" * 64, "remove", ((removed, OTHER),), ((removed, ABSENT),)),
+        settlement("c" * 64, "remove", committed=True),
+    )
+    modeled = {"base": MANIFEST, "new": RECORD, removed: ABSENT}
+    assert verify.held_states(view) == modeled
+    replay = verify.replay(view, tuple(modeled.items()), ABSENT, None, state_facts=lambda _: ())
+    assert not replay.refuted and replay.disagreements == ()

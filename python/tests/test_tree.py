@@ -82,3 +82,16 @@ def test_object_path_fans_out_by_the_first_two_hex_digits():
     hex_ = "ab" + "0" * 62
     assert object_path("sha256:" + hex_) == "objects/sha256/ab/" + hex_
     assert object_path("sha256-tree:" + hex_) == "objects/sha256/ab/" + hex_
+
+
+def test_tree_record_path_and_bytes_use_the_plain_lowercase_tree_hex():
+    from beliefs.tree import tree_record_bytes, tree_record_path
+
+    digest = "ab" * 32
+    assert tree_record_path(digest) == f"objects/trees/sha256/ab/{digest}"
+    assert tree_record_bytes(digest) == b"sha256-tree:" + digest.encode("ascii") + b"\n"
+    for malformed in ("tree", "AB" * 32, "a" * 63, "../" + "a" * 61):
+        with pytest.raises(MalformedRecord):
+            tree_record_path(malformed)
+        with pytest.raises(MalformedRecord):
+            tree_record_bytes(malformed)

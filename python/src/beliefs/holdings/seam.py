@@ -88,3 +88,4 @@ class StoreActSeam:
     store_create: Callable[[Path, str, bytes, str], StoreOutcomeView]
     """Create-only write of a content-addressed object under `objects/sha256/`."""
     store_ensure_objects: Callable[[Path, tuple[ObjectSource, ...]], EnsuredObjectsView]
+    store_register_tree: Callable[[Path, str, str], StoreOutcomeView | None]

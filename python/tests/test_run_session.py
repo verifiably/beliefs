@@ -85,6 +85,9 @@ def test_tree_writes_are_refused_under_a_run_session(certified_work, tmp_path):
         with pytest.raises(RunSessionRefused) as refused:
             ctx.seam.store_ensure_objects(store, ())
         assert refused.value.operation == "tree-write"
+        with pytest.raises(RunSessionRefused) as refused:
+            ctx.seam.store_register_tree(store, "a" * 64, "f" * 64)
+        assert refused.value.operation == "tree-write"
         assert log_seam().inspect_detached(root) == corpus_before
         assert log_seam().inspect_detached(store) == store_before
         session.close_invocation("A", {"done": []})

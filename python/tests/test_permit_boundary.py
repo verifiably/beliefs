@@ -23,6 +23,7 @@ PRIMITIVE_ATTRIBUTES = frozenset(
         "store_move",
         "store_create",
         "store_ensure_objects",
+        "store_register_tree",
     }
 )
 PRIMITIVE_NAMES = frozenset(
@@ -56,6 +57,7 @@ PRIMITIVE_IMPLEMENTATIONS = frozenset(
         "root.py:_store_move",
         "root.py:_store_create",
         "root.py:_store_ensure_objects",
+        "root.py:_store_register_tree",
         "root.py:_fork_resume",
         "session/routes.py:LedgeredPort.append_intent",
         "session/routes.py:LedgeredPort.execute_fulfilling",
@@ -66,6 +68,7 @@ PRIMITIVE_IMPLEMENTATIONS = frozenset(
         "session/routes.py:ledgered_seam.store_move",
         "session/routes.py:ledgered_seam.store_create",
         "session/routes.py:ledgered_seam.store_ensure_objects",
+        "session/routes.py:ledgered_seam.store_register_tree",
     }
 )
 

@@ -30,6 +30,8 @@ __all__ = [
     "parse_tree_file",
     "tree_digest",
     "tree_file_bytes",
+    "tree_record_bytes",
+    "tree_record_path",
 ]
 
 TREE_DOMAIN = "science.dataset-tree.v1"
@@ -125,3 +127,18 @@ def object_path(digest: str) -> str:
         raise MalformedRecord(f"{digest!r} is not a `sha256:` or `sha256-tree:` digest")
     hex_ = match.group("hex")
     return f"objects/sha256/{hex_[:2]}/{hex_}"
+
+
+def _require_tree_hex(tree: str) -> None:
+    if type(tree) is not str or re.fullmatch(r"[0-9a-f]{64}", tree) is None:
+        raise MalformedRecord(f"{tree!r} is not a lowercase tree digest hex")
+
+
+def tree_record_path(tree: str) -> str:
+    _require_tree_hex(tree)
+    return f"objects/trees/sha256/{tree[:2]}/{tree}"
+
+
+def tree_record_bytes(tree: str) -> bytes:
+    _require_tree_hex(tree)
+    return f"{TREE_ALGORITHM}:{tree}\n".encode("ascii")

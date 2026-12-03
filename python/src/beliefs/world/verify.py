@@ -111,6 +111,7 @@ __all__ = [
     "RootKind",
     "committed_removals",
     "evaluate_log",
+    "held_states",
     "registered_surface_paths",
     "removed_digest",
     "replay",
@@ -460,6 +461,26 @@ class ReplayResult:
     findings: tuple[Finding, ...]
 
 
+def _fold_surface(
+    view: WellFormedView,
+    check_initial: Callable[[RegisteredEntryView, Mapping[str, object]], None] | None = None,
+) -> dict[str, object]:
+    modeled: dict[str, object] = dict(view.genesis.baseline)
+    committed = {entry.registration for entry in view.entries if type(entry) is SettledEntryView and entry.committed}
+    for entry in view.entries:
+        if type(entry) is not RegisteredEntryView or entry.digest not in committed:
+            continue
+        if check_initial is not None:
+            check_initial(entry, modeled)
+        modeled.update(entry.final)
+    return modeled
+
+
+def held_states(view: WellFormedView) -> dict[str, object]:
+    """Fold the genesis and committed finals into the chain's claims at its head."""
+    return _fold_surface(view)
+
+
 def replay(
     view: WellFormedView,
     disk: tuple[tuple[str, object], ...],
@@ -508,21 +529,18 @@ def replay(
     for removal in committed_removals(view, absent_state):
         findings.extend(_removal_findings(removal, held, preimages, state_facts))
 
-    modeled: dict[str, object] = dict(view.genesis.baseline)
-    committed = {entry.registration for entry in view.entries if type(entry) is SettledEntryView and entry.committed}
     diverged: tuple[str, ...] = ()
-    for entry in view.entries:
-        if type(entry) is not RegisteredEntryView or entry.digest not in committed:
-            continue
+
+    def check_initial(entry: RegisteredEntryView, modeled: Mapping[str, object]) -> None:
+        nonlocal diverged
         if not diverged:
             diverged = tuple(
                 f"initial:{path}@{entry.txid}"
                 for path, state in entry.initial
                 if modeled.get(path, absent_state) != state
             )
-        for path, state in entry.final:
-            modeled[path] = state
 
+    modeled = _fold_surface(view, check_initial)
     if diverged:
         return ReplayResult(refuted=True, disagreements=diverged, findings=tuple(findings))
     scanned = dict(disk)

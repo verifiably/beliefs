@@ -177,7 +177,7 @@ from beliefs.profile import ProfileSpec
 from beliefs.runrecord import GuardedCommit
 from beliefs.series.evidence import SeriesStoreRead
 from beliefs.series.types import SeriesRefused
-from beliefs.tree import object_path
+from beliefs.tree import object_path, tree_record_bytes, tree_record_path
 from beliefs.world import (
     AdmissionRecord,
     CorpusSubject,
@@ -228,6 +228,7 @@ from beliefs.world.verify import (
     _epochs_ordered,
     _event_order,
     _restore_root,
+    held_states,
     registered_surface_paths,
 )
 
@@ -1361,6 +1362,33 @@ def _store_create(root: Path, path: str, content: bytes, intent: str) -> StoreOu
     _require_store_path("path", path)
     if not path.startswith(OBJECTS_PREFIX):
         raise StoreWriteRefused(path, f"a created object lives under {OBJECTS_PREFIX}")
+    return _create_store_file(root, path, content)
+
+
+def _store_register_tree(root: Path, tree: str, intent: str) -> StoreOutcomeView | None:
+    root = Path(root)
+    path = tree_record_path(tree)
+    content = tree_record_bytes(tree)
+    expected = _file_state(content)
+    with _operation_lock_for(root):
+        _require_writable_store(root, path)
+        view = _inspect_registered(root)
+        if not isinstance(view, WellFormedView) or view.pending:
+            raise StoreWriteRefused(path, "the store chain is malformed or unsettled")
+        claimed = held_states(view).get(path, ABSENT)
+        ((_, observed),) = _capture(root, (path,))
+        if claimed == ABSENT:
+            if observed != ABSENT:
+                raise StoreWriteRefused(path, "the file is present without a chain claim")
+            return _create_store_file(root, path, content)
+        if claimed != expected:
+            raise StoreWriteRefused(path, "the chain claims a different record state")
+        if observed != claimed:
+            raise StoreWriteRefused(path, "the file disagrees with the state the chain claims")
+        return None
+
+
+def _create_store_file(root: Path, path: str, content: bytes) -> StoreOutcomeView:
     initial: dict[str, PathState] = {path: ABSENT}
     final: dict[str, PathState] = {}
     post = _file_state(content)
@@ -1908,6 +1936,7 @@ _HOLDINGS_SEAM = StoreActSeam(
     store_refusal=_store_refusal,
     store_create=_store_create,
     store_ensure_objects=_store_ensure_objects,
+    store_register_tree=_store_register_tree,
 )
 
 

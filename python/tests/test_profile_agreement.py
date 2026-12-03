@@ -264,6 +264,7 @@ def holdings_context(tmp_path):
         store_refusal=lambda _caught: False,
         store_create=lambda *_: StoreOutcomeView("unused", (), "e" * 64),
         store_ensure_objects=lambda *_: pytest.fail("unexpected object placement"),
+        store_register_tree=lambda *_: pytest.fail("unexpected tree registration"),
     )
     ctx = ActContext(tmp_path / "corpus", tmp_path / "store", "o", "i", FULL, seam, WITH_BIOLOGY)
     return ctx, intents, published

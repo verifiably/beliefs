@@ -537,3 +537,54 @@ def test_store_ensure_objects_refuses_an_unsettled_chain(certified_work):
     with pytest.raises(StoreWriteRefused):
         seam.store_ensure_objects(root, (_object_source(b"first"),))
     assert not (root / "objects").exists()
+
+
+def test_store_register_tree_registers_once_when_chain_and_disk_agree(certified_work):
+    root = _store(certified_work)
+    tree = "ab" * 32
+    path = f"objects/trees/sha256/ab/{tree}"
+    seam = holdings_seam()
+    created = seam.store_register_tree(root, tree, "f" * 64)
+    assert created is not None
+    assert (root / path).read_bytes() == b"sha256-tree:" + tree.encode("ascii") + b"\n"
+    view = science_root._inspect_registered(root)
+    assert isinstance(view, WellFormedView)
+    registration = next(entry for entry in view.entries if isinstance(entry, RegisteredEntryView))
+    assert registration.digest == created.entry
+    assert tuple(name for name, _ in registration.final) == (path,)
+    assert any(isinstance(entry, SettledEntryView) and entry.committed for entry in view.entries)
+    assert seam.store_register_tree(root, tree, "e" * 64) is None
+    assert science_root._inspect_registered(root) == view
+
+
+@pytest.mark.parametrize("disagreement", ["unclaimed", "missing", "mode"])
+def test_store_register_tree_refuses_chain_disk_disagreement(certified_work, disagreement):
+    root = _store(certified_work)
+    tree = "ab" * 32
+    target = root / "objects" / "trees" / "sha256" / "ab" / tree
+    seam = holdings_seam()
+    if disagreement == "unclaimed":
+        target.parent.mkdir(parents=True)
+        target.write_bytes(b"sha256-tree:" + tree.encode("ascii") + b"\n")
+    else:
+        assert seam.store_register_tree(root, tree, "f" * 64) is not None
+        if disagreement == "missing":
+            target.unlink()
+        else:
+            target.chmod(0o600)
+    before = science_root._inspect_registered(root)
+    with pytest.raises(StoreWriteRefused):
+        seam.store_register_tree(root, tree, "e" * 64)
+    assert science_root._inspect_registered(root) == before
+    if disagreement == "mode":
+        target.chmod(CREATED_FILE_MODE)
+        assert seam.store_register_tree(root, tree, "d" * 64) is None
+
+
+def test_store_register_tree_refuses_a_malformed_digest(certified_work):
+    from beliefs.errors import MalformedRecord
+
+    root = _store(certified_work)
+    with pytest.raises(MalformedRecord):
+        holdings_seam().store_register_tree(root, "../outside", "f" * 64)
+    assert not (root / "objects").exists()

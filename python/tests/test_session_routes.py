@@ -626,6 +626,7 @@ class FakeSeam:
             lambda caught: isinstance(caught, ExecutionError) and caught.applied == 0,
             store_create,
             lambda *_: pytest.fail("unexpected object placement"),
+            lambda *_: pytest.fail("unexpected tree registration"),
         )
 
 
@@ -1658,3 +1659,42 @@ def test_ledgered_ensure_locks_the_store_and_writes_no_act(tmp_path, monkeypatch
     assert not session._ledger.failed
     session.close_invocation("A", {"done": []})
     session.close()
+
+
+@pytest.mark.parametrize("case", ["register", "held", "refuse", "error"])
+def test_ledgered_tree_registration_is_attributed_and_errors_are_classified(tmp_path, monkeypatch, case):
+    fake = FakeSeam(tmp_path / "corpus")
+    entry = "b" * 64
+    root = tmp_path / "store"
+
+    def register(_root, _tree, _intent):
+        if case == "refuse":
+            raise StoreWriteRefused("tree", "the record disagrees")
+        if case == "error":
+            raise OSError("registration outcome uncertain")
+        if case == "held":
+            return None
+        return StoreOutcomeView("tx", (), entry)
+
+    build = fake.build
+    monkeypatch.setattr(fake, "build", lambda: replace(build(), store_register_tree=register))
+    session, _writer, ctx, _ = _holdings(tmp_path, fake)
+    if case == "refuse":
+        with pytest.raises(StoreWriteRefused):
+            ctx.seam.store_register_tree(root, "a" * 64, "f" * 64)
+    elif case == "error":
+        with pytest.raises(OSError, match="registration outcome uncertain"):
+            ctx.seam.store_register_tree(root, "a" * 64, "f" * 64)
+    else:
+        outcome = ctx.seam.store_register_tree(root, "a" * 64, "f" * 64)
+        if case == "register":
+            assert outcome is not None and outcome.entry == entry
+        else:
+            assert outcome is None
+    assert session._ledger.failed is (case == "error")
+    assert [(act.corpus, act.entry, act.intent) for act in _ledger_acts(session)] == (
+        [(STORE_ID, entry, "f" * 64)] if case == "register" else []
+    )
+    if not session._ledger.failed:
+        session.close_invocation("A", {"done": []})
+        session.close()
