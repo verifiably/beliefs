@@ -60,6 +60,7 @@ from atoms.coordinator.commands import (
     RootOperationInvalid,
     RootOperationMismatch,
     SourceSnapshotMoved,
+    SourceSnapshotRefused,
     TransactionOutcome,
     append_intent,
     capture_states,
@@ -79,7 +80,7 @@ from atoms.coordinator.commands import (
     grant_read_serviceability as _grant_read_serviceability_callback,
 )
 
-# The seven lifecycle commands, imported as the private callback aliases the
+# The lifecycle commands, imported as the private callback aliases the
 # lifecycle wrappers and the fork/restore acts consume — same seam discipline
 # as `chain_head_reader`: root.py names every engine command (the boundary
 # roster reads import sources too), and nothing above it does. Three of the
@@ -90,6 +91,9 @@ from atoms.coordinator.commands import (
 )
 from atoms.coordinator.commands import (
     read_lifecycle_state as _read_lifecycle_state_callback,
+)
+from atoms.coordinator.commands import (
+    read_pending_fork_genesis_payload as _read_pending_fork_genesis_payload_callback,
 )
 from atoms.coordinator.commands import (
     read_pending_fork_operation as _read_pending_fork_operation_callback,
@@ -177,7 +181,7 @@ from beliefs.profile import ProfileSpec
 from beliefs.runrecord import GuardedCommit
 from beliefs.series.evidence import SeriesStoreRead
 from beliefs.series.types import SeriesRefused
-from beliefs.tree import object_path, tree_record_bytes, tree_record_path
+from beliefs.tree import TREE_RECORD_PREFIX, object_path, tree_record_bytes, tree_record_path
 from beliefs.world import (
     AdmissionRecord,
     CorpusSubject,
@@ -195,6 +199,7 @@ from beliefs.world import registry as _registry
 from beliefs.world.anchors import (
     _anchor_heads,
     _export_head_artifact,
+    _genesis_document,
     _require_world_genesis,
     parse_store_genesis,
 )
@@ -666,14 +671,39 @@ def _fork_pending(dest_root: Path) -> RootOperationId | None:
     )
 
 
-def _fork_resume(dest_root: Path, operation_id: RootOperationId) -> None:
+def _fork_pending_of(dest: Path, domain: str) -> RootOperationId | None:
+    operation_id = _fork_pending(dest)
+    if operation_id is None:
+        return None
+    metadata = metadata_root_for(dest)
+    payload = _read_pending_fork_genesis_payload_callback(
+        _PRODUCTION_BACKEND, str(dest), str(metadata), PRODUCTION_STORAGE, operation_id
+    )
+    try:
+        pending_domain = _genesis_document(payload).get("domain")
+    except ValueError as caught:
+        raise CorpusRootRefused(f"{dest} ({metadata}): malformed pending fork genesis: {caught}") from caught
+    if pending_domain != domain:
+        if pending_domain == STORE_GENESIS_DOMAIN:
+            label = "pending store fork"
+        elif pending_domain == GENESIS_DOMAIN:
+            label = "pending corpus fork"
+        else:
+            label = f"pending fork with domain {pending_domain!r}"
+        raise CorpusRootRefused(f"{dest} ({metadata}): {label} cannot be resumed by the {domain!r} act")
+    return operation_id
+
+
+def _fork_resume(dest_root: Path, operation_id: RootOperationId, *, required_prefix: str | None = None) -> None:
     """The resume primitive's one body; its callers require."""
+    check = {} if required_prefix is None else {"required_prefix": required_prefix}
     _resume_fork_root_callback(
         _PRODUCTION_BACKEND,
         str(dest_root),
         str(metadata_root_for(dest_root)),
         PRODUCTION_STORAGE,
         operation_id,
+        **check,
     )
 
 
@@ -695,7 +725,7 @@ def fork_corpus(source_root: Path, dest_root: Path, *, authority: Authority) -> 
     authority.require("lifecycle")
     source = Path(source_root)
     dest = Path(dest_root)
-    pending = _fork_pending(dest)
+    pending = _fork_pending_of(dest, GENESIS_DOMAIN)
     if pending is not None:
         _fork_resume(dest, pending)
         return _registry.load_manifest(dest)
@@ -727,39 +757,60 @@ def fork_corpus(source_root: Path, dest_root: Path, *, authority: Authority) -> 
 
 
 def fork_store(source_root: Path, dest_root: Path, *, authority: Authority) -> str:
-    """Fork a store: the same act over the opaque namespace.
+    """Fork a store with a fresh identity and a checked held-tree baseline.
 
-    No manifest travels — a store's only identity is its genesis — so the
-    override tuple is empty and the child's fresh `store_id` rides in the
-    fork genesis beside the two parent digests. The retry branch resumes by
-    retained identity exactly as `fork_corpus` does, the child id read back
-    from the destination genesis.
+    At the pinned source head, the fork captures the store's payload
+    surface. It requires the snapshot to carry exactly the tree record
+    states that head claims, before completing the child. A pending fork
+    retains its identity and the required snapshot check.
     """
     authority.require("lifecycle")
     source = Path(source_root)
     dest = Path(dest_root)
-    pending = _fork_pending(dest)
+    pending = _fork_pending_of(dest, STORE_GENESIS_DOMAIN)
     if pending is not None:
-        _fork_resume(dest, pending)
+        try:
+            _fork_resume(dest, pending, required_prefix=TREE_RECORD_PREFIX)
+        except RootOperationMismatch as caught:
+            raise CorpusRootRefused(
+                f"{dest} ({metadata_root_for(dest)}): cannot resume store fork: {caught}"
+            ) from caught
+        except SourceSnapshotRefused as caught:
+            raise CorpusRootRefused(f"{dest} ({metadata_root_for(dest)}): {caught}") from caught
         resumed = store_identity(dest)
         if resumed is None:
             raise CorpusRootRefused(f"{str(dest)!r} resumed a fork but carries no store genesis")
         return resumed
 
-    genesis_digest, head = _chain_head(source)
-    child_id = secrets.token_hex(16)
-    _fork_root_callback(
-        _PRODUCTION_BACKEND,
-        str(source),
-        str(metadata_root_for(source)),
-        str(dest),
-        str(metadata_root_for(dest)),
-        PRODUCTION_STORAGE,
-        expected_source_head=head,
-        genesis_payload=_store_genesis_payload(child_id, (genesis_digest, head)),
-        surface_paths=registered_surface_paths(source, "store"),
-        dest_overrides=(),
+    view = _inspect_registered(source)
+    if not isinstance(view, WellFormedView) or view.pending:
+        raise CorpusRootRefused(f"{source}: the source chain is absent, malformed or unsettled")
+    prefix = TREE_RECORD_PREFIX + "/"
+    required_states = tuple(
+        (path, _state_facts(state))
+        for path, state in sorted(held_states(view).items())
+        if path.startswith(prefix) and state != ABSENT
     )
+    ordinary_paths = (path for path in registered_surface_paths(source, "store") if not path.startswith(prefix))
+    surface = tuple(sorted((*ordinary_paths, *(path for path, _ in required_states))))
+    child_id = secrets.token_hex(16)
+    try:
+        _fork_root_callback(
+            _PRODUCTION_BACKEND,
+            str(source),
+            str(metadata_root_for(source)),
+            str(dest),
+            str(metadata_root_for(dest)),
+            PRODUCTION_STORAGE,
+            expected_source_head=view.tip,
+            genesis_payload=_store_genesis_payload(child_id, (view.genesis.digest, view.tip)),
+            surface_paths=surface,
+            dest_overrides=(),
+            required_prefix=TREE_RECORD_PREFIX,
+            required_states=required_states,
+        )
+    except SourceSnapshotRefused as caught:
+        raise CorpusRootRefused(f"{source}: {caught}") from caught
     return child_id
 
 

@@ -65,6 +65,7 @@ ENGINE_COMMANDS = (
     "replicate_root",
     "fork_root",
     "read_pending_fork_operation",
+    "read_pending_fork_genesis_payload",
     "resume_fork_root",
     "grant_read_serviceability",
     "read_lifecycle_state",

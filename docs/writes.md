@@ -59,6 +59,28 @@ world through the ordinary read door.
    `corpus.yaml` with a fresh corpus id. It refuses when a manifest is already
    present, or when the pins it is given disagree with the writer's profile.
 
+## Forking roots
+
+`fork_corpus` builds a new writable corpus with a new identity and a chain
+baseline over the copied corpus surface. Its manifest and genesis retain
+the parent facts. Each fork act refuses a pending fork of the other kind
+before resuming the destination.
+
+`fork_store` builds a new writable store with a new identity and a chain
+baseline over the copied store surface. The engine pins the source head and
+checks the same snapshot it uses to build the child. Under
+`objects/trees/sha256/` the snapshot must contain exactly the file and
+symlink states held at that head, including their modes where applicable.
+A missing, additional or changed record refuses the fork. Each fork act
+refuses a pending fork of the other kind before resuming the destination.
+
+A store fork resumed before its snapshot exists takes and checks the snapshot
+against the retained head and required states. It needs the source until the
+destination holds the bytes and evidence required to finish. A pending store
+fork from a version that made no snapshot check is refused. Finish it with
+the version that began it, or discard its destination and metadata root and
+start a new fork.
+
 ## Re-pinning a domain
 
 `writer.repin_domain(predecessor=old, successor=new, profile=target)` requires

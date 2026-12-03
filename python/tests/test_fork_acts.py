@@ -18,11 +18,15 @@ from atoms.coordinator.commands import (
     fork_root,
     resume_fork_root,
 )
+from atoms.coordinator.root import _lifecycle_view
 from atoms.fs.linux import LinuxBackend
 from authority import FULL
+from test_holdings_boundary import _locator, _tree_of, context
 from test_world_build import corpus_at
 
 from beliefs import root as science_root
+from beliefs.errors import CorpusRootRefused
+from beliefs.holdings.boundary import tree_write
 from beliefs.root import (
     LifecycleState,
     SourceSnapshotMoved,
@@ -33,6 +37,7 @@ from beliefs.root import (
     metadata_root_for,
     read_lifecycle_state,
 )
+from beliefs.tree import tree_record_bytes, tree_record_path
 from beliefs.world import anchors, registry, verify
 
 PARENT_ID = "a1" * 16
@@ -194,25 +199,26 @@ class TestForkCorpus:
         assert not child.exists()
 
 
+def _interrupt(monkeypatch, seam: str):
+    from atoms.coordinator import lifecycle as atoms_lifecycle
+
+    real = getattr(atoms_lifecycle, seam)
+
+    class Cut(BaseException):
+        pass
+
+    def failing(*args, **kwargs):
+        raise Cut(seam)
+
+    monkeypatch.setattr(atoms_lifecycle, seam, failing)
+    return Cut, lambda: monkeypatch.setattr(atoms_lifecycle, seam, real)
+
+
 class TestForkRetry:
-    def _interrupt(self, monkeypatch, seam: str):
-        from atoms.coordinator import lifecycle as atoms_lifecycle
-
-        real = getattr(atoms_lifecycle, seam)
-
-        class Cut(BaseException):
-            pass
-
-        def failing(*args, **kwargs):
-            raise Cut(seam)
-
-        monkeypatch.setattr(atoms_lifecycle, seam, failing)
-        return Cut, lambda: monkeypatch.setattr(atoms_lifecycle, seam, real)
-
     def test_fork_retry_reuses_the_original_child_identity(self, certified_work, monkeypatch):
         parent = _parent_corpus(certified_work)
         child = certified_work / "child"
-        cut, restore = self._interrupt(monkeypatch, "_complete_root_operation")
+        cut, restore = _interrupt(monkeypatch, "_complete_root_operation")
         with pytest.raises(cut):
             fork_corpus(parent, child, authority=FULL)
         restore()
@@ -240,7 +246,7 @@ class TestForkRetry:
     def test_fork_resume_reads_pending_claim_before_lifecycle_stamp(self, certified_work, monkeypatch):
         parent = _parent_corpus(certified_work)
         child = certified_work / "child"
-        cut, restore = self._interrupt(monkeypatch, "_stamp_copy_destination")
+        cut, restore = _interrupt(monkeypatch, "_stamp_copy_destination")
         with pytest.raises(cut):
             fork_corpus(parent, child, authority=FULL)
         restore()
@@ -256,7 +262,7 @@ class TestForkRetry:
     def test_fork_resume_reads_pending_operation_after_lifecycle_stamp(self, certified_work, monkeypatch):
         parent = _parent_corpus(certified_work)
         child = certified_work / "child"
-        cut, restore = self._interrupt(monkeypatch, "_copy_tree")
+        cut, restore = _interrupt(monkeypatch, "_copy_tree")
         with pytest.raises(cut):
             fork_corpus(parent, child, authority=FULL)
         restore()
@@ -270,7 +276,7 @@ class TestForkRetry:
     def test_fork_resume_after_genesis_does_not_need_the_source(self, certified_work, monkeypatch):
         parent = _parent_corpus(certified_work)
         child = certified_work / "child"
-        cut, restore = self._interrupt(monkeypatch, "_complete_root_operation")
+        cut, restore = _interrupt(monkeypatch, "_complete_root_operation")
         with pytest.raises(cut):
             fork_corpus(parent, child, authority=FULL)
         restore()
@@ -310,6 +316,146 @@ class TestForkStore:
         decoded_id, forked = science_root._decode_store_genesis(genesis.payload)
         assert decoded_id == child_id
         assert forked == (parent_genesis, parent_head)
+
+    @staticmethod
+    def _sealed_store(work, tmp_path):
+        ctx, store_id = context(work)
+        tree, sources = _tree_of(tmp_path, {"a": b"alpha", "b": b"beta"})
+        location = _locator(store_id, tree)
+        tree_write(ctx, location, tree, sources)
+        return ctx.store_root, tree_record_path(location.tree)
+
+    @staticmethod
+    def _assert_valid_child(work, child, child_id, record):
+        assert read_lifecycle_state(child) is LifecycleState.WRITABLE
+        assert record in dict(_genesis_entry(child).baseline)
+        genesis, head = _head_of(child)
+        subject = anchors.StoreSubject(child_id)
+        carrier = verify.RegistryCarrier.from_record(
+            anchors.LogHeadRecord(subject, genesis, head, anchors.AnchorActOrigin("alice"))
+        )
+        report = _audit(work, subject, child, carrier)
+        assert report.outcome == "validated"
+        assert report.findings == ()
+
+    def test_a_fork_carries_the_sealed_tree_record(self, certified_work, tmp_path):
+        parent, record = self._sealed_store(certified_work, tmp_path)
+        child = certified_work / "child"
+        child_id = fork_store(parent, child, authority=FULL)
+        self._assert_valid_child(certified_work, child, child_id, record)
+
+    @pytest.mark.parametrize("change", ["unclaimed", "missing", "mode"])
+    def test_a_fork_refuses_record_disagreement(self, certified_work, tmp_path, change):
+        parent, record = self._sealed_store(certified_work, tmp_path)
+        child = certified_work / "child"
+        if change == "unclaimed":
+            unexpected = parent / tree_record_path("0" * 64)
+            unexpected.parent.mkdir(parents=True)
+            unexpected.write_bytes(tree_record_bytes("0" * 64))
+        elif change == "missing":
+            (parent / record).unlink()
+        else:
+            path = parent / record
+            path.chmod((path.stat().st_mode & 0o777) ^ 0o100)
+        with pytest.raises(CorpusRootRefused, match="source snapshot"):
+            fork_store(parent, child, authority=FULL)
+        assert read_lifecycle_state(child) is not LifecycleState.WRITABLE
+
+    def test_a_record_restored_before_the_first_snapshot_is_claimed_by_the_child(
+        self, certified_work, tmp_path, monkeypatch
+    ):
+        parent, record = self._sealed_store(certified_work, tmp_path)
+        child = certified_work / "child"
+        path = parent / record
+        content = path.read_bytes()
+        mode = path.stat().st_mode & 0o777
+        path.unlink()
+        cut, restore = _interrupt(monkeypatch, "_stamp_copy_destination")
+        with pytest.raises(cut):
+            fork_store(parent, child, authority=FULL)
+        restore()
+
+        path.write_bytes(content)
+        path.chmod(mode)
+        child_id = fork_store(parent, child, authority=FULL)
+        self._assert_valid_child(certified_work, child, child_id, record)
+
+    @staticmethod
+    def _unchecked_fork(parent, child, kind):
+        genesis, head = _head_of(parent)
+        if kind == "store":
+            payload = science_root._store_genesis_payload("b" * 32, (genesis, head))
+        else:
+            payload = science_root._fork_corpus_genesis_payload((genesis, head))
+        fork_root(
+            LinuxBackend(),
+            str(parent),
+            str(metadata_root_for(parent)),
+            str(child),
+            str(metadata_root_for(child)),
+            science_root.PRODUCTION_STORAGE,
+            expected_source_head=head,
+            genesis_payload=payload,
+            surface_paths=(),
+            dest_overrides=(),
+        )
+
+    @staticmethod
+    def _pending_state(child, stage):
+        view = _lifecycle_view(
+            LinuxBackend(), str(child), str(metadata_root_for(child)), science_root.PRODUCTION_STORAGE
+        )
+        claim = child / ".#~root-claim"
+        assert view.state is not LifecycleState.WRITABLE
+        if stage == "claim":
+            assert view.operation is None
+            return claim.read_bytes()
+        assert view.operation is not None
+        assert not claim.exists()
+        return view.operation
+
+    @pytest.fixture(params=["claim", "row"])
+    def pending_fork(self, request, monkeypatch):
+        stage = request.param
+        seam = "_stamp_copy_destination" if stage == "claim" else "_complete_root_operation"
+
+        def start(parent, child, kind):
+            cut, restore = _interrupt(monkeypatch, seam)
+            with pytest.raises(cut):
+                self._unchecked_fork(parent, child, kind)
+            restore()
+            return stage
+
+        return start
+
+    def test_a_store_fork_pending_without_a_check_is_refused(self, certified_work, pending_fork):
+        parent = certified_work / "parent"
+        child = certified_work / "child"
+        init_store_root(parent, authority=FULL)
+        stage = pending_fork(parent, child, "store")
+        before = self._pending_state(child, stage)
+        with pytest.raises(CorpusRootRefused, match="does not require states") as caught:
+            fork_store(parent, child, authority=FULL)
+        assert str(child) in str(caught.value)
+        assert str(metadata_root_for(child)) in str(caught.value)
+        assert self._pending_state(child, stage) == before
+
+    @pytest.mark.parametrize("kind", ["store", "corpus"])
+    def test_neither_act_resumes_a_pending_fork_of_the_other_kind(self, certified_work, pending_fork, kind):
+        child = certified_work / "child"
+        if kind == "store":
+            parent = certified_work / "parent"
+            init_store_root(parent, authority=FULL)
+            wrong_act = fork_corpus
+        else:
+            parent = _parent_corpus(certified_work)
+            wrong_act = fork_store
+        stage = pending_fork(parent, child, kind)
+        before = self._pending_state(child, stage)
+        with pytest.raises(CorpusRootRefused, match=f"pending {kind} fork") as caught:
+            wrong_act(parent, child, authority=FULL)
+        assert str(child) in str(caught.value)
+        assert self._pending_state(child, stage) == before
 
 
 class TestTheL6Lift:
