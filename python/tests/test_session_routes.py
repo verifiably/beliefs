@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 import errno
+import os
+import signal
+import subprocess
+import sys
+import textwrap
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
@@ -1017,6 +1022,115 @@ def test_seal_route_ledgers_its_acts(certified_work, tmp_path):
     assert len(store_acts) == 5  # the log write, then three member objects and the tree file
     assert len(acts) == len(corpus_acts) + len(store_acts)
     assert {pair[1] for act in acts for pair in act.record_ids} >= {outcome.report_ref, outcome.dataset.id}
+
+
+# A seal whose process dies mid tree-write: the child seals MEMBERS under invocation A
+# and kills itself before the third object, so no close, no ledger failure mark.
+_STOPPED_SEAL_CHILD = textwrap.dedent(
+    """
+    import os
+    import signal
+    import sys
+    from pathlib import Path
+
+    tests, work = sys.argv[1], Path(sys.argv[2])
+    sys.path.insert(0, tests)
+
+    from profiles import BASE
+    from test_holdings_seal import MEMBERS, fetched_log, request_for
+
+    from beliefs.holdings import boundary
+    from beliefs.permit import RequiredCapabilities
+    from beliefs.session import open_attended_session
+    from beliefs.world.registry import WorldConfig
+
+    placed = 0
+    place = boundary._place_object
+
+
+    def stopping(*args):
+        global placed
+        if placed == 2:
+            os.kill(os.getpid(), signal.SIGKILL)
+        placed += 1
+        return place(*args)
+
+
+    boundary._place_object = stopping
+    config = WorldConfig(work / "world", "a" * 32, (work / "corpus",))
+    session = open_attended_session(
+        config, work / "ops", write_root=work / "corpus", profile=BASE, store_root=work / "store"
+    )
+    session.claim_invocation("A", "seal-acquisition", "d" * 64)
+    acquires = RequiredCapabilities.for_kinds(
+        {"holdings-observation", "dataset", "act-report"}, {"act-report": "corpus-write"}
+    )
+    request = request_for(work / "area", MEMBERS, fetched_log(MEMBERS))
+    session.scoped(acquires, "A").seal_acquisition(request, instrument="inst")
+    """
+)
+
+
+def test_a_killed_attended_seal_is_resealed_from_a_new_session(certified_work):
+    from test_holdings_seal import MEMBERS, fetched_log, reduce, request_for, tree_location, world_over
+
+    corpus_root, store_root, ops = certified_work / "corpus", certified_work / "store", certified_work / "ops"
+    init_corpus_root(corpus_root, authority=FULL)
+    writer = open_corpus(corpus_root, authority=FULL, profile=BASE)
+    writer.adopt_manifest(profile=pins_for(BASE))
+    store_id = init_store_root(store_root, authority=FULL)
+    home = certified_work / "child-home"
+    home.mkdir()
+    child = subprocess.run(
+        [sys.executable, "-c", _STOPPED_SEAL_CHILD, str(Path(__file__).parent), str(certified_work)],
+        env={"PATH": os.environ["PATH"], "HOME": str(home)},
+        cwd=str(home),
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert child.returncode == -signal.SIGKILL, child.stderr
+    assert len([path for path in (store_root / "objects").rglob("*") if path.is_file()]) == 2  # whole objects only
+
+    location = tree_location(store_id, MEMBERS)
+    world, binding = world_over(certified_work / "reduction", corpus_root)
+    reduced = reduce(world, binding, writer)
+    assert reduced.blocked == [{"location": location.canonical(), "reasons": ["unsettled"], "heads": []}]
+
+    config = WorldConfig(certified_work / "world", "a" * 32, (corpus_root,))
+    session = open_attended_session(config, ops, write_root=corpus_root, profile=BASE, store_root=store_root)
+    stopped_codes = ["session-outcome-unknown", "session-outcome-unknown", "session-unclosed"]
+    assert (
+        sorted(finding.code for finding in session.findings) == stopped_codes
+    )  # the acquisition and tree-write intents
+    assert {finding.severity for finding in session.findings} == {"warning"}
+    (unclosed,) = [finding for finding in session.findings if finding.code == "session-unclosed"]
+    assert unclosed.detail == "open_invocations=['A']"
+
+    session.claim_invocation("B", "seal-acquisition", DIGEST)
+    scoped = session.scoped(ACQUIRES, "B")
+    request = request_for(certified_work / "area", MEMBERS, fetched_log(MEMBERS))
+    outcome = scoped.seal_acquisition(
+        request, instrument="inst", standing=reduced.standing, unsettled=reduced.unsettled
+    )
+    assert outcome.dataset is not None
+    session.close_invocation("B", {"done": []})
+    session.close()
+
+    after = reduce(world, binding, writer)
+    assert after.blocked == []
+    assert [head["outcome"] for head in after.active if head["location"] == location.canonical()] == [
+        {"finding": "found", "digest": location.digest()}
+    ]
+    store_acts = [act for act in open_ledger_reader(ops, session.session_id).acts() if act.corpus == scoped.store_id]
+    assert len(store_acts) == 3  # the log again, the absent member and the tree file; the two placed objects are reused
+    stopped = open_ledger_reader(ops, unclosed.ref)
+    assert not stopped.closed and list(stopped.open_invocations) == ["A"]
+    again = open_attended_session(config, ops, write_root=corpus_root, profile=BASE, store_root=store_root)
+    assert sorted(finding.code for finding in again.findings) == stopped_codes  # nothing closes a stopped ledger
+    again.close()
 
 
 AUDITS = RequiredCapabilities.for_kinds({"act-report"}, {"act-report": "corpus-write"})
