@@ -469,6 +469,7 @@ def test_every_builder_facet_is_declared(corpora, acquisition_report):
     from test_holdings_records import observation
     from test_measurement_records import build, values
     from test_reservation import _assignment, _sun_knowledge_event
+    from test_source_assertion_audit import _assertion
 
     from beliefs.composite import CompositeNode, build_composite
     from beliefs.corpus import CoordinationResolver
@@ -496,6 +497,9 @@ def test_every_builder_facet_is_declared(corpora, acquisition_report):
             "p", title="p", claim={"operator": "affects"}, display_statement="shown"
         ),
         "source_node": stored.source_node(title="s", identifiers={"doi": "10.1234/x"}),
+        "source_assertion_node": stored.source_assertion_node(
+            _assertion("source:s", "proposition:p", quote="Recorded value"), title="a source assertion"
+        ),
         "dataset_node": acquired("d", ACTOR),
         "run_node": producing("r", dataset_ref("x")),
         "run_publication_node": stored.run_publication_node(
