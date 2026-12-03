@@ -572,6 +572,24 @@ address is not minted again. Two different sets of identical bytes give one data
 two act reports, each naming its own log. No step scans the stored records once per
 member.
 
+Through a session, a seal whose process stops part-way also leaves its ledger with no
+`invocation-close` and no `session-close`. Nothing closes that ledger afterwards. Each
+later session reports it when it opens, as warnings that block nothing:
+`session-unclosed`, naming the open invocation, and `session-outcome-unknown` for each
+intent the stopped seal appended that no registration fulfils: its `acquisition` intent
+and the intent of the act it stopped in. A stop inside an engine call or a ledger append
+can add others, each a warning too: `session-outcome-unknown` for a committed
+registration that no `act` line covers, `session-entry-pending`, `session-chain-pending`
+and `ledger-torn-tail`. The repair is the one above, made from a new session: reduce
+once, claim a new invocation, and seal the same set with that reduction's `standing` and
+`unsettled`. The stopped seal's intents stay unfinished; the new seal appends its own.
+
+The tree write reads every member object through the engine, which hashes each one
+present, and commits one store transaction for each absent object. A repair therefore
+costs a whole seal less the creates the stopped seal completed. The re-check of a tree
+whose tree file was never written is one read; with the tree file present it reads every
+member.
+
 ### Series authoring and execution
 
 A series-bearing estimand requires explicit `series_evidence` at
