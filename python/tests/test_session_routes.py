@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+import json
 import os
 import signal
 import subprocess
@@ -1072,6 +1073,7 @@ _STOPPED_SEAL_CHILD = textwrap.dedent(
 
 
 def test_a_killed_attended_seal_is_resealed_from_a_new_session(certified_work):
+    from test_holdings_boundary import _intents
     from test_holdings_seal import MEMBERS, fetched_log, reduce, request_for, tree_location, world_over
 
     corpus_root, store_root, ops = certified_work / "corpus", certified_work / "store", certified_work / "ops"
@@ -1092,7 +1094,9 @@ def test_a_killed_attended_seal_is_resealed_from_a_new_session(certified_work):
         check=False,
     )
     assert child.returncode == -signal.SIGKILL, child.stderr
-    assert len([path for path in (store_root / "objects").rglob("*") if path.is_file()]) == 2  # whole objects only
+    assert (
+        len([path for path in (store_root / "objects").rglob("*") if path.is_file()]) == 2
+    )  # the two placed before the kill
 
     location = tree_location(store_id, MEMBERS)
     world, binding = world_over(certified_work / "reduction", corpus_root)
@@ -1108,6 +1112,10 @@ def test_a_killed_attended_seal_is_resealed_from_a_new_session(certified_work):
     assert {finding.severity for finding in session.findings} == {"warning"}
     (unclosed,) = [finding for finding in session.findings if finding.code == "session-unclosed"]
     assert unclosed.detail == "open_invocations=['A']"
+    unknown = [finding for finding in session.findings if finding.code == "session-outcome-unknown"]
+    assert {finding.detail for finding in unknown} == {f"session={unclosed.ref} invocations=['A']"}
+    kinds = {entry.digest: json.loads(entry.payload).get("kind") for entry in _intents(corpus_root)}
+    assert sorted(kinds[finding.ref] for finding in unknown) == ["acquisition", "tree-write"]
 
     session.claim_invocation("B", "seal-acquisition", DIGEST)
     scoped = session.scoped(ACQUIRES, "B")
