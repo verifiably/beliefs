@@ -307,6 +307,7 @@ class TestStoreTreeEvaluation:
             ("member-changed", "tree-unheld"),
             ("tree-missing", "tree-unheld"),
             ("record-missing", "replay-disagreement"),
+            ("record-and-member-missing", "tree-unheld"),
             ("record-mode", "replay-disagreement"),
         ],
     )
@@ -338,6 +339,9 @@ class TestStoreTreeEvaluation:
                 (store / tree_object).unlink()
             case "record-missing":
                 (store / record).unlink()
+            case "record-and-member-missing":
+                (store / record).unlink()
+                (store / member).unlink()
             case "record-mode":
                 (store / record).chmod(initial_mode ^ 0o100)
 
@@ -349,6 +353,13 @@ class TestStoreTreeEvaluation:
                 assert report.outcome == "refuted"
                 matching = [finding for finding in report.findings if finding.code == code]
                 assert matching
+                if change == "record-missing":
+                    assert [(f.code, f.ref) for f in report.findings] == [("replay-disagreement", f"head:{record}")]
+                if change == "record-and-member-missing":
+                    assert [(f.code, f.ref) for f in report.findings] == [
+                        ("replay-disagreement", f"head:{record}"),
+                        ("tree-unheld", record),
+                    ]
                 if code == "tree-unheld":
                     assert [(f.severity, f.ref, f.detail) for f in matching] == [
                         ("error", record, tree_object if change == "tree-missing" else member)
@@ -485,9 +496,9 @@ class TestTheHeldBoundary:
         captures.probe = probe("disk")
         real_records = verify.capture_records
 
-        def capture_records(target: Path, kind: verify.RootKind):
+        def capture_records(target: Path, kind: verify.RootKind, *, held_trees: tuple[str, ...] = ()):
             probe("records")(target)
-            return real_records(target, kind)
+            return real_records(target, kind, held_trees=held_trees)
 
         monkeypatch.setattr(verify, "capture_records", capture_records)
         granted: list[Path] = []

@@ -68,7 +68,9 @@ before resuming the destination.
 
 `fork_store` builds a new writable store with a new identity and a chain
 baseline over the copied store surface. The engine pins the source head and
-checks the same snapshot it uses to build the child. Under
+checks the same snapshot it uses to build the child's baseline over the copied
+files and symlinks, excluding dot-prefixed components. This includes objects
+placed before the first snapshot even when placement leaves the head unchanged. Under
 `objects/trees/sha256/` the snapshot must contain exactly the file and
 symlink states held at that head, including their modes where applicable.
 A missing, additional or changed record refuses the fork. Each fork act
@@ -77,9 +79,9 @@ refuses a pending fork of the other kind before resuming the destination.
 A store fork resumed before its snapshot exists takes and checks the snapshot
 against the retained head and required states. It needs the source until the
 destination holds the bytes and evidence required to finish. A pending store
-fork from a version that made no snapshot check is refused. Finish it with
-the version that began it, or discard its destination and metadata root and
-start a new fork.
+fork must retain both the snapshot check and the snapshot-derived baseline.
+For an incompatible pending request, finish it with the version that began
+it, or discard its destination and metadata root and start a new fork.
 
 ## Re-pinning a domain
 

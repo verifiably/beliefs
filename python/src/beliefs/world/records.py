@@ -7,10 +7,11 @@ import os
 import stat
 from contextlib import ExitStack, suppress
 from dataclasses import dataclass, field
+from itertools import groupby
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from beliefs.tree import TREE_RECORD_PREFIX, tree_record_hex
+from beliefs.tree import tree_record_hex
 
 if TYPE_CHECKING:
     from beliefs.world.verify import RootKind
@@ -63,12 +64,14 @@ _LeafFailure = Literal["withheld", "unreadable", "silent"]
 def capture_records(
     root: Path,
     kind: RootKind,
+    *,
+    held_trees: tuple[str, ...] = (),
 ) -> tuple[tuple[str, bytes], ...]:
-    """Capture corpus records or tree bytes named by a store's record files."""
+    """Capture corpus records or the addressed bytes of a store's held trees."""
     if kind == "corpus":
         return capture_surface(root, RECORD_NAMESPACES).records
     if kind == "store":
-        return _capture_store_trees(root)
+        return _capture_store_trees(root, held_trees)
     return ()
 
 
@@ -78,36 +81,29 @@ def _open_directory(stack: ExitStack, name: Path | str, parent_fd: int | None = 
     return fd
 
 
-def _capture_store_trees(root: Path) -> tuple[tuple[str, bytes], ...]:
+def _capture_store_trees(root: Path, held_trees: tuple[str, ...]) -> tuple[tuple[str, bytes], ...]:
+    addressed = tuple((record, hex_) for record in sorted(held_trees) if (hex_ := tree_record_hex(record)) is not None)
+    if not addressed:
+        return ()
     records: list[tuple[str, bytes]] = []
     with ExitStack() as stack:
         try:
             root_fd = _open_directory(stack, root)
             objects = _open_directory(stack, "objects", root_fd)
-            tree_records = _open_directory(stack, "trees", objects)
-            record_index = _open_directory(stack, "sha256", tree_records)
             object_index = _open_directory(stack, "sha256", objects)
-            with os.scandir(record_index) as scan:
-                buckets = [child.name for child in scan if child.is_dir(follow_symlinks=False)]
         except OSError:
             return ()
-        for bucket in buckets:
+        for bucket, trees in groupby(addressed, key=lambda tree: tree[1][:2]):
             with ExitStack() as bucket_stack:
                 try:
-                    record_bucket = _open_directory(bucket_stack, bucket, record_index)
                     object_bucket = _open_directory(bucket_stack, bucket, object_index)
-                    with os.scandir(record_bucket) as scan:
-                        names = [child.name for child in scan if child.is_file(follow_symlinks=False)]
                 except OSError:
                     continue
-                for name in names:
-                    path = f"{TREE_RECORD_PREFIX}/{bucket}/{name}"
-                    if tree_record_hex(path) is None:
-                        continue
-                    payload = _read_leaf(object_bucket, name, ceiling=None)
+                for record, hex_ in trees:
+                    payload = _read_leaf(object_bucket, hex_, ceiling=None)
                     if isinstance(payload, bytes):
-                        records.append((path, payload))
-    return tuple(sorted(records))
+                        records.append((record, payload))
+    return tuple(records)
 
 
 def capture_surface(root: Path, namespaces: tuple[str, ...]) -> CapturedSurface:

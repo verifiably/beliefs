@@ -696,15 +696,17 @@ def _fork_pending_of(dest: Path, domain: str) -> RootOperationId | None:
 
 def _fork_resume(dest_root: Path, operation_id: RootOperationId, *, required_prefix: str | None = None) -> None:
     """The resume primitive's one body; its callers require."""
-    check = {} if required_prefix is None else {"required_prefix": required_prefix}
-    _resume_fork_root_callback(
+    args = (
         _PRODUCTION_BACKEND,
         str(dest_root),
         str(metadata_root_for(dest_root)),
         PRODUCTION_STORAGE,
         operation_id,
-        **check,
     )
+    if required_prefix is None:
+        _resume_fork_root_callback(*args)
+    else:
+        _resume_fork_root_callback(*args, required_prefix=required_prefix, require_snapshot_surface=True)
 
 
 def fork_corpus(source_root: Path, dest_root: Path, *, authority: Authority) -> _registry.CorpusManifest:
@@ -791,8 +793,6 @@ def fork_store(source_root: Path, dest_root: Path, *, authority: Authority) -> s
         for path, state in sorted(held_states(view).items())
         if path.startswith(prefix) and state != ABSENT
     )
-    ordinary_paths = (path for path in registered_surface_paths(source, "store") if not path.startswith(prefix))
-    surface = tuple(sorted((*ordinary_paths, *(path for path, _ in required_states))))
     child_id = secrets.token_hex(16)
     try:
         _fork_root_callback(
@@ -804,7 +804,7 @@ def fork_store(source_root: Path, dest_root: Path, *, authority: Authority) -> s
             PRODUCTION_STORAGE,
             expected_source_head=view.tip,
             genesis_payload=_store_genesis_payload(child_id, (view.genesis.digest, view.tip)),
-            surface_paths=surface,
+            surface_paths=None,
             dest_overrides=(),
             required_prefix=TREE_RECORD_PREFIX,
             required_states=required_states,

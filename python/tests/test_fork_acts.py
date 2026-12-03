@@ -37,7 +37,7 @@ from beliefs.root import (
     metadata_root_for,
     read_lifecycle_state,
 )
-from beliefs.tree import tree_record_bytes, tree_record_path
+from beliefs.tree import object_path, tree_record_bytes, tree_record_path
 from beliefs.world import anchors, registry, verify
 
 PARENT_ID = "a1" * 16
@@ -380,8 +380,41 @@ class TestForkStore:
         child_id = fork_store(parent, child, authority=FULL)
         self._assert_valid_child(certified_work, child, child_id, record)
 
+    def test_resealed_member_at_the_first_snapshot_is_strictly_claimed(self, certified_work, tmp_path, monkeypatch):
+        ctx, store_id = context(certified_work)
+        tree, sources = _tree_of(tmp_path, {"a": b"alpha"})
+        location = _locator(store_id, tree)
+        tree_write(ctx, location, tree, sources)
+        store = ctx.store_root
+        member = object_path(tree.members[0].digest)
+        (store / member).unlink()
+        parent_head = _head_of(store)
+        child = certified_work / "child"
+        cut, restore = _interrupt(monkeypatch, "_stamp_copy_destination")
+        with pytest.raises(cut):
+            fork_store(store, child, authority=FULL)
+        restore()
+
+        tree_write(ctx, location, tree, sources)
+        assert _head_of(store) == parent_head
+        child_id = fork_store(store, child, authority=FULL)
+        assert (child / member).is_file()
+        assert member in dict(_genesis_entry(child).baseline)
+        self._assert_valid_child(certified_work, child, child_id, tree_record_path(location.tree))
+        (child / member).chmod(((child / member).stat().st_mode & 0o777) ^ 0o100)
+        genesis, head = _head_of(child)
+        subject = anchors.StoreSubject(child_id)
+        carrier = verify.RegistryCarrier.from_record(
+            anchors.LogHeadRecord(subject, genesis, head, anchors.AnchorActOrigin("alice"))
+        )
+        report = _audit(certified_work, subject, child, carrier)
+        assert report.outcome == "refuted"
+        assert [(finding.code, finding.ref) for finding in report.findings] == [
+            ("replay-disagreement", f"head:{member}")
+        ]
+
     @staticmethod
-    def _unchecked_fork(parent, child, kind):
+    def _begin_fork(parent, child, kind, **check):
         genesis, head = _head_of(parent)
         if kind == "store":
             payload = science_root._store_genesis_payload("b" * 32, (genesis, head))
@@ -398,6 +431,7 @@ class TestForkStore:
             genesis_payload=payload,
             surface_paths=(),
             dest_overrides=(),
+            **check,
         )
 
     @staticmethod
@@ -419,10 +453,10 @@ class TestForkStore:
         stage = request.param
         seam = "_stamp_copy_destination" if stage == "claim" else "_complete_root_operation"
 
-        def start(parent, child, kind):
+        def start(parent, child, kind, **check):
             cut, restore = _interrupt(monkeypatch, seam)
             with pytest.raises(cut):
-                self._unchecked_fork(parent, child, kind)
+                self._begin_fork(parent, child, kind, **check)
             restore()
             return stage
 
@@ -438,6 +472,16 @@ class TestForkStore:
             fork_store(parent, child, authority=FULL)
         assert str(child) in str(caught.value)
         assert str(metadata_root_for(child)) in str(caught.value)
+        assert self._pending_state(child, stage) == before
+
+    def test_a_store_fork_pending_with_an_explicit_surface_is_refused(self, certified_work, pending_fork):
+        parent = certified_work / "parent"
+        child = certified_work / "child"
+        init_store_root(parent, authority=FULL)
+        stage = pending_fork(parent, child, "store", required_prefix="objects/trees/sha256")
+        before = self._pending_state(child, stage)
+        with pytest.raises(CorpusRootRefused, match="snapshot-derived surface"):
+            fork_store(parent, child, authority=FULL)
         assert self._pending_state(child, stage) == before
 
     @pytest.mark.parametrize("kind", ["store", "corpus"])

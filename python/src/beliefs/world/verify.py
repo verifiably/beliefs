@@ -1045,6 +1045,16 @@ def _unheld_objects(hex_: str, data: bytes | None, file_facts: Mapping[str, tupl
     )
 
 
+def _held_tree_records(
+    view: WellFormedView, state_facts: Callable[[object], tuple[tuple[str, str], ...]]
+) -> tuple[tuple[str, str], ...]:
+    return tuple(
+        (record, hex_)
+        for record, state in sorted(held_states(view).items())
+        if (hex_ := tree_record_hex(record)) is not None and _file_facts(state, state_facts) is not None
+    )
+
+
 def _unheld_tree_findings(
     view: WellFormedView,
     records: Mapping[str, bytes],
@@ -1052,10 +1062,7 @@ def _unheld_tree_findings(
     state_facts: Callable[[object], tuple[tuple[str, str], ...]],
 ) -> tuple[Finding, ...]:
     findings: list[Finding] = []
-    for record, state in sorted(held_states(view).items()):
-        hex_ = tree_record_hex(record)
-        if hex_ is None or _file_facts(state, state_facts) is None:
-            continue
+    for record, hex_ in _held_tree_records(view, state_facts):
         for path in _unheld_objects(hex_, records.get(record), file_facts):
             findings.append(Finding("error", "tree-unheld", record, path, f"{record} could not establish {path}"))
     return tuple(findings)
@@ -1728,7 +1735,12 @@ def _assemble_evaluation_inputs(
     view = seam.inspect_registered(root)
     presented = _presented_identity(config, kind, root)
     disk = seam.capture(root, registered_surface_paths(root, kind))
-    records = capture_records(root, kind)
+    if kind == "store" and isinstance(view, WellFormedView):
+        records = capture_records(
+            root, kind, held_trees=tuple(record for record, _ in _held_tree_records(view, seam.state_facts))
+        )
+    else:
+        records = capture_records(root, kind)
     return view, disk, records, presented
 
 

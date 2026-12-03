@@ -849,9 +849,9 @@ matches that path. Every other unclaimed file or symlink refutes replay.
 For each held-tree record the chain holds at its head, evaluation also checks
 that the addressed tree file is whole and parses, and that every member is a
 regular file at its address with the specified hash and size. The tree bytes
-are captured under the same hold as the disk states, through the record's
-canonical path. Bytes used as ordinary members carry no separate tree
-commitment. Missing or mismatched tree or member evidence yields
+are captured under the same hold as the disk states, using the canonical path
+the chain claims even when the record file is missing. Bytes used as ordinary
+members carry no separate tree commitment. Missing or mismatched tree or member evidence yields
 `tree-unheld` and refutes the store. The finding names the held-tree record
 and the object path.
 
