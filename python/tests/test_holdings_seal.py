@@ -543,15 +543,13 @@ def test_one_set_token_with_two_different_logs_keeps_both(sealing, certified_wor
 
 def _killed_after_two_objects(ctx):
     created: list[str] = []
-    original = ctx.seam.store_create
+    original = ctx.seam.store_ensure_objects
 
-    def interrupted(root, path, content, intent):
-        if len(created) == 2:
-            raise RuntimeError("kill")
-        created.append(path)
-        return original(root, path, content, intent)
+    def interrupted(root, objects):
+        created.extend(original(root, objects[:2]).created)
+        raise RuntimeError("kill")
 
-    return replace(ctx, seam=replace(ctx.seam, store_create=interrupted)), created
+    return replace(ctx, seam=replace(ctx.seam, store_ensure_objects=interrupted)), created
 
 
 def _interrupted_seal(ctx, writer, request):

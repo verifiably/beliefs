@@ -122,59 +122,6 @@ def test_store_move_returns_the_dual_location_result(certified_work):
     )
 
 
-OBJECT_PATH = "objects/sha256/ab/" + "ab" + "c" * 62
-
-
-def test_store_create_writes_a_new_object_and_refuses_an_existing_one(certified_work):
-    root = _store(certified_work)
-    seam = holdings_seam()
-
-    outcome = seam.store_create(root, OBJECT_PATH, b"abc", "f" * 64)
-
-    assert (root / OBJECT_PATH).read_bytes() == b"abc"
-    assert outcome.final_states[-1] == (OBJECT_PATH, FileStateView("sha256:" + sha256(b"abc").hexdigest(), 3))
-    with pytest.raises(ExecutionError) as refused:
-        seam.store_create(root, OBJECT_PATH, b"other", "f" * 64)
-    assert refused.value.applied == 0
-    assert seam.store_refusal(refused.value)
-    assert (root / OBJECT_PATH).read_bytes() == b"abc"
-
-
-def test_store_create_submits_create_only_effects(tmp_path, monkeypatch):
-    root = tmp_path / "store"
-    root.mkdir()
-    captured = []
-
-    def capture(**kwargs):
-        captured.append(kwargs)
-        spec = kwargs["spec"]
-        return SimpleNamespace(
-            txid=TXID, final_states=tuple((row.path, row.state) for row in spec.final_surface), registration="e" * 64
-        )
-
-    monkeypatch.setattr(science_root, "_mapped_submit", capture)
-    holdings_seam().store_create(root, OBJECT_PATH, b"abc", "f" * 64)
-
-    (call,) = captured
-    effects = call["spec"].effects
-    assert [type(effect) for effect in effects] == [
-        CreateDirectory,
-        CreateDirectory,
-        CreateDirectory,
-        CreateFileNoClobber,
-    ]
-    assert not any(isinstance(effect, ReplaceFile) for effect in effects)
-    assert call["spec"].registered_paths == (OBJECT_PATH,)
-
-
-@pytest.mark.parametrize(
-    "path", ["payload.bin", "objects", "objects/other/ab/abc", "objects/sha256", "docs/objects/sha256/ab/abc"]
-)
-def test_store_create_refuses_a_path_outside_objects(tmp_path, path):
-    with pytest.raises(StoreWriteRefused):
-        holdings_seam().store_create(tmp_path, path, b"abc", "f" * 64)
-
-
 @pytest.mark.parametrize(
     "act",
     [
@@ -194,9 +141,12 @@ def test_ordinary_store_primitives_refuse_object_paths(tmp_path, act, path):
 def test_a_read_path_view_carries_the_byte_length(certified_work):
     root = _store(certified_work)
     seam = holdings_seam()
-    seam.store_create(root, OBJECT_PATH, b"abc", "f" * 64)
+    from beliefs.tree import object_path
 
-    assert seam.read_path(root, OBJECT_PATH) == PathObservedView(
+    source = _object_source(b"abc")
+    seam.store_ensure_objects(root, (source,))
+
+    assert seam.read_path(root, object_path(source.digest)) == PathObservedView(
         FileStateView("sha256:" + sha256(b"abc").hexdigest(), byte_len=3)
     )
 
@@ -431,7 +381,7 @@ def _committed_registration(root, outcome, expected_paths: tuple[str, ...]):
     assert [s.committed for s in settlements] == [True]
 
 
-@pytest.mark.parametrize("operation", ["write", "create", "delete", "move"])
+@pytest.mark.parametrize("operation", ["write", "register-tree", "delete", "move"])
 def test_store_outcome_entry_is_the_committed_store_registration(certified_work, operation):
     root = _store(certified_work)
     seam = holdings_seam()
@@ -440,9 +390,11 @@ def test_store_outcome_entry_is_the_committed_store_registration(certified_work,
     if operation == "write":
         outcome = seam.store_write(root, "a/b", b"x", intent)
         expected_paths = ("a/b",)
-    elif operation == "create":
-        outcome = seam.store_create(root, OBJECT_PATH, b"abc", intent)
-        expected_paths = (OBJECT_PATH,)
+    elif operation == "register-tree":
+        tree = "ab" * 32
+        outcome = seam.store_register_tree(root, tree, intent)
+        assert outcome is not None
+        expected_paths = (f"objects/trees/sha256/ab/{tree}",)
     elif operation == "delete":
         outcome = seam.store_delete(root, "source.bin", intent)
         expected_paths = ("source.bin",)
@@ -459,7 +411,6 @@ def test_a_malformed_store_path_is_a_store_write_refusal(certified_work):
     for path in ("", "/abs", "..", "a/"):
         for call in (
             lambda path=path: holdings_seam().store_write(root, path, b"x", "f" * 64),
-            lambda path=path: holdings_seam().store_create(root, path, b"x", "f" * 64),
             lambda path=path: holdings_seam().store_delete(root, path, "f" * 64),
             lambda path=path: holdings_seam().store_move(root, path, "d.bin", "f" * 64),
             lambda path=path: holdings_seam().store_move(root, "s.bin", path, "f" * 64),

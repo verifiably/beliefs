@@ -1356,15 +1356,6 @@ def _store_ensure_objects(root: Path, sources: tuple[ObjectSource, ...]) -> Ensu
     return EnsuredObjectsView(tuple(digests[path] for path in installed))
 
 
-def _store_create(root: Path, path: str, content: bytes, intent: str) -> StoreOutcomeView:
-    """Create one content-addressed object; an existing file is a routine refusal."""
-    root = Path(root)
-    _require_store_path("path", path)
-    if not path.startswith(OBJECTS_PREFIX):
-        raise StoreWriteRefused(path, f"a created object lives under {OBJECTS_PREFIX}")
-    return _create_store_file(root, path, content)
-
-
 def _store_register_tree(root: Path, tree: str, intent: str) -> StoreOutcomeView | None:
     root = Path(root)
     path = tree_record_path(tree)
@@ -1934,7 +1925,6 @@ _HOLDINGS_SEAM = StoreActSeam(
     store_move=_store_move,
     store_genesis=_store_genesis,
     store_refusal=_store_refusal,
-    store_create=_store_create,
     store_ensure_objects=_store_ensure_objects,
     store_register_tree=_store_register_tree,
 )

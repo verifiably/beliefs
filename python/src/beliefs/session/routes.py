@@ -239,14 +239,6 @@ def ledgered_seam(session: WriterSession, invocation: str, inner: StoreActSeam) 
             session._record_store_act(invocation, entry=outcome.entry, intent=intent)
             return outcome
 
-    def store_create(root: Path, path: str, content: bytes, intent: str) -> StoreOutcomeView:
-        if session.run:
-            raise RunSessionRefused("tree-write")
-        with store_registration(root):
-            outcome = inner.store_create(root, path, content, intent)
-            session._record_store_act(invocation, entry=outcome.entry, intent=intent)
-            return outcome
-
     def store_ensure_objects(root: Path, sources: tuple[ObjectSource, ...]) -> EnsuredObjectsView:
         if session.run:
             raise RunSessionRefused("tree-write")
@@ -272,7 +264,6 @@ def ledgered_seam(session: WriterSession, invocation: str, inner: StoreActSeam) 
         store_move=store_move,
         store_genesis=guarded(inner.store_genesis),
         store_refusal=inner.store_refusal,
-        store_create=store_create,
         store_ensure_objects=store_ensure_objects,
         store_register_tree=store_register_tree,
     )

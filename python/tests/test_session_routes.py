@@ -53,6 +53,7 @@ from beliefs.holdings.boundary import ActContext, delete, move, recheck, tree_wr
 from beliefs.holdings.records import StoreLocator, StoreTreeLocator, url_locator
 from beliefs.holdings.seam import (
     AbsentStateView,
+    EnsuredObjectsView,
     FileStateView,
     PathObservedView,
     StoreActSeam,
@@ -605,10 +606,25 @@ class FakeSeam:
         def store_move(_root, source, destination, _intent):
             return self._store("store_move", ((source, AbsentStateView()), (destination, STATE)))
 
-        def store_create(_root, path, content, _intent):
-            outcome = self._store("store_create", ((path, _state_of(content)),))
-            self.created.add(path)
-            return outcome
+        def store_ensure_objects(_root, objects):
+            from beliefs.tree import object_path
+
+            self._touch("store_ensure_objects")
+            self.events.append(("store_ensure_objects",))
+            if self.raises is not None:
+                raise self.raises
+            created = []
+            for obj in objects:
+                path = object_path(obj.digest)
+                if path not in self.created:
+                    self.created.add(path)
+                    created.append(obj.digest)
+            return EnsuredObjectsView(tuple(created))
+
+        def store_register_tree(_root, tree, _intent):
+            from beliefs.tree import tree_record_bytes, tree_record_path
+
+            return self._store("store_register_tree", ((tree_record_path(tree), _state_of(tree_record_bytes(tree))),))
 
         def store_genesis(_root):
             self._touch("store_genesis")
@@ -624,9 +640,8 @@ class FakeSeam:
             store_move,
             store_genesis,
             lambda caught: isinstance(caught, ExecutionError) and caught.applied == 0,
-            store_create,
-            lambda *_: pytest.fail("unexpected object placement"),
-            lambda *_: pytest.fail("unexpected tree registration"),
+            store_ensure_objects,
+            store_register_tree,
         )
 
 
@@ -696,15 +711,15 @@ def test_a_holdings_write_ledgers_an_act_naming_the_observation(tmp_path):
     ]
 
 
-def test_ledgered_seam_guards_store_create(tmp_path):
+def test_ledgered_seam_guards_object_placement(tmp_path):
     seam = FakeSeam(tmp_path / "corpus")
     session, _writer, ctx, _ = _holdings(tmp_path, seam)
-    ctx.seam.store_create(tmp_path / "store", "objects/sha256/aa/aa", b"x", "f" * 64)
-    assert seam.reached == ["corpus_lock", "store_create"]
+    ctx.seam.store_ensure_objects(tmp_path / "store", ())
+    assert seam.reached == ["corpus_lock", "store_ensure_objects"]
     session.close_invocation("A", {"done": []})
     with pytest.raises(SessionProtocolError):
-        ctx.seam.store_create(tmp_path / "store", "objects/sha256/aa/aa", b"x", "f" * 64)
-    assert seam.reached == ["corpus_lock", "store_create"]
+        ctx.seam.store_ensure_objects(tmp_path / "store", ())
+    assert seam.reached == ["corpus_lock", "store_ensure_objects"]
     assert not session._ledger.failed
 
 
@@ -761,13 +776,14 @@ def _two_member_tree(tmp_path: Path):
     return tree, sources, StoreTreeLocator(STORE_ID, tree_digest(tree).split(":", 1)[1])
 
 
-def test_a_tree_write_ledgers_every_create_under_its_one_intent(tmp_path):
+def test_a_tree_write_ledgers_the_tree_registration_under_its_one_intent(tmp_path):
     tree, sources, location = _two_member_tree(tmp_path)
     seam = FakeSeam(tmp_path / "corpus")
     session, _writer, ctx, _ = _holdings(tmp_path, seam)
     tree_write(ctx, location, tree, sources)
     ((intent,),) = (seam.intents,)
-    assert seam.reached.count("store_create") == 3  # two members, then the tree file
+    assert seam.reached.count("store_ensure_objects") == 1
+    assert seam.reached.count("store_register_tree") == 1
     acts = session.invocation_acts("A")
     assert [(act.corpus, act.entry, act.intent, act.record_ids) for act in acts] == [
         *((STORE_ID, entry, intent, ()) for entry in seam.entries),
@@ -775,19 +791,17 @@ def test_a_tree_write_ledgers_every_create_under_its_one_intent(tmp_path):
     ]
 
 
-def test_a_tree_write_create_refusal_fails_the_session_with_ledger_failed(tmp_path):
-    """Under a session the create's routine refusal fails the ledger inside the
-    wrapper, so the boundary's read-again of the object is refused by the failed
-    session: the act raises `SessionLedgerFailed`, never `StoreWriteRefused`."""
+def test_a_tree_write_placement_failure_leaves_the_session_live(tmp_path):
     tree, sources, location = _two_member_tree(tmp_path)
-    seam = FakeSeam(tmp_path / "corpus", raises=ExecutionError("refused", index=None, applied=0))
+    seam = FakeSeam(tmp_path / "corpus", raises=ExecutionError("placement failed", index=None, applied=None))
     session, _writer, ctx, _ = _holdings(tmp_path, seam)
-    with pytest.raises(SessionLedgerFailed):
+    with pytest.raises(ExecutionError, match="placement failed"):
         tree_write(ctx, location, tree, sources)
-    assert seam.reached.count("store_create") == 1  # the first create; nothing after it
-    assert seam.reached[-1] == "store_create"  # the object is never read again
+    assert seam.reached[-1] == "store_ensure_objects"
     assert _ledger_acts(session) == ()
-    assert session._ledger.failed is True
+    assert not session._ledger.failed
+    session.close_invocation("A", {"done": []})
+    session.close()
 
 
 def test_an_engine_refusal_fails_the_ledger(tmp_path):
@@ -859,7 +873,7 @@ def test_a_store_act_holds_the_store_roots_operation_lock_through_its_line(tmp_p
     elif operation == "tree-write":
         tree, sources, location = _two_member_tree(tmp_path)
         tree_write(ctx, location, tree, sources)
-        expected_store_calls = [("store_create",), ("store_create",), ("store_create",)]
+        expected_store_calls = [("store_ensure_objects",), ("store_register_tree",)]
         expected_observer_locks_before = 1
     else:
         move(ctx, StoreLocator(STORE_ID, "p.bin"), StoreLocator(STORE_ID, "q.bin"))
@@ -870,12 +884,11 @@ def test_a_store_act_holds_the_store_roots_operation_lock_through_its_line(tmp_p
     store_enters = [i for i, e in enumerate(seam.events) if e == ("corpus_lock-enter", store, True)]
     assert len(store_enters) == len(expected_store_calls)
     for idx, expected_call in zip(store_enters, expected_store_calls, strict=True):
-        assert seam.events[idx : idx + 4] == [
-            ("corpus_lock-enter", store, True),  # the session lock is already held
-            expected_call,
-            ("append", "act", STORE_ID, True),
-            ("corpus_lock-exit", store),
-        ]
+        expected = [("corpus_lock-enter", store, True), expected_call]
+        if expected_call != ("store_ensure_objects",):
+            expected.append(("append", "act", STORE_ID, True))
+        expected.append(("corpus_lock-exit", store))
+        assert seam.events[idx : idx + len(expected)] == expected
     # The observer root's lock was taken and released before the store calls: one
     # operation lock at a time.
     before = seam.events[: store_enters[0]]
@@ -1022,7 +1035,7 @@ def test_seal_route_ledgers_its_acts(certified_work, tmp_path):
     corpus_acts = [act for act in acts if act.corpus == session.corpus_id]
     store_acts = [act for act in acts if act.corpus == scoped.store_id]
     assert len(corpus_acts) == 3  # the log write's publication, the tree write's publication, the closing transaction
-    assert len(store_acts) == 5  # the log write, then three member objects and the tree file
+    assert len(store_acts) == 2  # the log write and the held-tree registration
     assert len(acts) == len(corpus_acts) + len(store_acts)
     assert {pair[1] for act in acts for pair in act.record_ids} >= {outcome.report_ref, outcome.dataset.id}
 
@@ -1042,24 +1055,22 @@ _STOPPED_SEAL_CHILD = textwrap.dedent(
     from profiles import BASE
     from test_holdings_seal import MEMBERS, fetched_log, request_for
 
-    from beliefs.holdings import boundary
+    from dataclasses import replace
+
+    from beliefs import root as kernel
     from beliefs.permit import RequiredCapabilities
     from beliefs.session import open_attended_session
     from beliefs.world.registry import WorldConfig
 
-    placed = 0
-    place = boundary._place_object
+    seam = kernel.holdings_seam()
 
 
-    def stopping(*args):
-        global placed
-        if placed == 2:
-            os.kill(os.getpid(), signal.SIGKILL)
-        placed += 1
-        return place(*args)
+    def stopping(root, objects):
+        seam.store_ensure_objects(root, objects[:2])
+        os.kill(os.getpid(), signal.SIGKILL)
 
 
-    boundary._place_object = stopping
+    kernel._HOLDINGS_SEAM = replace(seam, store_ensure_objects=stopping)
     config = WorldConfig(work / "world", "a" * 32, (work / "corpus",))
     session = open_attended_session(
         config, work / "ops", write_root=work / "corpus", profile=BASE, store_root=work / "store"
@@ -1135,7 +1146,7 @@ def test_a_killed_attended_seal_is_resealed_from_a_new_session(certified_work):
         {"finding": "found", "digest": location.digest()}
     ]
     store_acts = [act for act in open_ledger_reader(ops, session.session_id).acts() if act.corpus == scoped.store_id]
-    assert len(store_acts) == 3  # the log again, the absent member and the tree file; the two placed objects are reused
+    assert len(store_acts) == 2  # the log again and the held-tree registration
     stopped = open_ledger_reader(ops, unclosed.ref)
     assert not stopped.closed and list(stopped.open_invocations) == ["A"]
     again = open_attended_session(config, ops, write_root=corpus_root, profile=BASE, store_root=store_root)
@@ -1629,7 +1640,7 @@ def test_ledgered_ensure_locks_the_store_and_writes_no_act(tmp_path, monkeypatch
     from io import BytesIO
 
     from beliefs.errors import BuildContended
-    from beliefs.holdings.seam import EnsuredObjectsView, ObjectSource
+    from beliefs.holdings.seam import ObjectSource
 
     fake = FakeSeam(tmp_path / "corpus")
     root = tmp_path / "store"

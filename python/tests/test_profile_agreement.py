@@ -262,7 +262,6 @@ def holdings_context(tmp_path):
         store_genesis=lambda _: b'{"domain":"science.store-root.v1","store_id":"11111111111111111111111111111111"}',
         # This fake never raises `ExecutionError`, so the predicate is never reached.
         store_refusal=lambda _caught: False,
-        store_create=lambda *_: StoreOutcomeView("unused", (), "e" * 64),
         store_ensure_objects=lambda *_: pytest.fail("unexpected object placement"),
         store_register_tree=lambda *_: pytest.fail("unexpected tree registration"),
     )

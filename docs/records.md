@@ -805,38 +805,40 @@ optional `expected`. Holdings acts alone mint observations.
 
 A tree dataset is held as a tree file plus its member objects. The store keeps each
 object at `objects/sha256/<hh>/<hex>`, where `<hex>` is the object's digest and `<hh>`
-its first two characters. The `objects/` directory is closed to ordinary acts: a
-store locator refuses `objects` and every path under it. The store's ordinary write,
-delete and move primitives refuse those paths again, and objects are created only by
-a create-only primitive that refuses any path outside `objects/sha256/`; an existing
-object is a routine refusal.
+its first two characters. The `objects/` directory is closed to ordinary store
+locators and to the ordinary write, delete and move primitives.
 
-The `tree-write` act writes a tree into a store. It announces a `tree-write` intent, then
-for each member in tree order (and last for the tree file) reads the object's path.
-An absent object is created from the member's source bytes, which must match the member's
-digest and size; a present object is reused only when its digest and size are exactly the
-tree's. Any other bytes, size or kind refuse the act, as does a read the engine does not
-observe (the object could not be read), and so does a routine refusal of the
-create whose object, read again, does not match exactly: a refusal alone never proves the
-object exists. Under a writer session the object is not read again: the refused create
-has already ended the session, and the act raises `SessionLedgerFailed`
-([writes.md](writes.md#failure)). The act holds one member's bytes at a time, leaves
-only whole objects when interrupted (with its intent unmatched), and on success
-publishes one `found` observation of the tree's digest.
+A `tree-write` first refuses a tree that declares two sizes for one digest. It then
+announces a `tree-write` intent, binds the store, and ensures the objects in one
+engine call under one writable lease. It supplies each distinct member in tree
+order and the tree file last. Present objects are read and reused only when a
+single-link regular file has the declared digest and size. The engine streams
+missing objects from their sources, verifies the digest and size, installs them
+without overwriting, and reads them back. It flushes each verified file and the
+directory entries that lead to it before continuing. A refusal or interruption
+can leave whole objects and an unfinished intent.
 
-Under a writer session every store transaction a holdings act commits (a write,
-delete or move, and each object a tree-write creates) is recorded in the session's
-ledger as an `act` line whose `corpus` is the store id, the id of the chain the
-registration is on, and whose `intent` is the act's intent on the corpus chain. A
-store failure that may have registered ends the session; see
-[writes.md](writes.md#writer-sessions).
+Once the objects are durable, the store registers its commitment to the tree at
+`objects/trees/sha256/<hh>/<hex>`, keyed by the tree's digest. The file holds one
+line, `sha256-tree:<hex>`. If both chain and disk lack the record, the store creates
+and registers it in one transaction. If both hold its registered state, including
+permission mode, it reuses the record. A disagreement refuses the act. It then
+publishes one attributed `found` observation. A reseal verifies and flushes the
+objects again, including the tree file, before it uses the record.
+
+A writer session records the held-tree registration on the store chain as one
+`act` line. Placing or reusing objects adds no chain entry or ledger line.
+An error during placement can leave earlier objects intact and the session live.
+A failure of the registration that may have added a chain entry ends the session.
+See [writes.md](writes.md#writer-sessions).
 
 The re-check of a store-tree location is a `re-check` act that reads the tree file and
 then each member object. An unreadable read is an inconclusive attempt that mints nothing.
 A missing tree file, or one with other bytes or that does not parse, is an `absent`
 observation counting one missing or one mismatched object; otherwise each missing member
 counts as missing, and each member with other bytes, another size or a non-regular kind
-counts as mismatched. The tree is `found` only when none is missing or mismatched.
+counts as mismatched. The tree is `found` only when none is missing or mismatched. Re-check observes the
+bytes independently of the held-tree record and makes no store commitment.
 
 ### Acquisition logs
 

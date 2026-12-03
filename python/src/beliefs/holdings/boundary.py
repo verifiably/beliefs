@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import secrets
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 
 from nodes.core.errors import ExecutionError
@@ -32,6 +33,7 @@ from beliefs.holdings.seam import (
     AbsentStateView,
     FileStateView,
     NonRegularStateView,
+    ObjectSource,
     PathObservedView,
     PathReadView,
     PathStateView,
@@ -360,53 +362,6 @@ def move(
     )
 
 
-def _require_object(location: StoreTreeLocator, path: str, digest: str, size: int, state: object) -> None:
-    """The object at `path` is a regular file of exactly this digest and size, or the act refuses."""
-    if not isinstance(state, FileStateView) or state.content_hash != digest or state.byte_len != size:
-        raise StoreWriteRefused(location.canonical(), f"{path} does not hold the declared object")
-
-
-def _place_object(
-    ctx: ActContext,
-    location: StoreTreeLocator,
-    digest: str,
-    size: int,
-    read_content: Callable[[], bytes],
-    intent: str,
-) -> None:
-    """Make `objects/sha256/..` hold `digest`: reuse a matching object, create an absent one.
-
-    `read_content` is called only when the object is absent, so a reused object
-    never loads its bytes. A routine refusal from the create proves nothing (a
-    concurrent create or a directory at the path refuses alike), so the object is
-    read again and counts only when it matches."""
-    ctx.authority.require("holdings", ("holdings-observation",))
-    path = object_path(digest)
-    view = ctx.seam.read_path(ctx.store_root, path)
-    if not isinstance(view, PathObservedView):
-        raise StoreWriteRefused(location.canonical(), f"{path} could not be read: {view.detail}")
-    if not isinstance(view.state, AbsentStateView):
-        _require_object(location, path, digest, size, view.state)
-        return
-    content = read_content()
-    if f"sha256:{sha256(content).hexdigest()}" != digest or len(content) != size:
-        raise MalformedRecord(f"the bytes for {path} do not match their declared digest and size")
-    try:
-        outcome = ctx.seam.store_create(ctx.store_root, path, content, intent)
-    except ExecutionError as caught:
-        if not ctx.seam.store_refusal(caught):
-            raise
-        again = ctx.seam.read_path(ctx.store_root, path)
-        if not isinstance(again, PathObservedView):
-            raise StoreWriteRefused(location.canonical(), str(caught)) from caught
-        try:
-            _require_object(location, path, digest, size, again.state)
-        except StoreWriteRefused as refused:
-            raise StoreWriteRefused(location.canonical(), str(caught)) from refused
-        return
-    _require_object(location, path, digest, size, _final(outcome, path))
-
-
 def tree_write(
     ctx: ActContext,
     location: StoreTreeLocator,
@@ -415,22 +370,27 @@ def tree_write(
     *,
     standing: tuple[HoldingsObservation, ...] = (),
 ) -> PublishedObservation:
-    """Write a tree into the store: every member object, then the tree file, then one `found`.
-
-    Holds one member's bytes in memory at a time. A failure part-way leaves whole
-    objects (each is created whole or not at all) and an unmatched intent."""
+    """Ensure the tree's objects, register the held tree and publish one found."""
     ctx.authority.require("holdings", ("holdings-observation",))
     if location.digest() != tree_digest(tree):
         raise MalformedRecord("the store-tree location does not name this tree")
     if set(members) != {member.path for member in tree.members}:
         raise MalformedRecord("the member sources must be exactly the tree's paths")
+    objects: dict[str, ObjectSource] = {}
+    for member in tree.members:
+        previous = objects.get(member.digest)
+        if previous is not None:
+            if previous.size != member.size:
+                raise MalformedRecord(f"tree members declare two sizes for {member.digest}")
+            continue
+        source = members[member.path]
+        objects[member.digest] = ObjectSource(member.digest, member.size, lambda source=source: source.open("rb"))
     token, intent = _append(ctx, location, "tree-write")
     _bind(ctx, location)
-    for member in tree.members:
-        source = members[member.path]
-        _place_object(ctx, location, member.digest, member.size, source.read_bytes, intent)
     file_bytes = tree_file_bytes(tree)
-    _place_object(ctx, location, f"sha256:{location.tree}", len(file_bytes), lambda: file_bytes, intent)
+    tree_object = ObjectSource(f"sha256:{location.tree}", len(file_bytes), lambda: BytesIO(file_bytes))
+    ctx.seam.store_ensure_objects(ctx.store_root, (*objects.values(), tree_object))
+    ctx.seam.store_register_tree(ctx.store_root, location.tree, intent)
     return _publish(ctx, location, Found(location.digest()), token, intent, standing, expected=location.digest())
 
 

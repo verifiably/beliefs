@@ -94,7 +94,6 @@ class ScriptedStore:
             lambda _caught: False,
             unused,
             unused,
-            unused,
         )
 
 

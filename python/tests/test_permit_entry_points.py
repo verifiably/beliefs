@@ -501,17 +501,6 @@ def _holdings(act: str):
                 observed_at="2026-09-05T00:00:00Z",
             )
             return boundary._publish_record(ctx, record, _STATE[work]["intent"])
-        if act == "_place_object":
-            from beliefs.holdings.records import StoreTreeLocator
-
-            return boundary._place_object(
-                ctx,
-                StoreTreeLocator(store_id, "1" * 64),
-                "sha256:" + sha256(b"held").hexdigest(),
-                4,
-                lambda: b"held",
-                "f" * 64,
-            )
         if act == "_append":
             return boundary._append(ctx, StoreLocator(store_id, "held.bin"), "write")
         return boundary._publish(
@@ -1060,15 +1049,6 @@ CASES = (
         True,
         _prepare_holdings(),
         _holdings("tree-recheck"),
-        _holdings_probe,
-    ),
-    Case(
-        "holdings/boundary.py:_place_object",
-        "holdings",
-        ("holdings-observation",),
-        True,
-        _prepare_holdings(),
-        _holdings("_place_object"),
         _holdings_probe,
     ),
     Case(

@@ -21,7 +21,6 @@ PRIMITIVE_ATTRIBUTES = frozenset(
         "store_write",
         "store_delete",
         "store_move",
-        "store_create",
         "store_ensure_objects",
         "store_register_tree",
     }
@@ -55,7 +54,6 @@ PRIMITIVE_IMPLEMENTATIONS = frozenset(
         "root.py:_store_write",
         "root.py:_store_delete",
         "root.py:_store_move",
-        "root.py:_store_create",
         "root.py:_store_ensure_objects",
         "root.py:_store_register_tree",
         "root.py:_fork_resume",
@@ -66,7 +64,6 @@ PRIMITIVE_IMPLEMENTATIONS = frozenset(
         "session/routes.py:ledgered_seam.store_write",
         "session/routes.py:ledgered_seam.store_delete",
         "session/routes.py:ledgered_seam.store_move",
-        "session/routes.py:ledgered_seam.store_create",
         "session/routes.py:ledgered_seam.store_ensure_objects",
         "session/routes.py:ledgered_seam.store_register_tree",
     }
@@ -103,7 +100,6 @@ WRITE_ENTRY_POINTS: dict[str, str] = {
     "holdings/boundary.py:delete": "holdings",
     "holdings/boundary.py:move": "holdings",
     "holdings/boundary.py:tree_write": "holdings",
-    "holdings/boundary.py:_place_object": "holdings",
     "holdings/boundary.py:recheck_tree": "holdings",
     "world/registry.py:World._terminal": "registry",
     "world/registry.py:_locked_admit": "registry",

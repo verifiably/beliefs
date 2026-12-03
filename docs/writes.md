@@ -240,9 +240,10 @@ The `science` layer writes through a session:
    `session-open`) and is recorded there. The ceiling must be admissible: never
    ungoverned, and naming only the `corpus-write`, `run` and `holdings` families;
    otherwise `SessionRefused` is raised before any claim or session directory exists.
-   A run session refuses tree writes: `seal_acquisition` and a store `tree-write`
-   create raise `RunSessionRefused("tree-write")` before any intent or ledger line,
-   and the session stays live.
+   A run session refuses `seal_acquisition` before any intent or ledger line.
+   The tree object placement and held-tree registration routes also refuse a
+   direct call in that session. Each raises `RunSessionRefused("tree-write")`
+   and leaves the session live.
 2. `claim_invocation(id, command, input_digest)` writes `invocation-open` for a new
    id and returns `ClaimFresh`. For an id it has seen, it returns `ClaimDone` (with
    the recorded outcome), `ClaimOpen` or `ClaimMismatch`, and writes nothing.
@@ -254,8 +255,9 @@ The `science` layer writes through a session:
    write as the transaction that fulfils that intent, and writes an `act` line that
    names the intent, the [registration](glossary.md#registration) and the records
    written. A holdings act through the session (`holdings_context`) also writes one
-   `act` line for every store transaction it commits: a `write`, `delete` or `move`,
-   and each object a `tree-write` creates (the tree file included).
+   `act` line for every store transaction it commits. This includes the first
+   held-tree registration and each ordinary `write`, `delete` or `move`. Ensuring
+   objects and reusing an existing held-tree record add no store act line.
 5. `close_invocation(id, outcome)` writes `invocation-close`, and `close()` writes
    `session-close` and releases the session's chain claims.
 
@@ -433,11 +435,11 @@ An `act` line carries `invocation`, `corpus`, `entry`, `intent` and `records`.
 and the store id (the store genesis's `store_id`) for a store transaction. For a
 store transaction, `entry` is the store registration's digest as the engine
 returned it, `intent` is the holdings act's intent on the corpus chain (for a move,
-the move-source intent; for a tree-write, its one intent on every create), and
+the move-source intent, and for a held-tree registration, the tree-write intent).
 `records` is empty. The session holds its lock, then the store root's operation
-lock, across the store call and its `act` line; holdings takes the corpus root's
-operation lock only around an intent append or a publication, so a writer holds one
-operation lock at a time.
+lock, across object placement and across each store transaction and its `act` line.
+Holdings takes the corpus root's operation lock around an intent append or a
+publication, so a writer holds one operation lock at a time.
 
 **Reading entries after a tip.** `beliefs.after.read_after(root, *, genesis,
 after, through=None)` answers what a chain recorded since a tip a caller saw (a
@@ -531,8 +533,9 @@ runs these steps:
    the sha256 hex of the file's own bytes, with no set or tree component, so different
    bytes never share a path, no seal replaces bytes an earlier report binds, and sealing
    the same bytes again writes the same bytes to the same path.
-5. Write the tree with the `tree-write` act
-   ([records.md](records.md#datasets-sources-and-holdings)).
+5. Write the tree with the `tree-write` act. One call verifies and flushes its
+   member objects and tree file. The first successful write registers its
+   held-tree record ([records.md](records.md#datasets-sources-and-holdings)).
 6. Close in one transaction, under `acquire`'s lock order. It mints the dataset, unless
    its address is already held, with `empirical-observation` set to
    `{locator, attested_by: actor, retrieval: <report id>}`, and the act report. The
@@ -584,11 +587,11 @@ and `ledger-torn-tail`. The repair is the one above, made from a new session: re
 once, claim a new invocation, and seal the same set with that reduction's `standing` and
 `unsettled`. The stopped seal's intents stay unfinished; the new seal appends its own.
 
-The tree write reads every member object through the engine, which hashes each one
-present, and commits one store transaction for each absent object. A repair therefore
-costs a whole seal less the creates the stopped seal completed. The re-check of a tree
-whose tree file was never written is one read; with the tree file present it reads every
-member.
+A repair seals the tree under a new intent. One call reads and flushes every
+distinct object again, including the tree file, and installs only the missing ones.
+The held-tree record is registered on first completion and reused on later seals
+when chain and disk agree. Re-check reads the tree file first and reads every member
+when the tree file is present.
 
 ### Series authoring and execution
 
@@ -722,26 +725,20 @@ before reading anything. An interrupted operation reads as `unfinished` from its
 intent. An interrupted publish resumes with `resume_publish(event_token=...)`
 under the same actor, and `pending_publishes` lists the unfinished ones.
 
-**Sessions.** A failed ledger append makes the session terminal
-(`SessionLedgerFailed`). So does a store call through a session that raises
-anything other than `StoreWriteRefused` before submission (a malformed path, an
-`objects/` path, a create outside `objects/sha256/`, or a `write` whose store
-root does not grant writability), which is refused before anything reaches the
-engine and leaves the session live. The engine registers a
-store transaction before it applies its effects, and an effect that meets drift
-rolls back, settles the registration as not committed and raises a routine refusal.
-A refusal therefore does not prove that nothing registered, and no `act` line can
-describe a rolled-back registration, so the ledger is marked failed before the
-exception propagates. What the act then raises depends on the act: `write` still
-reports a routine engine refusal as `StoreWriteRefused`, after the ledger has
-failed; `delete` and `move` raise the engine's error itself; a `tree-write` raises
-`SessionLedgerFailed`, because the failed session refuses the read of the object
-that follows a refused create, so its read-again tolerance applies only outside a
-session. The failed ledger cannot close its invocation or the session.
-This ends attended sessions too, on any such failure: an engine refusal caused by a
-write outside the session, and also a missing source for a `delete` or `move`,
-which fails before anything is submitted. A write from an invocation that is not
-the current one raises `SessionProtocolError`. When a session opens, `reconcile_sessions` compares
+**Sessions.** A failed ledger append or a store transaction whose failure may
+have registered an entry makes the session terminal (`SessionLedgerFailed`).
+A transaction registers before applying effects. An effect-time refusal can
+roll back that registration, so the ledger marks the session failed before
+propagating an error that may have registered. `write` still maps certain
+engine refusals to `StoreWriteRefused` after that failure mark. `delete` and
+`move` propagate their error. A held-tree registration refusal raised before
+submitting a transaction leaves the session live. An error from its transaction
+makes the ledger fail. Object placement creates no chain entry, so its
+exceptions propagate with the session live.
+
+A failed ledger cannot close its invocation or session. These rules apply to
+attended sessions as well. A write from an invocation that is no longer current
+raises `SessionProtocolError`. When a session opens, `reconcile_sessions` compares
 every other session's ledger with the chains. It reports findings such as
 `session-unclosed`, `session-intent-unclaimed` and `session-act-unverified`.
 `reconcile_sessions` reads every configured corpus root's chain and, given

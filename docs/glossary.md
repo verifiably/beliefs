@@ -155,6 +155,10 @@ the beliefs documents use, each linking the document that specifies or explains 
   digest it declares; heldness is derived when read, never stored. A record is held
   by a corpus when that corpus contains it.
   ([records](records.md#datasets-sources-and-holdings))
+- <a id="held-tree-record"></a>**Held-tree record** — A registered file at
+  `objects/trees/sha256/<hh>/<hex>` recording that a store completed the tree
+  named by `<hex>`.
+  ([records](records.md#datasets-sources-and-holdings))
 - <a id="holdings-observation"></a>**Holdings observation** — A record of what one
   look at one location found: a digest, or absence.
   ([records](records.md#datasets-sources-and-holdings))
@@ -279,8 +283,9 @@ the beliefs documents use, each linking the document that specifies or explains 
 - <a id="standing"></a>**Standing** — Whether a record is active, computed from the
   retractions that target it. ([guide](guide.md#worlds-identity-and-change))
 - <a id="store-object"></a>**Store object** — A file a store keeps under its own
-  digest at `objects/sha256/<hh>/<hex>`, created only by a create-only write; a
-  tree's members and its tree file are store objects.
+  digest at `objects/sha256/<hh>/<hex>`. The tree-write act verifies and
+  durably places these files without overwriting. A tree's members and tree file
+  are store objects.
   ([records](records.md#datasets-sources-and-holdings))
 - <a id="supersession"></a>**Supersession** — A `supersedes` link from a new record to
   the same-kind record it replaces. ([records](records.md#relations))

@@ -647,11 +647,11 @@ def test_a_mixed_store_move_refuses_before_mutating(certified_work):
     assert not (ctx.observer_root / "holdings-observation").exists()
 
 
-HASHING_HELPERS = {"_place_object", "_held_tree"}
+HASHING_HELPERS = {"_held_tree"}
 
 
 def test_boundary_never_hashes_payloads_it_did_not_observe():
-    # Store acts publish the engine's final row; only the two tree helpers hash, and only bytes they read themselves.
+    # Store acts publish the engine's final row; only the tree-file re-check hashes the bytes it reads.
     tree = ast.parse((Path(__file__).parents[1] / "src/beliefs/holdings/boundary.py").read_text())
     hashing = {
         function.name
@@ -866,13 +866,14 @@ def _locator(store_id, tree) -> StoreTreeLocator:
 
 def _counting(ctx):
     created = []
-    original = ctx.seam.store_create
+    original = ctx.seam.store_ensure_objects
 
-    def counting(root, path, content, intent):
-        created.append(path)
-        return original(root, path, content, intent)
+    def counting(root, objects):
+        outcome = original(root, objects)
+        created.extend(object_path(digest) for digest in outcome.created)
+        return outcome
 
-    return replace(ctx, seam=replace(ctx.seam, store_create=counting)), created
+    return replace(ctx, seam=replace(ctx.seam, store_ensure_objects=counting)), created
 
 
 def test_tree_write_creates_every_object_and_one_observation(certified_work, tmp_path):
@@ -913,7 +914,7 @@ def test_tree_write_refuses_an_object_with_other_bytes(certified_work, tmp_path)
     with pytest.raises(StoreWriteRefused) as caught:
         tree_write(ctx, _locator(store_id, tree), tree, sources)
 
-    assert caught.value.location == _locator(store_id, tree).canonical()
+    assert caught.value.location == object_path(_digest(b"beta"))
     assert not _observation_files(ctx)
     assert _unmatched_intents(ctx) == intents_before + 1
 
@@ -929,25 +930,22 @@ def test_a_directory_at_an_object_path_refuses_and_mints_nothing(certified_work,
     assert not _observation_files(ctx)
 
 
-def test_a_routine_create_refusal_counts_only_when_the_object_matches(certified_work, tmp_path):
+def test_tree_write_passes_an_object_placement_refusal_through(certified_work, tmp_path):
     ctx, store_id = context(certified_work)
     tree, sources = _tree_of(tmp_path, {"a.txt": b"alpha"})
-    path = object_path(_digest(b"alpha"))
+    refusal = StoreWriteRefused(object_path(tree.members[0].digest), "existing-mismatch")
 
-    def refusing(root, rel, content, intent):
-        if rel == path:
-            (ctx.store_root / rel).parent.mkdir(parents=True, exist_ok=True)
-            (ctx.store_root / rel).write_bytes(b"damaged")  # another writer's bytes arrive first
-        raise ExecutionError("refused", index=None, applied=0) from ProjectApprovalRefused("exists")
+    def refusing(_root, _objects):
+        raise refusal
 
-    with pytest.raises(StoreWriteRefused):
+    with pytest.raises(StoreWriteRefused) as caught:
         tree_write(
-            replace(ctx, seam=replace(ctx.seam, store_create=refusing)),
+            replace(ctx, seam=replace(ctx.seam, store_ensure_objects=refusing)),
             _locator(store_id, tree),
             tree,
             sources,
         )
-    assert not _observation_files(ctx)
+    assert caught.value is refusal and not _observation_files(ctx)
 
 
 def test_a_reused_object_refuses_a_wrong_declared_size(certified_work, tmp_path):
@@ -1046,27 +1044,33 @@ def test_recheck_tree_supersedes_its_standing_heads(certified_work, tmp_path):
     assert third.record.supersedes == (second.record.identity(),)
 
 
-def test_an_interrupted_tree_write_leaves_whole_objects_and_an_unmatched_intent(certified_work, tmp_path):
+@pytest.mark.parametrize("cut", ["during-ensure", "before-registration"])
+def test_an_interrupted_tree_write_leaves_whole_objects_and_an_unmatched_intent(certified_work, tmp_path, cut):
     ctx, store_id = context(certified_work)
     tree, sources = _tree_of(tmp_path, {"a.txt": b"alpha", "b.txt": b"beta", "c.txt": b"gamma"})
-    calls = []
-    original = ctx.seam.store_create
+    location = _locator(store_id, tree)
 
-    def interrupted(root, path, content, intent):
-        if len(calls) == 2:
-            raise RuntimeError("kill")
-        calls.append(path)
-        return original(root, path, content, intent)
+    def interrupted(root, objects):
+        ctx.seam.store_ensure_objects(root, objects[:2])
+        raise RuntimeError("kill")
 
+    def before_registration(_root, _tree, _intent):
+        raise RuntimeError("kill")
+
+    if cut == "during-ensure":
+        seam = replace(ctx.seam, store_ensure_objects=interrupted)
+        expected = {member.digest for member in tree.members[:2]}
+    else:
+        seam = replace(ctx.seam, store_register_tree=before_registration)
+        expected = {member.digest for member in tree.members} | {f"sha256:{location.tree}"}
+    before = science_root._inspect_registered(ctx.store_root)
     with pytest.raises(RuntimeError, match="kill"):
-        tree_write(
-            replace(ctx, seam=replace(ctx.seam, store_create=interrupted)), _locator(store_id, tree), tree, sources
-        )
+        tree_write(replace(ctx, seam=seam), location, tree, sources)
 
-    assert len(calls) == 2
-    for path in calls:
-        digest = f"sha256:{path.rsplit('/', 1)[1]}"
-        assert _digest((ctx.store_root / path).read_bytes()) == digest
+    files = [path for path in (ctx.store_root / "objects").rglob("*") if path.is_file()]
+    assert {_digest(path.read_bytes()) for path in files} == expected
+    assert len(files) == len(expected)
+    assert science_root._inspect_registered(ctx.store_root) == before
     assert not _observation_files(ctx)
     assert _unmatched_intents(ctx) == 1
 
@@ -1085,3 +1089,156 @@ def test_write_delete_and_move_refuse_a_non_store_locator_before_any_intent(cert
                 call()
     assert _unmatched_intents(ctx) == 0
     assert not _observation_files(ctx)
+
+
+def test_one_digest_at_two_sizes_is_refused_before_any_intent(certified_work, tmp_path):
+    ctx, store_id = context(certified_work)
+    tree, sources = _tree_of(tmp_path, {"a": b"same", "b": b"same"}, sizes={"b": 5})
+    with pytest.raises(MalformedRecord, match="two sizes"):
+        tree_write(ctx, _locator(store_id, tree), tree, sources)
+    assert _unmatched_intents(ctx) == 0
+    assert not _observation_files(ctx)
+    assert not (ctx.store_root / "objects").exists()
+
+
+@pytest.mark.parametrize("contents", [{"a": b"same", "b": b"same"}, {"empty": b""}], ids=["duplicate", "empty"])
+def test_tree_write_ensures_distinct_members_then_tree_registers_and_publishes(certified_work, tmp_path, contents):
+    ctx, store_id = context(certified_work)
+    tree, sources = _tree_of(tmp_path, contents)
+    location = _locator(store_id, tree)
+    events = []
+    seam = ctx.seam
+
+    def ensure(root, objects):
+        events.append(("ensure", tuple(obj.digest for obj in objects)))
+        return seam.store_ensure_objects(root, objects)
+
+    def register(root, name, intent):
+        events.append(("register", name))
+        return seam.store_register_tree(root, name, intent)
+
+    def publish(root, plan, intent):
+        events.append(("publish",))
+        return seam.publish_fulfilling(root, plan, intent)
+
+    traced = replace(
+        ctx, seam=replace(seam, store_ensure_objects=ensure, store_register_tree=register, publish_fulfilling=publish)
+    )
+    result = tree_write(traced, location, tree, sources)
+    assert events == [
+        ("ensure", (tree.members[0].digest, f"sha256:{location.tree}")),
+        ("register", location.tree),
+        ("publish",),
+    ]
+    assert result.record.outcome == Found(location.digest())
+    assert (ctx.store_root / object_path(tree.members[0].digest)).read_bytes() == next(iter(contents.values()))
+
+
+def test_a_reseal_verifies_every_object_again_and_registers_nothing_new(certified_work, tmp_path):
+    ctx, store_id = context(certified_work)
+    tree, sources = _tree_of(tmp_path, {"a": b"alpha", "b": b"beta"})
+    location = _locator(store_id, tree)
+    tree_write(ctx, location, tree, sources)
+    before = science_root._inspect_registered(ctx.store_root)
+    calls = []
+
+    def ensure(root, objects):
+        calls.append(tuple(obj.digest for obj in objects))
+        view = ctx.seam.store_ensure_objects(root, objects)
+        assert view.created == ()
+        return view
+
+    traced = replace(ctx, seam=replace(ctx.seam, store_ensure_objects=ensure))
+    tree_write(traced, location, tree, sources)
+    assert calls == [tuple(member.digest for member in tree.members) + (f"sha256:{location.tree}",)]
+    assert science_root._inspect_registered(ctx.store_root) == before
+    assert len(_observation_files(ctx)) == 2
+
+
+def test_tree_write_refuses_on_a_read_only_store_and_recheck_still_finds(certified_work, tmp_path):
+    ctx, store_id = context(certified_work)
+    tree, sources = _tree_of(tmp_path, {"a": b"alpha"})
+    location = _locator(store_id, tree)
+    tree_write(ctx, location, tree, sources)
+    replica = certified_work / "replica"
+    replicate_root(ctx.store_root, replica, authority=FULL)
+    science_root._grant_read_serviceability_callback(
+        science_root._PRODUCTION_BACKEND,
+        str(replica),
+        str(science_root.metadata_root_for(replica)),
+        science_root.PRODUCTION_STORAGE,
+    )
+    assert read_lifecycle_state(replica) is LifecycleState.READ_ONLY_SERVICEABLE
+    replicated = replace(ctx, store_root=replica)
+    before = tuple(sorted(path.relative_to(replica) for path in replica.rglob("*")))
+    with pytest.raises(StoreWriteRefused, match="does not grant writability"):
+        tree_write(replicated, location, tree, sources)
+    assert tuple(sorted(path.relative_to(replica) for path in replica.rglob("*"))) == before
+    found = recheck_tree(replicated, location)
+    assert isinstance(found, PublishedObservation) and found.record.outcome == Found(location.digest())
+
+
+def test_a_regular_file_at_an_object_bucket_refuses(certified_work, tmp_path):
+    ctx, store_id = context(certified_work)
+    tree, sources = _tree_of(tmp_path, {"a": b"alpha"})
+    bucket = (ctx.store_root / object_path(tree.members[0].digest)).parent
+    bucket.parent.mkdir(parents=True)
+    bucket.write_bytes(b"occupied")
+    with pytest.raises(StoreWriteRefused):
+        tree_write(ctx, _locator(store_id, tree), tree, sources)
+    assert bucket.read_bytes() == b"occupied"
+    assert not _observation_files(ctx)
+
+
+def test_a_tree_file_already_present_as_another_trees_member_still_registers(certified_work, tmp_path):
+    from beliefs.tree import tree_record_path
+
+    ctx, store_id = context(certified_work)
+    inner, inner_sources = _tree_of(tmp_path / "inner", {"a": b"content"})
+    outer, outer_sources = _tree_of(tmp_path / "outer", {"tree": tree_file_bytes(inner)})
+    tree_write(ctx, _locator(store_id, outer), outer, outer_sources)
+    location = _locator(store_id, inner)
+    record = ctx.store_root / tree_record_path(location.tree)
+    assert not record.exists()
+    tree_write(ctx, location, inner, inner_sources)
+    assert record.read_bytes() == f"{location.digest()}\n".encode("ascii")
+
+
+@pytest.mark.parametrize("disagreement", ["unclaimed", "missing"])
+def test_a_reseal_refuses_when_the_record_and_chain_disagree(certified_work, tmp_path, disagreement):
+    from beliefs.tree import tree_record_bytes, tree_record_path
+
+    ctx, store_id = context(certified_work)
+    tree, sources = _tree_of(tmp_path, {"a": b"alpha"})
+    location = _locator(store_id, tree)
+    record = ctx.store_root / tree_record_path(location.tree)
+    if disagreement == "unclaimed":
+        record.parent.mkdir(parents=True)
+        record.write_bytes(tree_record_bytes(location.tree))
+    else:
+        tree_write(ctx, location, tree, sources)
+        record.unlink()
+    before = science_root._inspect_registered(ctx.store_root)
+    observed = _observation_files(ctx)
+    with pytest.raises(StoreWriteRefused):
+        tree_write(ctx, location, tree, sources)
+    assert science_root._inspect_registered(ctx.store_root) == before
+    assert _observation_files(ctx) == observed
+
+
+def test_recheck_finds_an_intact_hand_laid_tree_without_a_record(certified_work, tmp_path):
+    from beliefs.tree import tree_record_path
+
+    ctx, store_id = context(certified_work)
+    tree, sources = _tree_of(tmp_path, {"a": b"content"})
+    location = _locator(store_id, tree)
+    for digest, content in (
+        (tree.members[0].digest, sources["a"].read_bytes()),
+        (location.digest(), tree_file_bytes(tree)),
+    ):
+        path = ctx.store_root / object_path(digest)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+    assert not (ctx.store_root / tree_record_path(location.tree)).exists()
+    result = recheck_tree(ctx, location)
+    assert isinstance(result, PublishedObservation) and result.record.outcome == Found(location.digest())
