@@ -23,21 +23,27 @@ from beliefs.sealed import sealed
 __all__ = [
     "TREE_ALGORITHM",
     "TREE_DOMAIN",
+    "TREE_RECORD_PREFIX",
     "Tree",
     "TreeMember",
+    "addressed_object_hex",
     "make_tree",
     "object_path",
     "parse_tree_file",
     "tree_digest",
     "tree_file_bytes",
     "tree_record_bytes",
+    "tree_record_hex",
     "tree_record_path",
 ]
 
 TREE_DOMAIN = "science.dataset-tree.v1"
 TREE_ALGORITHM = "sha256-tree"
+OBJECT_PREFIX = "objects/sha256"
+TREE_RECORD_PREFIX = "objects/trees/sha256"
 
 _FILE_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
+_HEX_BUCKET_LEAF = re.compile(r"([0-9a-f]{2})/([0-9a-f]{64})")
 _OBJECT_DIGEST = re.compile(r"^(?:sha256|sha256-tree):(?P<hex>[0-9a-f]{64})$")
 
 
@@ -126,7 +132,7 @@ def object_path(digest: str) -> str:
     if match is None:
         raise MalformedRecord(f"{digest!r} is not a `sha256:` or `sha256-tree:` digest")
     hex_ = match.group("hex")
-    return f"objects/sha256/{hex_[:2]}/{hex_}"
+    return f"{OBJECT_PREFIX}/{hex_[:2]}/{hex_}"
 
 
 def _require_tree_hex(tree: str) -> None:
@@ -136,9 +142,28 @@ def _require_tree_hex(tree: str) -> None:
 
 def tree_record_path(tree: str) -> str:
     _require_tree_hex(tree)
-    return f"objects/trees/sha256/{tree[:2]}/{tree}"
+    return f"{TREE_RECORD_PREFIX}/{tree[:2]}/{tree}"
 
 
 def tree_record_bytes(tree: str) -> bytes:
     _require_tree_hex(tree)
     return f"{TREE_ALGORITHM}:{tree}\n".encode("ascii")
+
+
+def _addressed_hex(path: str, prefix: str) -> str | None:
+    relative = path.removeprefix(prefix + "/")
+    match = _HEX_BUCKET_LEAF.fullmatch(relative)
+    if match is None or relative == path:
+        return None
+    bucket, hex_ = match.groups()
+    return hex_ if hex_.startswith(bucket) else None
+
+
+def addressed_object_hex(path: str) -> str | None:
+    """The digest a canonical object file path claims."""
+    return _addressed_hex(path, OBJECT_PREFIX)
+
+
+def tree_record_hex(path: str) -> str | None:
+    """The tree digest a canonical held-tree record path names."""
+    return _addressed_hex(path, TREE_RECORD_PREFIX)

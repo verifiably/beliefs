@@ -20,11 +20,15 @@ from atoms.fs.linux import LinuxBackend
 from authority import FULL
 from fixtures_cut6 import PINS
 from nodes.core.write_plan import CreateOp, ReplaceOp
-from test_world_log_audit import Captures, Inspections, make_seam, surfaced
+from test_holdings_boundary import _digest, _locator, _tree_of, context
+from test_world_log_audit import Captures, Inspections, config_for, make_seam, surfaced
 
 from beliefs import root as science_root
+from beliefs import stored
 from beliefs.corpus import _operation_lock_for
 from beliefs.errors import BuildContended
+from beliefs.holdings.boundary import tree_write, write
+from beliefs.holdings.records import StoreLocator
 from beliefs.root import (
     LifecycleState,
     init_corpus_root,
@@ -34,7 +38,9 @@ from beliefs.root import (
     replicate_root,
     restore_root,
 )
+from beliefs.tree import object_path, tree_digest, tree_file_bytes, tree_record_path
 from beliefs.world import anchors, registry, verify
+from beliefs.world.logmodel import WellFormedView
 
 OTHER_STORE_ID = "6" * 32
 CORPUS_A = "a1" * 16
@@ -270,6 +276,131 @@ class TestStoreRestore:
 
         assert read_lifecycle_state(replica) is not LifecycleState.WRITABLE
         assert read_lifecycle_state(replica) is LifecycleState.READ_ONLY_SERVICEABLE
+
+
+def _audit_and_restore(work, store, store_id, copy_name):
+    genesis, head = _head_of(store)
+    carrier = _store_record(store_id, genesis, head)
+    audit = science_root.audit_log(
+        config_for(work), anchors.StoreSubject(store_id), store, verify.ObserverSet((carrier,)), actor="alice"
+    )
+    replica = work / copy_name
+    replicate_root(store, replica, authority=FULL)
+    restored = _restore_store(replica, store_id, carrier)
+    expected = (
+        LifecycleState.READ_ONLY_SERVICEABLE
+        if restored.outcome == "validated"
+        else LifecycleState.READ_ONLY_UNSERVICEABLE
+    )
+    assert read_lifecycle_state(replica) is expected
+    return audit, restored
+
+
+class TestStoreTreeEvaluation:
+    @pytest.mark.parametrize(
+        ("change", "code"),
+        [
+            ("none", None),
+            ("unclaimed-wrong-object", "replay-disagreement"),
+            ("unclaimed-record", "replay-disagreement"),
+            ("member-missing", "tree-unheld"),
+            ("member-changed", "tree-unheld"),
+            ("tree-missing", "tree-unheld"),
+            ("record-missing", "replay-disagreement"),
+            ("record-mode", "replay-disagreement"),
+        ],
+    )
+    def test_audit_and_restore_of_a_sealed_tree(self, certified_work, tmp_path, change, code):
+        ctx, store_id = context(certified_work)
+        tree, sources = _tree_of(tmp_path, {"a": b"alpha", "b": b"beta"})
+        location = _locator(store_id, tree)
+        tree_write(ctx, location, tree, sources)
+        record = tree_record_path(location.tree)
+        tree_object = object_path(tree_digest(tree))
+        member = object_path(tree.members[0].digest)
+        store = ctx.store_root
+        record_bytes = (store / record).read_bytes()
+        initial_mode = (store / record).stat().st_mode & 0o777
+        match change:
+            case "unclaimed-wrong-object":
+                unexpected = store / object_path(_digest(b"expected"))
+                unexpected.parent.mkdir(parents=True)
+                unexpected.write_bytes(b"wrong")
+            case "unclaimed-record":
+                unexpected = store / tree_record_path("0" * 64)
+                unexpected.parent.mkdir(parents=True)
+                unexpected.write_bytes(b"unclaimed record")
+            case "member-missing":
+                (store / member).unlink()
+            case "member-changed":
+                (store / member).write_bytes(b"other")
+            case "tree-missing":
+                (store / tree_object).unlink()
+            case "record-missing":
+                (store / record).unlink()
+            case "record-mode":
+                (store / record).chmod(initial_mode ^ 0o100)
+
+        for report in _audit_and_restore(certified_work, store, store_id, "copy"):
+            if code is None:
+                assert report.outcome == "validated"
+                assert report.findings == ()
+            else:
+                assert report.outcome == "refuted"
+                matching = [finding for finding in report.findings if finding.code == code]
+                assert matching
+                if code == "tree-unheld":
+                    assert [(f.severity, f.ref, f.detail) for f in matching] == [
+                        ("error", record, tree_object if change == "tree-missing" else member)
+                    ]
+        if change in {"record-missing", "record-mode"}:
+            if change == "record-missing":
+                (store / record).write_bytes(record_bytes)
+            (store / record).chmod(initial_mode)
+            for report in _audit_and_restore(certified_work, store, store_id, "repaired-copy"):
+                assert report.outcome == "validated"
+                assert report.findings == ()
+
+    @pytest.mark.parametrize("both_sealed", [False, True])
+    def test_tree_bytes_used_as_a_member(self, certified_work, tmp_path, both_sealed):
+        ctx, store_id = context(certified_work)
+        inner, inner_sources = _tree_of(tmp_path / "inner", {"b": b"inner bytes"})
+        outer, outer_sources = _tree_of(tmp_path / "outer", {"a": tree_file_bytes(inner)})
+        tree_write(ctx, _locator(store_id, outer), outer, outer_sources)
+        inner_location = _locator(store_id, inner)
+        member_path = object_path(inner.members[0].digest)
+
+        if both_sealed:
+            tree_write(ctx, inner_location, inner, inner_sources)
+            (ctx.store_root / member_path).unlink()
+            for report in _audit_and_restore(certified_work, ctx.store_root, store_id, "copy"):
+                assert report.outcome == "refuted"
+                assert [(f.ref, f.detail) for f in report.findings if f.code == "tree-unheld"] == [
+                    (tree_record_path(inner_location.tree), member_path)
+                ]
+        else:
+            for report in _audit_and_restore(certified_work, ctx.store_root, store_id, "copy"):
+                assert report.outcome == "validated"
+                assert report.findings == ()
+
+            child = certified_work / "child"
+            child_id = science_root.fork_store(ctx.store_root, child, authority=FULL)
+            view = science_root._log_seam().inspect_registered(child)
+            assert type(view) is WellFormedView
+            assert object_path(tree_digest(inner)) in dict(view.genesis.baseline)
+            assert member_path not in dict(view.genesis.baseline)
+            for report in _audit_and_restore(certified_work, child, child_id, "child-copy"):
+                assert report.outcome == "validated"
+                assert report.findings == ()
+
+    def test_ordinary_registered_file_in_the_old_tree_namespace(self, certified_work):
+        ctx, store_id = context(certified_work)
+        location = StoreLocator(store_id, "trees/notes.txt")
+        observation = write(ctx, location, b"ordinary notes").record
+        assert stored.holdings_observation_value(stored.holdings_observation_node(observation)).location == location
+        for report in _audit_and_restore(certified_work, ctx.store_root, store_id, "copy"):
+            assert report.outcome == "validated"
+            assert report.findings == ()
 
 
 class TestCorpusRestore:

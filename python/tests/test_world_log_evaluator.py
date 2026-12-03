@@ -59,6 +59,7 @@ from test_world_log_codecs import RECORD as RECORD_PATH
 from beliefs import root as science_root
 from beliefs.errors import ObserverCarrierInvalid
 from beliefs.identity import v1
+from beliefs.tree import TreeMember, make_tree, object_path, tree_digest, tree_file_bytes, tree_record_path
 from beliefs.world import anchors as anchors_module
 from beliefs.world import verify
 from beliefs.world.anchors import (
@@ -679,6 +680,76 @@ class TestPending:
 
 
 # --- step 4: replay --------------------------------------------------------
+
+
+class TestStoreReplay:
+    @staticmethod
+    def _judge(view, disk, *, records=()):
+        subject = StoreSubject(STORE_ID)
+        return evaluate(
+            subject,
+            view,
+            observers(artifact_carrier(subject, view.genesis.digest, view.tip)),
+            disk=tuple(disk.items()),
+            records=records,
+            state_facts=science_root._log_seam().state_facts,
+        )
+
+    def test_a_claimed_tree_object_without_its_record_is_an_ordinary_file(self):
+        from hashlib import sha256
+
+        from atoms.core.fingerprint import FileState
+
+        inner = make_tree((TreeMember("b", "sha256:" + "0" * 64, 1),))
+        inner_bytes = tree_file_bytes(inner)
+        inner_digest = f"sha256:{sha256(inner_bytes).hexdigest()}"
+        outer = make_tree((TreeMember("a", inner_digest, len(inner_bytes)),))
+        outer_bytes = tree_file_bytes(outer)
+        _, outer_hex = tree_digest(outer).split(":")
+        inner_path = object_path(inner_digest)
+        record = tree_record_path(outer_hex)
+        outer_record = f"sha256-tree:{outer_hex}\n".encode("ascii")
+        baseline = (
+            (inner_path, FileState(inner_digest, 0o644, len(inner_bytes))),
+            (record, FileState(f"sha256:{sha256(outer_record).hexdigest()}", 0o644, len(outer_record))),
+        )
+        view = chain(genesis(science_root._store_genesis_payload(STORE_ID, (E1, E2)), *baseline))
+        disk = dict(baseline)
+        disk[object_path(tree_digest(outer))] = FileState(f"sha256:{outer_hex}", 0o644, len(outer_bytes))
+        report = self._judge(view, disk, records=((record, outer_bytes), (inner_path, inner_bytes)))
+
+        assert report.outcome == "validated"
+        assert report.findings == ()
+
+    @pytest.mark.parametrize("claim", ["baseline", "registration"])
+    def test_preexisting_object_claims_still_compare_modes(self, claim):
+        from atoms.core.fingerprint import FileState
+
+        digest = "sha256:" + "a" * 64
+        path = object_path(digest)
+        state = FileState(digest, 0o644, 7)
+        if claim == "baseline":
+            view = chain(genesis(science_root._store_genesis_payload(STORE_ID, (E1, E2)), (path, state)))
+        else:
+            registered = RegisteredEntryView(
+                digest=E1,
+                txid="tx-1",
+                intent_digest="sha256:" + "0" * 64,
+                consumer_tag="science-store-write-v1",
+                initial=(),
+                final=((path, state),),
+                fulfills=None,
+            )
+            view = chain(
+                genesis(science_root._store_genesis_payload(STORE_ID, None)),
+                registered,
+                settlement(E2, E1, "tx-1"),
+            )
+        assert self._judge(view, {path: state}).outcome == "validated"
+        report = self._judge(view, {path: FileState(digest, 0o600, 7)})
+        assert report.outcome == "refuted"
+        assert codes(report) == ["replay-disagreement"]
+        assert report.findings[0].ref == f"head:{path}"
 
 
 class TestReplay:

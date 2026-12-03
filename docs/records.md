@@ -840,6 +840,21 @@ counts as missing, and each member with other bytes, another size or a non-regul
 counts as mismatched. The tree is `found` only when none is missing or mismatched. Re-check observes the
 bytes independently of the held-tree record and makes no store commitment.
 
+Store audit, copy evaluation and restore replay the chain against the captured
+disk states. Replay compares every path named by the genesis baseline or any
+committed registration, including paths registered by older stores. An
+unclaimed regular file at its canonical object path is allowed when its hash
+matches that path. Every other unclaimed file or symlink refutes replay.
+
+For each held-tree record the chain holds at its head, evaluation also checks
+that the addressed tree file is whole and parses, and that every member is a
+regular file at its address with the specified hash and size. The tree bytes
+are captured under the same hold as the disk states, through the record's
+canonical path. Bytes used as ordinary members carry no separate tree
+commitment. Missing or mismatched tree or member evidence yields
+`tree-unheld` and refutes the store. The finding names the held-tree record
+and the object path.
+
 ### Acquisition logs
 
 A sealed acquisition set carries one acquisition log, `science.acquisition-log.v1`: UTF-8 JSON

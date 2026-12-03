@@ -66,6 +66,7 @@ from beliefs.errors import (
     WorldUninitialized,
 )
 from beliefs.stored import verification_value
+from beliefs.tree import addressed_object_hex, object_path, parse_tree_file, tree_record_hex
 from beliefs.world.events import Event, Order, Placement, contains, excludes, moment, place
 from beliefs.world.logmodel import (
     AbsentView,
@@ -380,6 +381,11 @@ class Removal:
     state: object
 
 
+def _committed_registrations(view: WellFormedView) -> tuple[RegisteredEntryView, ...]:
+    committed = {entry.registration for entry in view.entries if type(entry) is SettledEntryView and entry.committed}
+    return tuple(entry for entry in view.entries if type(entry) is RegisteredEntryView and entry.digest in committed)
+
+
 def committed_removals(view: WellFormedView, absent_state: object) -> tuple[Removal, ...]:
     """Every committed transition's removals, in chain order.
 
@@ -389,11 +395,8 @@ def committed_removals(view: WellFormedView, absent_state: object) -> tuple[Remo
     preimages for exactly this set and the policy pass classifies exactly this
     set, so the two name one inventory.
     """
-    committed = {entry.registration for entry in view.entries if type(entry) is SettledEntryView and entry.committed}
     removals: list[Removal] = []
-    for entry in view.entries:
-        if type(entry) is not RegisteredEntryView or entry.digest not in committed:
-            continue
+    for entry in _committed_registrations(view):
         declared = dict(entry.initial)
         for path, state in entry.final:
             if state == absent_state and declared.get(path, absent_state) != absent_state:
@@ -466,10 +469,7 @@ def _fold_surface(
     check_initial: Callable[[RegisteredEntryView, Mapping[str, object]], None] | None = None,
 ) -> dict[str, object]:
     modeled: dict[str, object] = dict(view.genesis.baseline)
-    committed = {entry.registration for entry in view.entries if type(entry) is SettledEntryView and entry.committed}
-    for entry in view.entries:
-        if type(entry) is not RegisteredEntryView or entry.digest not in committed:
-            continue
+    for entry in _committed_registrations(view):
         if check_initial is not None:
             check_initial(entry, modeled)
         modeled.update(entry.final)
@@ -1007,6 +1007,60 @@ def _report(
 # --- the evaluator --------------------------------------------
 
 
+def _store_replay_surface(
+    view: WellFormedView,
+    disk: tuple[tuple[str, object], ...],
+    file_facts: Mapping[str, tuple[str, int]],
+) -> tuple[tuple[str, object], ...]:
+    """Every historical claim stays strict. Only whole unclaimed objects are outside replay."""
+    claimed = {path for path, _ in view.genesis.baseline}
+    for registration in _committed_registrations(view):
+        claimed.update(path for path, _ in registration.initial)
+        claimed.update(path for path, _ in registration.final)
+
+    compared: list[tuple[str, object]] = []
+    for path, state in disk:
+        hex_ = addressed_object_hex(path)
+        facts = file_facts.get(path)
+        if path in claimed or hex_ is None or facts is None or facts[0] != f"sha256:{hex_}":
+            compared.append((path, state))
+    return tuple(compared)
+
+
+def _unheld_objects(hex_: str, data: bytes | None, file_facts: Mapping[str, tuple[str, int]]) -> tuple[str, ...]:
+    digest = f"sha256:{hex_}"
+    tree_path = object_path(digest)
+    if data is None or file_facts.get(tree_path) != (digest, len(data)) or hashlib.sha256(data).hexdigest() != hex_:
+        return (tree_path,)
+    try:
+        tree = parse_tree_file(data)
+    except MalformedRecord:
+        return (tree_path,)
+    return tuple(
+        dict.fromkeys(
+            path
+            for member in tree.members
+            if file_facts.get(path := object_path(member.digest)) != (member.digest, member.size)
+        )
+    )
+
+
+def _unheld_tree_findings(
+    view: WellFormedView,
+    records: Mapping[str, bytes],
+    file_facts: Mapping[str, tuple[str, int]],
+    state_facts: Callable[[object], tuple[tuple[str, str], ...]],
+) -> tuple[Finding, ...]:
+    findings: list[Finding] = []
+    for record, state in sorted(held_states(view).items()):
+        hex_ = tree_record_hex(record)
+        if hex_ is None or _file_facts(state, state_facts) is None:
+            continue
+        for path in _unheld_objects(hex_, records.get(record), file_facts):
+            findings.append(Finding("error", "tree-unheld", record, path, f"{record} could not establish {path}"))
+    return tuple(findings)
+
+
 def evaluate_log(
     subject: Subject,
     view: ChainView,
@@ -1158,12 +1212,23 @@ def evaluate_log(
             qual_findings=qual_findings,
         )
 
-    # Step 4 — replay.
-    result = replay(view, disk, absent_state, history, state_facts=state_facts, preimages=preimages)
+    # Step 4 — replay, plus availability of trees held by a store.
+    replay_disk = disk
+    tree_findings: tuple[Finding, ...] = ()
+    if kind == "store":
+        file_facts = {
+            path: facts
+            for path, state in disk
+            if addressed_object_hex(path) is not None and (facts := _file_facts(state, state_facts)) is not None
+        }
+        replay_disk = _store_replay_surface(view, disk, file_facts)
+        tree_findings = _unheld_tree_findings(view, dict(records), file_facts, state_facts)
+    result = replay(view, replay_disk, absent_state, history, state_facts=state_facts, preimages=preimages)
     findings.extend(result.findings)
     findings.extend(_disagreement_finding(disagreement) for disagreement in result.disagreements)
+    findings.extend(tree_findings)
     return _report(
-        "refuted" if result.refuted else "validated",
+        "refuted" if result.refuted or tree_findings else "validated",
         anchored_through=anchored_through,
         unanchored_tail=tail,
         pending=pending,
@@ -1607,7 +1672,7 @@ def _audit_log(
     those reads one view rather than to serialize the judgment.
 
     **The caller's own inputs are checked before the root is touched**: an
-    unencodable actor, a store subject, a target root outside the
+    unencodable actor, a target root outside the
     configuration, and a `history` that does not validate are all facts
     about the call rather than about the root, and refusing them after a lock
     and an inspection would state a surface nobody could be told about. The

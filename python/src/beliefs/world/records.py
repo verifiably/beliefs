@@ -5,10 +5,12 @@ from __future__ import annotations
 import errno
 import os
 import stat
-from contextlib import suppress
+from contextlib import ExitStack, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
+
+from beliefs.tree import TREE_RECORD_PREFIX, tree_record_hex
 
 if TYPE_CHECKING:
     from beliefs.world.verify import RootKind
@@ -62,11 +64,50 @@ def capture_records(
     root: Path,
     kind: RootKind,
 ) -> tuple[tuple[str, bytes], ...]:
-    """The captured surface, unchanged: the three record namespaces of a
-    corpus root, every failure silent, nothing for any other root kind."""
-    if kind != "corpus":
-        return ()
-    return capture_surface(root, RECORD_NAMESPACES).records
+    """Capture corpus records or tree bytes named by a store's record files."""
+    if kind == "corpus":
+        return capture_surface(root, RECORD_NAMESPACES).records
+    if kind == "store":
+        return _capture_store_trees(root)
+    return ()
+
+
+def _open_directory(stack: ExitStack, name: Path | str, parent_fd: int | None = None) -> int:
+    fd = os.open(name, os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+    stack.callback(_close, fd)
+    return fd
+
+
+def _capture_store_trees(root: Path) -> tuple[tuple[str, bytes], ...]:
+    records: list[tuple[str, bytes]] = []
+    with ExitStack() as stack:
+        try:
+            root_fd = _open_directory(stack, root)
+            objects = _open_directory(stack, "objects", root_fd)
+            tree_records = _open_directory(stack, "trees", objects)
+            record_index = _open_directory(stack, "sha256", tree_records)
+            object_index = _open_directory(stack, "sha256", objects)
+            with os.scandir(record_index) as scan:
+                buckets = [child.name for child in scan if child.is_dir(follow_symlinks=False)]
+        except OSError:
+            return ()
+        for bucket in buckets:
+            with ExitStack() as bucket_stack:
+                try:
+                    record_bucket = _open_directory(bucket_stack, bucket, record_index)
+                    object_bucket = _open_directory(bucket_stack, bucket, object_index)
+                    with os.scandir(record_bucket) as scan:
+                        names = [child.name for child in scan if child.is_file(follow_symlinks=False)]
+                except OSError:
+                    continue
+                for name in names:
+                    path = f"{TREE_RECORD_PREFIX}/{bucket}/{name}"
+                    if tree_record_hex(path) is None:
+                        continue
+                    payload = _read_leaf(object_bucket, name, ceiling=None)
+                    if isinstance(payload, bytes):
+                        records.append((path, payload))
+    return tuple(sorted(records))
 
 
 def capture_surface(root: Path, namespaces: tuple[str, ...]) -> CapturedSurface:
@@ -137,7 +178,7 @@ def _capture_directory(
         _close(dir_fd)
 
 
-def _read_leaf(dir_fd: int, name: str) -> bytes | _LeafFailure:
+def _read_leaf(dir_fd: int, name: str, *, ceiling: int | None = RECORD_CEILING) -> bytes | _LeafFailure:
     """Classify before a readable open; name every failure or oversize.
 
     A leaf that classifies as something other than a regular file is
@@ -159,15 +200,15 @@ def _read_leaf(dir_fd: int, name: str) -> bytes | _LeafFailure:
             return "unreadable"
         try:
             chunks: list[bytes] = []
-            remaining = RECORD_CEILING + 1
-            while remaining > 0:
-                chunk = os.read(read_fd, min(remaining, 1 << 20))
+            remaining = None if ceiling is None else ceiling + 1
+            while remaining is None or remaining > 0:
+                chunk = os.read(read_fd, 1 << 20 if remaining is None else min(remaining, 1 << 20))
                 if not chunk:
                     break
                 chunks.append(chunk)
-                remaining -= len(chunk)
-            data = b"".join(chunks)
-            return "withheld" if len(data) > RECORD_CEILING else data
+                if remaining is not None:
+                    remaining -= len(chunk)
+            return "withheld" if remaining == 0 else b"".join(chunks)
         except OSError:
             return "unreadable"
         finally:
