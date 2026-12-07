@@ -73,6 +73,8 @@ jobs:
       - name: Hydrate refs registry
         working-directory: refs
         run: just registry-sync
+      - name: Link sibling checkouts
+        run: python3 ../tools/tt link-siblings atoms nodes refs
       # The revisions under test and the eligible modules, beside the JUnit, so a
       # hosted result can be attributed to beliefs or to sibling drift later.
       - name: Prepare coverage evidence

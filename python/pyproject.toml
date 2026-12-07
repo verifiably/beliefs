@@ -23,12 +23,17 @@ dependencies = [
 ]
 
 # The engine and the substrate are unpublished, so their source is overridden with
-# the sibling checkouts. Publication removes these entries and adds released-version
-# bounds above; nothing else about the dependency changes.
+# the sibling checkouts linked into `.siblings/` by `just setup`. Publication removes
+# these entries and adds released-version bounds above; nothing else about the dependency
+# changes. override-dependencies keeps transitive verifiably-nodes (from verifiably-refs)
+# routed through this checkout's `.siblings/nodes`.
+[tool.uv]
+override-dependencies = ["verifiably-nodes"]
+
 [tool.uv.sources]
-verifiably-atoms = { path = "../../atoms/python", editable = true }
-verifiably-nodes = { path = "../../nodes/python", editable = true }
-verifiably-refs = { path = "../../refs/python", editable = true }
+verifiably-atoms = { path = "../.siblings/atoms/python", editable = true }
+verifiably-nodes = { path = "../.siblings/nodes/python", editable = true }
+verifiably-refs = { path = "../.siblings/refs/python", editable = true }
 
 [build-system]
 requires = ["hatchling>=1.30"]

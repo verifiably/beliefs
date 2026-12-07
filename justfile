@@ -66,12 +66,12 @@ ci_remote := "origin"
 # Vitest's unbased --changed selection sees no committed push changes in a clean tree.
 push_fast_cmd := py_fast_cmd + " && " + ts_test_cmd
 
-# What a fresh checkout or worktree needs before the gates can run. ts/ has no
-# node_modules of its own until `npm ci`; the python side needs nothing, because `uv run
-# --frozen` creates the venv and installs the locked dependencies (pyright included) on
-# first use. The dev refs sibling must have its registry hydrated. Idempotent.
-# npm ci replaces node_modules; restore its local Dropbox ignore attribute afterward.
-setup_cmd := "python3 python/tools/setup_admission.py . && (cd ts && npm ci && attr -s com.dropbox.ignored -V 1 node_modules)"
+# What a fresh checkout or worktree needs before the gates can run. `tools/tt link-siblings`
+# creates `.siblings/{atoms,nodes,refs}` from the tasks registry (or beside the checkout
+# without a registry), `setup_admission.py` verifies the dev refs sibling has its registry
+# hydrated, `uv sync --frozen` refreshes editable sibling `.pth` paths, and `npm ci`
+# hydrates ts/ (restoring its local Dropbox ignore attribute afterward). Idempotent.
+setup_cmd := "python3 tools/tt link-siblings atoms nodes refs && python3 python/tools/setup_admission.py . && (cd python && uv sync --frozen --reinstall-package verifiably-atoms --reinstall-package verifiably-nodes --reinstall-package verifiably-refs) && (cd ts && npm ci && attr -s com.dropbox.ignored -V 1 node_modules)"
 
 # beliefs-92e6fe measured the parallel fast loop at 164s against the serial gate's
 # 868s and pinned pytest-xdist rather than adopting coverage-based selection.

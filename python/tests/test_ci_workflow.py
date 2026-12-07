@@ -278,6 +278,8 @@ def test_refs_setup_refuses_missing_or_unhydrated_sibling(tmp_path: Path) -> Non
     (refs / "python/pyproject.toml").write_text("")
     (refs / "registry").mkdir()
     (refs / "registry/grammars.toml").write_text("held registry")
+    (checkout.root / ".siblings").mkdir()
+    (checkout.root / ".siblings/refs").symlink_to(refs)
     result = checkout.run(sys.executable, str(tool), str(checkout.root))
     assert result.returncode != 0
     assert "registry-sync" in result.stderr
@@ -303,7 +305,9 @@ def test_refs_setup_links_main_sibling_for_physical_worktree(tmp_path: Path) -> 
     (refs / "registry").mkdir()
     (refs / "registry/grammars.toml").write_text("fixture")
     (refs / "python/src/refs/data/grammars.toml").write_text("fixture")
+    link = checkout.run(sys.executable, str(ROOT / "tools/tt"), "link-siblings", "refs", cwd=worktree)
+    assert link.returncode == 0, link.stderr
     result = checkout.run(sys.executable, str(tool), str(worktree))
     assert result.returncode == 0, result.stderr
-    assert (worktree.parent / "refs").is_symlink()
-    assert (worktree.parent / "refs").resolve() == refs
+    assert (worktree / ".siblings/refs").is_symlink()
+    assert (worktree / ".siblings/refs").resolve() == refs
