@@ -40,6 +40,7 @@ EXPECTED = frozenset(
         ".worktrees",
         ".work",
         ".tt",
+        ".siblings",
         ".venv",
         ".pytest_cache",
         ".ruff_cache",
