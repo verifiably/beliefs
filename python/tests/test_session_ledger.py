@@ -859,6 +859,9 @@ def test_sharing_events_round_trip_in_ledger_order(tmp_path):
         (artifact, "predecessor", DIGEST, "predecessor"),
         (artifact, "prepared", PREPARED, "prepared"),
         (artifact, "at", "", "at must"),
+        (artifact, "at", "tomorrow", "at must"),
+        (artifact, "at", "2026-9-05T12:00:00Z", "at must"),
+        (artifact, "at", "2026-09-05T12:00:00.000Z", "at must"),
         (artifact, "extra", 1, "carries exactly"),
         (confirmation, "version", "1", "version"),
         (confirmation, "invocation", "", "invocation"),
@@ -871,6 +874,8 @@ def test_sharing_events_round_trip_in_ledger_order(tmp_path):
         (confirmation, "location", "https://remote.test", "location"),
         (confirmation, "verdict", "refuted", "verdict"),
         (confirmation, "at", None, "at must"),
+        (confirmation, "at", "2026-02-30T12:00:00Z", "at must"),
+        (confirmation, "at", "2026-09-05T12:00:00+00:00", "at must"),
         (confirmation, "source", "provider", "carries exactly"),
     ],
 )
@@ -889,6 +894,33 @@ def test_malformed_sharing_event_is_refused_on_append_and_read(tmp_path, line, f
     path.write_bytes(before + encode_line(invalid))
     with pytest.raises(LedgerMalformed, match=f"line 3.*{message}"):
         open_ledger_reader(tmp_path, SESSION)
+    evidence = read_ledger_evidence(tmp_path, SESSION)
+    assert isinstance(evidence, LedgerUnreadable) and message in evidence.error
+
+
+@pytest.mark.parametrize(
+    ("line", "extra_field", "field"),
+    [
+        (artifact("A"), b'"version":2', "version"),
+        (confirmation("A"), b'"verdict":"refuted"', "verdict"),
+        (artifact("A"), rb'"s\u0069ze":12', "size"),
+        (sharing("A"), b'"line":"artifact"', "line"),
+    ],
+)
+def test_sharing_event_refuses_duplicate_wire_fields(tmp_path, line, extra_field, field):
+    path = ledger_path(tmp_path, SESSION)
+    write_ledger(tmp_path, open_line(), invocation_open("A"))
+    path.write_bytes(path.read_bytes() + b"{" + extra_field + b"," + encode_line(line)[1:])
+    with pytest.raises(LedgerMalformed, match=rf"line 3.*duplicate.*{field}"):
+        open_ledger_reader(tmp_path, SESSION)
+    evidence = read_ledger_evidence(tmp_path, SESSION)
+    assert isinstance(evidence, LedgerUnreadable) and "duplicate" in evidence.error
+
+
+def test_historical_sharing_accepts_its_original_timestamp_form(tmp_path):
+    write_ledger(tmp_path, open_line(), invocation_open("A"), sharing("A", at="tomorrow"))
+    (line,) = open_ledger_reader(tmp_path, SESSION).sharing()
+    assert line.at == "tomorrow"
 
 
 @pytest.mark.parametrize("prepared", ["not-a-token", f"{'g' * 32}:A", f"{SESSION}:a:b", f"{SESSION}:", True])

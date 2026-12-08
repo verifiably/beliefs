@@ -488,8 +488,10 @@ Both doors require the `registry` family and append with `version: 1`.
   The evidence's original `source` is unchanged.
 
 Both line kinds require a canonical HTTPS `location` under `Destination.remote`.
-The reader refuses an unsupported version, a missing or extra field, or a line
-naming an invocation other than the current one. `LedgerReader.sharing_events()`
+Their `at` values use UTC to the second (`YYYY-MM-DDTHH:MM:SSZ`) and must name a
+valid date and time. The reader refuses unsupported versions, missing, extra or
+duplicate fields, and lines naming an invocation other than the current one.
+`LedgerReader.sharing_events()`
 returns `SharingLine`, `ArtifactLine` and `ConfirmationLine` in ledger order.
 `InvocationRecord.sharing_events` and `WriterSession.invocation_sharing_events(id)`
 return the same sequence for one invocation. `LedgerReader.sharing()`,

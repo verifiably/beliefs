@@ -54,7 +54,8 @@ __all__ = [
     "validated_outcome",
 ]
 
-_SHARING_EVENT_KINDS = ("sharing", "artifact", "confirmation")
+_VERSIONED_SHARING_KINDS = ("artifact", "confirmation")
+_SHARING_EVENT_KINDS = ("sharing", *_VERSIONED_SHARING_KINDS)
 LINE_KINDS = (
     "session-open",
     "invocation-open",
@@ -69,6 +70,7 @@ ARTIFACT_KINDS = ("catalog", "providers")
 ARTIFACT_TRANSITIONS = ("followed", "prepared", "completed", "imported")
 LEDGER_FILE = "ledger.v1"
 _INVOCATION = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_UTC_SECOND = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 _HEX = "0123456789abcdef"
 
 
@@ -127,6 +129,16 @@ def _require_str(value: object, what: str) -> str:
     if type(value) is not str or not value:
         raise ValueError(f"{what} must be a non-empty string")
     return value
+
+
+def _require_utc_second(value: object) -> None:
+    at = _require_str(value, "at")
+    if _UTC_SECOND.fullmatch(at) is None:
+        raise ValueError("at must use YYYY-MM-DDTHH:MM:SSZ")
+    try:
+        datetime.fromisoformat(at)
+    except ValueError as caught:
+        raise ValueError("at must name a valid UTC calendar date and time") from caught
 
 
 def require_remote_location(value: object) -> None:
@@ -391,7 +403,7 @@ class LedgerWriter:
             self._file.close()
 
 
-def _validated_line(line: Mapping[str, object], *, line_number: int | None) -> dict[str, object]:
+def _validated_line(line: object, *, line_number: int | None) -> dict[str, object]:
     where = f"line {line_number}" if line_number is not None else "an appended line"
     try:
         if not isinstance(line, Mapping):
@@ -512,10 +524,10 @@ def _validated_line(line: Mapping[str, object], *, line_number: int | None) -> d
                 raise ValueError("prepared is required for a completed artifact and must be null otherwise")
         else:
             _require_str(line["at"], "at")
-        if kind in ("artifact", "confirmation"):
+        if kind in _VERSIONED_SHARING_KINDS:
             if type(line["version"]) is not int or line["version"] != 1:
                 raise ValueError(f"{kind} version must be 1")
-            require_utf8(_require_str(line["at"], "at"), "at")
+            _require_utc_second(line["at"])
     except (ValueError, TypeError) as caught:
         raise LedgerMalformed(f"{where}: {caught}") from caught
     return dict(line)
@@ -670,6 +682,34 @@ class LedgerReader:
         return self._records.get(invocation_id)
 
 
+def _decode_json_line(chunk: bytes, number: int) -> object:
+    fields: list[tuple[str, object]] = []
+
+    def remember_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+        nonlocal fields
+        fields = pairs
+        return dict(pairs)
+
+    try:
+        parsed = json.loads(chunk.decode("utf-8"), object_pairs_hook=remember_fields)
+    except (UnicodeDecodeError, ValueError) as caught:
+        raise LedgerMalformed(f"line {number}: not a JSON object: {caught}") from caught
+
+    # For an object, the last hook call gives its top-level fields. Keep every
+    # discriminator occurrence so a second `line` cannot hide a versioned kind.
+    if (
+        isinstance(parsed, dict)
+        and len(fields) != len(parsed)
+        and any(key == "line" and value in _VERSIONED_SHARING_KINDS for key, value in fields)
+    ):
+        seen: set[str] = set()
+        for key, _ in fields:
+            if key in seen:
+                raise LedgerMalformed(f"line {number}: duplicate field {key!r}")
+            seen.add(key)
+    return parsed
+
+
 def _parse(session_id: str, raw: bytes) -> LedgerReader:
     """Parse every complete line, refusing both a malformed line's own shape
     (`_validated_line`) and a line the writer's protocol can never produce:
@@ -691,11 +731,7 @@ def _parse(session_id: str, raw: bytes) -> LedgerReader:
     current: str | None = None  # the writer's currency, replayed
     selected: set[str] = set()
     for number, chunk in enumerate(chunks, start=1):
-        try:
-            parsed = json.loads(chunk.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError) as caught:
-            raise LedgerMalformed(f"line {number}: not a JSON object: {caught}") from caught
-        validated = _validated_line(parsed, line_number=number)
+        validated = _validated_line(_decode_json_line(chunk, number), line_number=number)
         if number == 1:
             if validated["line"] != "session-open":
                 raise LedgerMalformed("line 1: the first line is not session-open")
