@@ -13,16 +13,22 @@ from copy import deepcopy
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TypeAlias, final
+from typing import TypeAlias, cast, final
 
 from beliefs.coordination import CoordinationAddress
-from beliefs.errors import LedgerMalformed, SessionLedgerFailed
+from beliefs.errors import LedgerMalformed, MalformedRecord, SessionLedgerFailed
+from beliefs.intents.publish import Destination
 from beliefs.sealed import sealed
 
 __all__ = [
+    "ARTIFACT_KINDS",
+    "ARTIFACT_TRANSITIONS",
     "LINE_KINDS",
     "TRANSITIONS",
     "ActLine",
+    "ArtifactEvidence",
+    "ArtifactLine",
+    "ConfirmationLine",
     "InvocationRecord",
     "LedgerEmpty",
     "LedgerEvidence",
@@ -31,6 +37,7 @@ __all__ = [
     "LedgerUnreadable",
     "LedgerWriter",
     "SelectLine",
+    "SharingEvent",
     "SharingEvidence",
     "SharingLine",
     "encode_line",
@@ -39,6 +46,7 @@ __all__ = [
     "read_ledger_evidence",
     "require_hex",
     "require_invocation_id",
+    "require_remote_location",
     "require_selection",
     "require_sharing_view",
     "require_utf8",
@@ -46,8 +54,19 @@ __all__ = [
     "validated_outcome",
 ]
 
-LINE_KINDS = ("session-open", "invocation-open", "act", "invocation-close", "session-close", "select", "sharing")
+_SHARING_EVENT_KINDS = ("sharing", "artifact", "confirmation")
+LINE_KINDS = (
+    "session-open",
+    "invocation-open",
+    "act",
+    "invocation-close",
+    "session-close",
+    "select",
+    *_SHARING_EVENT_KINDS,
+)
 TRANSITIONS = ("bound", "fetched", "admitted", "mounted", "retired")
+ARTIFACT_KINDS = ("catalog", "providers")
+ARTIFACT_TRANSITIONS = ("followed", "prepared", "completed", "imported")
 LEDGER_FILE = "ledger.v1"
 _INVOCATION = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _HEX = "0123456789abcdef"
@@ -108,6 +127,40 @@ def _require_str(value: object, what: str) -> str:
     if type(value) is not str or not value:
         raise ValueError(f"{what} must be a non-empty string")
     return value
+
+
+def require_remote_location(value: object) -> None:
+    """Refuse a location outside the canonical HTTPS destination profile."""
+    location = _require_str(value, "location")
+    if not location.startswith("https://"):
+        raise ValueError("location must be HTTPS")
+    try:
+        canonical = Destination.remote(location).locator
+    except MalformedRecord as caught:
+        raise ValueError("location must be a valid HTTPS remote destination") from caught
+    if location != canonical:
+        raise ValueError("location must be canonical")
+
+
+def _validate_artifact_evidence(
+    kind: object, sha256: object, size: object, location: object, predecessor: object, prepared: object
+) -> None:
+    if type(kind) is not str or kind not in ARTIFACT_KINDS:
+        raise ValueError(f"artifact kind must be one of {ARTIFACT_KINDS}")
+    digest = require_hex(sha256, 64, "sha256")
+    if type(size) is not int or size < 1:
+        raise ValueError("size must be a positive integer")
+    require_remote_location(location)
+    if predecessor is not None and require_hex(predecessor, 64, "predecessor") == digest:
+        raise ValueError("predecessor must differ from sha256")
+    if prepared is not None:
+        token = _require_str(prepared, "prepared")
+        session_id, _, invocation = token.partition(":")
+        require_hex(session_id, 32, "prepared session id")
+        try:
+            require_invocation_id(invocation)
+        except ValueError as caught:
+            raise ValueError("prepared must name a session id and an invocation id separated by a colon") from caught
 
 
 def require_utf8(value: str, what: str) -> str:
@@ -220,6 +273,60 @@ class SharingLine:
 @sealed
 @final
 @dataclass(frozen=True)
+class ArtifactEvidence:
+    """Identity and location of side-artifact bytes the caller already holds."""
+
+    kind: str
+    sha256: str
+    size: int
+    location: str
+    predecessor: str | None
+    prepared: str | None
+
+    def __post_init__(self) -> None:
+        _validate_artifact_evidence(self.kind, self.sha256, self.size, self.location, self.predecessor, self.prepared)
+
+
+@sealed
+@final
+@dataclass(frozen=True)
+class ArtifactLine:
+    """One side-artifact transition recorded by an invocation."""
+
+    invocation: str
+    transition: str
+    kind: str
+    sha256: str
+    size: int
+    location: str
+    predecessor: str | None
+    prepared: str | None
+    at: str
+
+
+@sealed
+@final
+@dataclass(frozen=True)
+class ConfirmationLine:
+    """One successful origin confirmation recorded by an invocation."""
+
+    invocation: str
+    corpus: str
+    marker: str
+    artifact: str
+    world: str
+    view: str
+    location: str
+    verdict: str
+    at: str
+
+
+SharingEvent: TypeAlias = SharingLine | ArtifactLine | ConfirmationLine
+
+
+@sealed
+@final
+@dataclass(frozen=True)
 class InvocationRecord:
     invocation: str
     command: str
@@ -228,6 +335,7 @@ class InvocationRecord:
     outcome: Mapping[str, object] | None
     selection: SelectLine | None
     sharing: tuple[SharingLine, ...]
+    sharing_events: tuple[SharingEvent, ...]
 
 
 class LedgerWriter:
@@ -312,6 +420,32 @@ def _validated_line(line: Mapping[str, object], *, line_number: int | None) -> d
                 "transition",
                 "at",
             },
+            "artifact": {
+                "line",
+                "version",
+                "invocation",
+                "transition",
+                "kind",
+                "sha256",
+                "size",
+                "location",
+                "predecessor",
+                "prepared",
+                "at",
+            },
+            "confirmation": {
+                "line",
+                "version",
+                "invocation",
+                "corpus",
+                "marker",
+                "artifact",
+                "world",
+                "view",
+                "location",
+                "verdict",
+                "at",
+            },
         }[kind]
         if kind == "session-open" and "project" in line:
             expected = expected | {"project"}  # an earlier session-open omits it
@@ -344,23 +478,44 @@ def _validated_line(line: Mapping[str, object], *, line_number: int | None) -> d
         elif kind == "select":
             require_invocation_id(line["invocation"])
             require_selection(line["project"], "select project")
-        elif kind == "sharing":
+        elif kind in ("sharing", "confirmation"):
             require_invocation_id(line["invocation"])
             require_hex(line["corpus"], 32, "corpus id")
             require_hex(line["marker"], 32, "marker")
             require_hex(line["artifact"], 64, "artifact")
             require_hex(line["world"], 32, "world id")
             require_sharing_view(line["view"], "view")
-            if type(line["source"]) is not str:
-                raise ValueError("source must be a string")
-            require_utf8(line["source"], "source")
-            require_utf8(_require_str(line["location"], "location"), "location")
-            require_utf8(_require_str(line["verdict"], "verdict"), "verdict")
-            if line["transition"] not in TRANSITIONS:
-                raise ValueError(f"transition must be one of {list(TRANSITIONS)}: {line['transition']!r}")
-            _require_str(line["at"], "at")
+            if kind == "sharing":
+                if type(line["source"]) is not str:
+                    raise ValueError("source must be a string")
+                require_utf8(line["source"], "source")
+                require_utf8(_require_str(line["location"], "location"), "location")
+                require_utf8(_require_str(line["verdict"], "verdict"), "verdict")
+                if line["transition"] not in TRANSITIONS:
+                    raise ValueError(f"transition must be one of {list(TRANSITIONS)}: {line['transition']!r}")
+                _require_str(line["at"], "at")
+            else:
+                require_remote_location(line["location"])
+                if type(line["verdict"]) is not str or line["verdict"] != "validated":
+                    raise ValueError("confirmation verdict must be validated")
+        elif kind == "artifact":
+            require_invocation_id(line["invocation"])
+            transition = line["transition"]
+            if type(transition) is not str or transition not in ARTIFACT_TRANSITIONS:
+                raise ValueError(f"artifact transition must be one of {ARTIFACT_TRANSITIONS}")
+            _validate_artifact_evidence(
+                line["kind"], line["sha256"], line["size"], line["location"], line["predecessor"], line["prepared"]
+            )
+            if transition == "imported" and line["kind"] != "providers":
+                raise ValueError("an imported artifact must be providers")
+            if (transition == "completed") != (line["prepared"] is not None):
+                raise ValueError("prepared is required for a completed artifact and must be null otherwise")
         else:
             _require_str(line["at"], "at")
+        if kind in ("artifact", "confirmation"):
+            if type(line["version"]) is not int or line["version"] != 1:
+                raise ValueError(f"{kind} version must be 1")
+            require_utf8(_require_str(line["at"], "at"), "at")
     except (ValueError, TypeError) as caught:
         raise LedgerMalformed(f"{where}: {caught}") from caught
     return dict(line)
@@ -373,8 +528,8 @@ class LedgerReader:
     any line the writer's protocol cannot produce (an `act` or
     `invocation-close` naming an invocation never opened or already closed, a
     repeated `invocation-open`, a `select` naming anything but the current
-    invocation, a second `select` in one invocation, or any line after
-    `session-close`) — so every
+    invocation, a second `select` in one invocation, a sharing event naming
+    anything but the current invocation, or any line after `session-close`) — so every
     `act`/`invocation-close` here targets an invocation this loop has already
     recorded, and no salvaging is needed."""
 
@@ -390,8 +545,8 @@ class LedgerReader:
         self._order: list[str] = []
         acts: dict[str, list[ActLine]] = {}
         selections: dict[str, SelectLine] = {}
-        shared: dict[str, list[SharingLine]] = {}
-        sharing_order: list[SharingLine] = []
+        shared: dict[str, list[SharingEvent]] = {}
+        sharing_order: list[SharingEvent] = []
         attributed: list[tuple[ActLine, CoordinationAddress | None]] = []
         standing = self.initial_project
         for line in lines[1:]:
@@ -400,7 +555,7 @@ class LedgerReader:
                 invocation = str(line["invocation"])
                 self._order.append(invocation)
                 self._records[invocation] = InvocationRecord(
-                    invocation, str(line["command"]), str(line["input_digest"]), (), None, None, ()
+                    invocation, str(line["command"]), str(line["input_digest"]), (), None, None, (), ()
                 )
                 acts[invocation] = []
                 shared[invocation] = []
@@ -419,28 +574,60 @@ class LedgerReader:
                 invocation = str(line["invocation"])
                 standing = require_selection(line["project"], "select project")
                 selections[invocation] = SelectLine(invocation, standing)
-            elif kind == "sharing":
+            elif kind in _SHARING_EVENT_KINDS:
                 invocation = str(line["invocation"])
-                record = SharingLine(
-                    invocation,
-                    str(line["corpus"]),
-                    str(line["marker"]),
-                    str(line["artifact"]),
-                    str(line["world"]),
-                    str(line["view"]),
-                    str(line["source"]),
-                    str(line["location"]),
-                    str(line["verdict"]),
-                    str(line["transition"]),
-                    str(line["at"]),
-                )
-                shared[invocation].append(record)
-                sharing_order.append(record)
+                if kind == "sharing":
+                    event = SharingLine(
+                        invocation,
+                        str(line["corpus"]),
+                        str(line["marker"]),
+                        str(line["artifact"]),
+                        str(line["world"]),
+                        str(line["view"]),
+                        str(line["source"]),
+                        str(line["location"]),
+                        str(line["verdict"]),
+                        str(line["transition"]),
+                        str(line["at"]),
+                    )
+                elif kind == "artifact":
+                    event = ArtifactLine(
+                        invocation,
+                        str(line["transition"]),
+                        str(line["kind"]),
+                        str(line["sha256"]),
+                        cast(int, line["size"]),
+                        str(line["location"]),
+                        cast(str | None, line["predecessor"]),
+                        cast(str | None, line["prepared"]),
+                        str(line["at"]),
+                    )
+                else:
+                    event = ConfirmationLine(
+                        invocation,
+                        str(line["corpus"]),
+                        str(line["marker"]),
+                        str(line["artifact"]),
+                        str(line["world"]),
+                        str(line["view"]),
+                        str(line["location"]),
+                        str(line["verdict"]),
+                        str(line["at"]),
+                    )
+                shared[invocation].append(event)
+                sharing_order.append(event)
             elif kind == "invocation-close":
                 invocation = str(line["invocation"])
                 current = self._records[invocation]
                 self._records[invocation] = InvocationRecord(
-                    invocation, current.command, current.input_digest, (), validated_outcome(line["outcome"]), None, ()
+                    invocation,
+                    current.command,
+                    current.input_digest,
+                    (),
+                    validated_outcome(line["outcome"]),
+                    None,
+                    (),
+                    (),
                 )
         for invocation, record in list(self._records.items()):
             self._records[invocation] = InvocationRecord(
@@ -450,10 +637,11 @@ class LedgerReader:
                 tuple(acts.get(invocation, ())),
                 record.outcome,
                 selections.get(invocation),
-                tuple(shared.get(invocation, ())),
+                tuple(event for event in shared[invocation] if isinstance(event, SharingLine)),
+                tuple(shared[invocation]),
             )
         self._attributed = tuple(attributed)
-        self._sharing = tuple(sharing_order)
+        self._sharing_events = tuple(sharing_order)
 
     @property
     def open_invocations(self) -> tuple[str, ...]:
@@ -469,7 +657,11 @@ class LedgerReader:
 
     def sharing(self) -> tuple[SharingLine, ...]:
         """Every sharing line in ledger order, across invocations."""
-        return self._sharing
+        return tuple(event for event in self._sharing_events if isinstance(event, SharingLine))
+
+    def sharing_events(self) -> tuple[SharingEvent, ...]:
+        """Every sharing, artifact and confirmation line, in ledger order."""
+        return self._sharing_events
 
     def invocations(self) -> tuple[InvocationRecord, ...]:
         return tuple(self._records[i] for i in self._order)
@@ -484,7 +676,8 @@ def _parse(session_id: str, raw: bytes) -> LedgerReader:
     an `act` or `invocation-close` naming an invocation never opened or
     already closed, a repeated `invocation-open`, a `select` naming an
     invocation never opened, one naming anything but the current invocation
-    (the writer's currency, replayed), a second `select` in one invocation, or
+    (the writer's currency, replayed), a second `select` in one invocation,
+    a sharing event naming anything but the current invocation, or
     any line after `session-close` (fail-early forbids salvaging any of
     these rather than tolerating and reporting around them)."""
     if not raw:
@@ -544,13 +737,13 @@ def _parse(session_id: str, raw: bytes) -> LedgerReader:
                 if invocation in selected:
                     raise LedgerMalformed(f"line {number}: invocation {invocation!r} already holds a select")
                 selected.add(invocation)
-            elif kind == "sharing":
+            elif kind in _SHARING_EVENT_KINDS:
                 invocation = str(validated["invocation"])
                 if invocation not in opened:
-                    raise LedgerMalformed(f"line {number}: sharing names invocation {invocation!r}, never opened")
+                    raise LedgerMalformed(f"line {number}: {kind} names invocation {invocation!r}, never opened")
                 if invocation != current:
                     raise LedgerMalformed(
-                        f"line {number}: sharing names invocation {invocation!r}, not the current invocation ({current!r})"
+                        f"line {number}: {kind} names invocation {invocation!r}, not the current invocation ({current!r})"
                     )
             elif kind == "session-close":
                 session_closed_at = number

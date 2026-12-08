@@ -26,12 +26,18 @@ from beliefs.profile import ProfileSpec
 from beliefs.root import durable_executor_factory, durable_operation_port, holdings_seam, log_seam, store_identity
 from beliefs.session.claim import ChainClaim, claim_chain
 from beliefs.session.ledger import (
+    ARTIFACT_KINDS,
+    ARTIFACT_TRANSITIONS,
     TRANSITIONS,
     ActLine,
+    ArtifactEvidence,
+    ArtifactLine,
+    ConfirmationLine,
     InvocationRecord,
     LedgerReader,
     LedgerWriter,
     SelectLine,
+    SharingEvent,
     SharingEvidence,
     SharingLine,
     ledger_path,
@@ -56,18 +62,24 @@ from beliefs.world import WorldConfig, load_manifest
 from beliefs.world.logmodel import ChainView, WellFormedView
 
 __all__ = [
+    "ARTIFACT_KINDS",
+    "ARTIFACT_TRANSITIONS",
     "TRANSITIONS",
     "ActLine",
+    "ArtifactEvidence",
+    "ArtifactLine",
     "Claim",
     "ClaimDone",
     "ClaimFresh",
     "ClaimMismatch",
     "ClaimOpen",
+    "ConfirmationLine",
     "InvocationRecord",
     "KernelRefusalValue",
     "LedgerReader",
     "ScopedWriter",
     "SelectLine",
+    "SharingEvent",
     "SharingEvidence",
     "SharingLine",
     "WriterSession",

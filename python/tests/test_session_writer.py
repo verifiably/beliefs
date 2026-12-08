@@ -325,7 +325,7 @@ def test_delete_ledgers_an_empty_record_list(tmp_path):
     assert session.invocation_acts("A")[-1].record_ids == ()
 
 
-def test_the_scoped_writer_exposes_the_twenty_four_methods_the_routes_and_its_invocation(tmp_path):
+def test_the_scoped_writer_exposes_only_its_declared_interface():
     public = {name for name in dir(ScopedWriter) if not name.startswith("_")}
     assert public == {
         "add",
@@ -347,6 +347,8 @@ def test_the_scoped_writer_exposes_the_twenty_four_methods_the_routes_and_its_in
         "audit",
         "recheck",
         "record_sharing",
+        "record_artifact",
+        "confirm_origin",
         "restore_root",
         "admit_publication",
         "retire",
@@ -1144,11 +1146,12 @@ def test_a_failed_sharing_append_leaves_the_index_unchanged_and_ends_the_session
     with pytest.raises(SessionLedgerFailed):
         writer.record_sharing(EVIDENCE, transition="bound", verdict="validated")
     monkeypatch.undo()
-    assert session._index["A"].sharing == []
+    assert session._index["A"].sharing_events == []
     frozen = ledger_file(session).read_bytes()
     for call in (
         lambda: writer.record_sharing(EVIDENCE, transition="bound", verdict="validated"),
         lambda: session.invocation_sharing("A"),
+        lambda: session.invocation_sharing_events("A"),
         lambda: session.invocation_acts("A"),
         lambda: session.claim_invocation("B", "mint", DIGEST),
         lambda: session.close_invocation("A", {"done": []}),

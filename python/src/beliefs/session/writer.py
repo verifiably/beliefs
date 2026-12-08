@@ -8,7 +8,7 @@ import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeAlias, final
 
@@ -19,6 +19,7 @@ from beliefs.corpus import CoordinationResolver, CorpusWriter, Finding, Operatio
 from beliefs.errors import (
     CoordinationUnavailable,
     LogEvidenceRefused,
+    OriginCopyInvalid,
     PermitExceeded,
     PermitFact,
     ProjectNotResolvable,
@@ -38,7 +39,7 @@ from beliefs.errors import (
 from beliefs.holdings.seam import StoreActSeam
 from beliefs.permit import Authority, RequiredCapabilities, WritePermit, permit_covers, scoped_authority
 from beliefs.profile import ProfileSpec
-from beliefs.root import log_seam, moment_seam, open_world
+from beliefs.root import evaluate_copy, log_seam, moment_seam, open_world
 from beliefs.runrecord import OperationPort
 from beliefs.sealed import sealed
 from beliefs.session.claim import ChainClaim
@@ -46,12 +47,17 @@ from beliefs.session.job_stop import GovernedJob, JobStop
 from beliefs.session.ledger import (
     TRANSITIONS,
     ActLine,
+    ArtifactEvidence,
+    ArtifactLine,
+    ConfirmationLine,
     LedgerWriter,
     SelectLine,
+    SharingEvent,
     SharingEvidence,
     SharingLine,
     require_hex,
     require_invocation_id,
+    require_remote_location,
     require_utf8,
     utc_now,
     validated_outcome,
@@ -160,7 +166,7 @@ class _Invocation:
     acts: list[ActLine]
     outcome: Mapping[str, object] | None
     selection: SelectLine | None = None
-    sharing: list[SharingLine] = field(default_factory=list)
+    sharing_events: list[SharingEvent] = field(default_factory=list)
 
 
 def require_project_address(address: object) -> CoordinationAddress:
@@ -513,23 +519,6 @@ class WriterSession:
             raise ValueError("verdict must be a non-empty string")
         require_utf8(verdict, "verdict")
         with self._hold(invocation):
-            at = utc_now()
-            self._ledger.append(
-                {
-                    "line": "sharing",
-                    "invocation": invocation,
-                    "corpus": evidence.corpus,
-                    "marker": evidence.marker,
-                    "artifact": evidence.artifact,
-                    "world": evidence.world,
-                    "view": evidence.view,
-                    "source": evidence.source,
-                    "location": evidence.location,
-                    "verdict": verdict,
-                    "transition": transition,
-                    "at": at,
-                }
-            )
             line = SharingLine(
                 invocation,
                 evidence.corpus,
@@ -541,17 +530,30 @@ class WriterSession:
                 evidence.location,
                 verdict,
                 transition,
-                at,
+                utc_now(),
             )
-            self._index[invocation].sharing.append(line)
+            self._append_sharing_event(line)
             return line
 
+    def _append_sharing_event(self, event: SharingEvent) -> None:
+        """Append under the current invocation's hold, then update its index."""
+        if isinstance(event, SharingLine):
+            wire = {"line": "sharing", **asdict(event)}
+        else:
+            kind = "artifact" if isinstance(event, ArtifactLine) else "confirmation"
+            wire = {"line": kind, "version": 1, **asdict(event)}
+        self._ledger.append(wire)
+        self._index[event.invocation].sharing_events.append(event)
+
     def invocation_sharing(self, invocation_id: str) -> tuple[SharingLine, ...]:
+        return tuple(event for event in self.invocation_sharing_events(invocation_id) if isinstance(event, SharingLine))
+
+    def invocation_sharing_events(self, invocation_id: str) -> tuple[SharingEvent, ...]:
         invocation = require_invocation_id(invocation_id)
         with self._lock:
             self._require_live()
             entry = self._index.get(invocation)
-            return () if entry is None else tuple(entry.sharing)
+            return () if entry is None else tuple(entry.sharing_events)
 
     def _require_current(self, invocation: str) -> None:
         with self._lock:
@@ -756,10 +758,7 @@ def _terminal_status(statuses: Sequence[StatusRecord], corpus_id: str) -> str | 
 
 
 class ScopedWriter:
-    """The facade a handler holds: nine corpus-write methods, the
-    two session routes, the sharing record and its
-    three act doors (including the retirement door),
-    the publish and resume doors, one invocation."""
+    """The corpus, session, sharing and publication doors for one invocation."""
 
     __slots__ = ("_authority", "_invocation", "_session", "_writer")
 
@@ -796,6 +795,53 @@ class ScopedWriter:
                 "retired from ScopedWriter.retire"
             )
         return self._session._record_sharing(self._invocation, evidence, transition=transition, verdict=verdict)
+
+    def record_artifact(self, evidence: ArtifactEvidence, *, transition: str) -> ArtifactLine:
+        """Record evidence for side-artifact bytes already installed by the caller."""
+        self._authority.require("registry")
+        if type(evidence) is not ArtifactEvidence:
+            raise TypeError("record_artifact takes an ArtifactEvidence")
+        with self._session._hold(self._invocation):
+            line = ArtifactLine(
+                self._invocation,
+                transition,
+                evidence.kind,
+                evidence.sha256,
+                evidence.size,
+                evidence.location,
+                evidence.predecessor,
+                evidence.prepared,
+                utc_now(),
+            )
+            self._session._append_sharing_event(line)
+            return line
+
+    def confirm_origin(self, root: Path, observers: ObserverSet, *, evidence: SharingEvidence) -> ConfirmationLine:
+        """Bind and verify a publication copy before recording its origin confirmation."""
+        from beliefs.world.anchors import CorpusSubject
+
+        _require_door_arguments(root, observers, evidence)
+        with self._session._hold(self._invocation):
+            self._authority.require("registry")
+            require_remote_location(evidence.location)
+            subject = CorpusSubject(evidence.corpus)
+            _bind_sharing_evidence(root, evidence, observers, subject=subject)
+            verdict = evaluate_copy(root, subject, observers)
+            if verdict != "validated":
+                raise OriginCopyInvalid(verdict)
+            line = ConfirmationLine(
+                self._invocation,
+                evidence.corpus,
+                evidence.marker,
+                evidence.artifact,
+                evidence.world,
+                evidence.view,
+                evidence.location,
+                verdict,
+                utc_now(),
+            )
+            self._session._append_sharing_event(line)
+            return line
 
     def restore_root(
         self, root: Path, subject: CorpusSubject, observers: ObserverSet, *, evidence: SharingEvidence

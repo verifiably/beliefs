@@ -1853,6 +1853,14 @@ class SharingEvidenceDisagrees(WriteRefused):
         self.found = found
 
 
+class OriginCopyInvalid(WriteRefused):
+    """A publication copy did not validate for origin confirmation."""
+
+    def __init__(self, verdict: str) -> None:
+        super().__init__(f"the origin copy did not validate: {verdict}")
+        self.verdict = verdict
+
+
 class PlanRefused(WriteRefused):
     """The operation seam's preflight refused the plan — shape, a reserved
     leaf, or the record ceiling — before any intent. Wraps the executor layer's `PlanRefusedError` so the

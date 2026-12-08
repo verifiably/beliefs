@@ -333,7 +333,8 @@ appended before the seal cannot fulfil it, and a holdings act whose store call w
 in progress writes that call's `act` line and is then refused at its publication,
 leaving its corpus intent unfulfilled. After the seal, `claim_invocation` and
 `select_project` raise `SessionSealed`; `close_invocation`, `close()` and the reads
-(`invocation_acts`, `invocation_selection`, `invocation_sharing`) are admitted. The
+(`invocation_acts`, `invocation_selection`, `invocation_sharing` and
+`invocation_sharing_events`) are admitted. The
 seal writes no ledger line, and the chain claims stay held until `close()`.
 `close()` made from inside an act's own hold raises `SessionProtocolError` before
 it writes or releases anything, since the act would then commit past a completed
@@ -464,6 +465,36 @@ the move-source intent, and for a held-tree registration, the tree-write intent)
 lock, across object placement and across each store transaction and its `act` line.
 Holdings takes the corpus root's operation lock around an intent append or a
 publication, so a writer holds one operation lock at a time.
+
+An attended session can record two versioned lines for its current invocation.
+Both doors require the `registry` family and append with `version: 1`.
+
+- `ScopedWriter.record_artifact(evidence, transition=...)` appends an `artifact`
+  line with `invocation`, `transition`, `kind`, `sha256`, `size`, `location`,
+  `predecessor`, `prepared` and `at`. The `ArtifactEvidence` names `catalog` or
+  `providers` bytes, a 64-lowercase-hex SHA-256 digest, and a positive integer
+  byte count. `predecessor` is null or a different digest. The transitions are
+  `followed`, `prepared`, `completed` and `imported`. Only `providers` can be
+  imported. A completion names its preparation as `<session id>:<invocation id>`
+  in `prepared`, which is null for every other transition. The caller installs
+  the bytes before recording the evidence.
+- `ScopedWriter.confirm_origin(root, observers, evidence=...)` binds the
+  corpus id, marker, head artifact digest, publisher world and pinned view to
+  the supplied publication copy and observers. It verifies the copy without
+  granting read serviceability or changing the world registry. A successful
+  `confirmation` line carries `invocation`, `corpus`, `marker`, `artifact`,
+  `world`, `view`, `location`, `verdict` and `at`. The verdict is `validated`.
+  A different evaluation verdict raises `OriginCopyInvalid` and appends no line.
+  The evidence's original `source` is unchanged.
+
+Both line kinds require a canonical HTTPS `location` under `Destination.remote`.
+The reader refuses an unsupported version, a missing or extra field, or a line
+naming an invocation other than the current one. `LedgerReader.sharing_events()`
+returns `SharingLine`, `ArtifactLine` and `ConfirmationLine` in ledger order.
+`InvocationRecord.sharing_events` and `WriterSession.invocation_sharing_events(id)`
+return the same sequence for one invocation. `LedgerReader.sharing()`,
+`InvocationRecord.sharing` and `WriterSession.invocation_sharing(id)` return just
+the original `SharingLine` sequence. Existing ledger lines keep their wire shapes.
 
 **Reading entries after a tip.** `beliefs.after.read_after(root, *, genesis,
 after, through=None)` answers what a chain recorded since a tip a caller saw (a

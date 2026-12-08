@@ -189,6 +189,118 @@ def test_restore_root_of_a_disagreeing_copy_ledgers_the_refusing_verdict_and_gra
     assert x.session.invocation_sharing("A") == (line,)
 
 
+# --- artifact and origin evidence --------------------------------------------------------
+def test_record_artifact_appends_only_evidence_under_registry_authority(tmp_path):
+    from beliefs import session as session_package
+
+    session, _ = make_session(tmp_path)
+    session.claim_invocation("A", "export", DIGEST)
+    writer = session.scoped(SHARING, "A")
+    evidence = session_package.ArtifactEvidence("catalog", DIGEST, 12, "https://remote.test/a", None, None)
+    line = writer.record_artifact(evidence, transition="prepared")
+    assert (line.invocation, line.transition, line.kind, line.sha256, line.size, line.location) == (
+        "A",
+        "prepared",
+        "catalog",
+        DIGEST,
+        12,
+        "https://remote.test/a",
+    )
+    assert line.predecessor is None and line.prepared is None
+    assert session.invocation_sharing_events("A") == (line,)
+    assert session.invocation_sharing("A") == ()
+    assert session.invocation_acts("A") == ()
+    assert open_ledger_reader(session.operations_root, session.session_id).sharing_events() == (line,)
+
+
+def test_record_artifact_refuses_without_registry_authority(tmp_path):
+    from beliefs import session as session_package
+
+    session, _ = make_session(tmp_path)
+    session.claim_invocation("A", "export", DIGEST)
+    writer = session.scoped(RequiredCapabilities.coordination(), "A")
+    evidence = session_package.ArtifactEvidence("catalog", DIGEST, 12, "https://remote.test/a", None, None)
+    before = ledger_path(session.operations_root, session.session_id).read_bytes()
+    with pytest.raises(PermitExceeded) as caught:
+        writer.record_artifact(evidence, transition="prepared")
+    assert caught.value.requirement.name == "registry"
+    assert ledger_path(session.operations_root, session.session_id).read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    ("position", "value", "field"),
+    [
+        (0, "publication", "kind"),
+        (1, "A" * 64, "sha256"),
+        (2, True, "size"),
+        (3, "https://REMOTE.test/a", "location"),
+        (4, DIGEST, "predecessor"),
+        (5, "invalid", "prepared"),
+    ],
+)
+def test_artifact_evidence_refuses_invalid_fields(position, value, field):
+    from beliefs import session as session_package
+
+    values = ["catalog", DIGEST, 12, "https://remote.test/a", None, None]
+    values[position] = value
+    with pytest.raises(ValueError, match=field):
+        session_package.ArtifactEvidence(*values)
+
+
+def test_confirm_origin_ledgers_validated_without_restoring_or_admitting(certified_work, exported_publication):
+    x = shared(certified_work, exported_publication)
+    bound = x.writer.record_sharing(x.evidence, transition="bound", verdict="bound")
+    before = tree(x.copy)
+    line = x.writer.confirm_origin(x.copy, x.observers, evidence=x.evidence)
+    assert dataclasses.asdict(line) == {
+        "invocation": "A",
+        "corpus": x.cid,
+        "marker": x.evidence.marker,
+        "artifact": x.evidence.artifact,
+        "world": x.evidence.world,
+        "view": x.evidence.view,
+        "location": x.evidence.location,
+        "verdict": "validated",
+        "at": line.at,
+    }
+    assert read_lifecycle_state(x.copy) is LifecycleState.METADATA_LESS
+    assert tree(x.copy) == before
+    assert all(record.corpus_id != x.cid for record in admissions(x))
+    assert x.session.invocation_sharing_events("A") == (bound, line)
+    assert x.session.invocation_sharing("A") == (bound,)
+    assert open_ledger_reader(x.session.operations_root, x.session.session_id).sharing_events() == (bound, line)
+
+
+def test_confirm_origin_refuses_a_disagreeing_marker(certified_work, exported_publication):
+    x = shared(certified_work, exported_publication)
+    before = ledger_path(x.session.operations_root, x.session.session_id).read_bytes()
+    with pytest.raises(SharingEvidenceDisagrees) as caught:
+        x.writer.confirm_origin(x.copy, x.observers, evidence=dataclasses.replace(x.evidence, marker=OTHER["marker"]))
+    assert caught.value.field == "marker"
+    assert ledger_path(x.session.operations_root, x.session.session_id).read_bytes() == before
+
+
+def test_confirm_origin_refuses_a_corrupt_chain(certified_work, exported_publication):
+    from beliefs import errors
+
+    x = shared(certified_work, exported_publication)
+    tamper_one_selected_record(x.copy)
+    before = ledger_path(x.session.operations_root, x.session.session_id).read_bytes()
+    with pytest.raises(WriteRefused) as caught:
+        x.writer.confirm_origin(x.copy, x.observers, evidence=x.evidence)
+    assert isinstance(caught.value, errors.OriginCopyInvalid)
+    assert caught.value.verdict != "validated"
+    assert ledger_path(x.session.operations_root, x.session.session_id).read_bytes() == before
+
+
+def test_confirm_origin_refuses_without_registry_authority(certified_work, exported_publication, monkeypatch):
+    x = shared(certified_work, exported_publication, required=RequiredCapabilities.coordination())
+    refuse_any_read(monkeypatch)
+    with pytest.raises(PermitExceeded) as caught:
+        x.writer.confirm_origin(x.copy, x.observers, evidence=x.evidence)
+    assert caught.value.requirement.name == "registry"
+
+
 # --- admit_publication -------------------------------------------------------------------
 def test_admit_publication_admits_a_replica_under_the_session_actor_and_ledgers_admitted(
     certified_work, exported_publication
@@ -630,7 +742,7 @@ def test_a_failed_retired_append_ends_the_session_and_a_successor_ledgers_alread
         x.writer.retire(x.copy, x.observers, evidence=x.evidence)
     monkeypatch.undo()
 
-    assert x.session._index["A"].sharing == [x.admitted]
+    assert x.session._index["A"].sharing_events == [x.admitted]
     for call in (
         lambda: x.writer.retire(x.copy, x.observers, evidence=x.evidence),
         lambda: x.session.invocation_sharing("A"),

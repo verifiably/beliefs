@@ -122,6 +122,8 @@ def test_lines_are_canonical_json_one_per_line():
         "session-close",
         "select",
         "sharing",
+        "artifact",
+        "confirmation",
     }
 
 
@@ -156,6 +158,8 @@ def test_the_reader_round_trips_every_line(tmp_path):
     assert record.command == "mint" and record.input_digest == DIGEST
     assert record.acts == (ActLine("A", WORLD, ENTRY, INTENT, (("u1", "proposition:p1"),)),)
     assert record.outcome == {"done": [["u1", "proposition:p1"]]}
+    assert record.sharing == record.sharing_events == ()
+    assert reader.sharing_events() == ()
     assert reader.invocation("A") is record and reader.invocation("Z") is None
 
 
@@ -744,13 +748,167 @@ def test_a_sharing_line_holding_an_escaped_surrogate_is_refused(tmp_path, field)
         open_ledger_reader(tmp_path, SESSION)
 
 
-def test_line_kinds_gains_sharing():
-    assert LINE_KINDS[-1] == "sharing"
-
-
 def test_the_session_package_exports_the_sharing_records():
     import beliefs.session as session_package
 
     for name in ("SharingEvidence", "SharingLine", "TRANSITIONS"):
         assert name in session_package.__all__
     assert session_package.TRANSITIONS == TRANSITIONS == ("bound", "fetched", "admitted", "mounted", "retired")
+
+
+LOCATION = "https://remote.test/a"
+PREPARED = f"{SESSION}:A"
+
+
+def artifact(name="A", **changes):
+    return {
+        "line": "artifact",
+        "version": 1,
+        "invocation": name,
+        "transition": "prepared",
+        "kind": "catalog",
+        "sha256": DIGEST,
+        "size": 12,
+        "location": LOCATION,
+        "predecessor": None,
+        "prepared": None,
+        "at": AT,
+        **changes,
+    }
+
+
+def confirmation(name="A", **changes):
+    return {
+        "line": "confirmation",
+        "version": 1,
+        "invocation": name,
+        "corpus": CORPUS,
+        "marker": "5" * 32,
+        "artifact": "6" * 64,
+        "world": WORLD,
+        "view": SUBORDINATE,
+        "location": LOCATION,
+        "verdict": "validated",
+        "at": AT,
+        **changes,
+    }
+
+
+def test_sharing_events_round_trip_in_ledger_order(tmp_path):
+    from beliefs import session as session_package
+
+    path = ledger_path(tmp_path, SESSION)
+    path.parent.mkdir(parents=True)
+    writer = LedgerWriter(path)
+    try:
+        for line in (
+            open_line(),
+            invocation_open("A"),
+            artifact(predecessor=ENTRY),
+            sharing("A", transition="bound"),
+            confirmation(),
+            invocation_close("A"),
+            invocation_open("B"),
+            sharing("B", transition="mounted"),
+            artifact("B", transition="completed", predecessor=ENTRY, prepared=PREPARED),
+            artifact("B", transition="imported", kind="providers"),
+            artifact("B", transition="followed"),
+        ):
+            writer.append(line)
+    finally:
+        writer.close()
+
+    reader = open_ledger_reader(tmp_path, SESSION)
+    bound, mounted = reader.sharing()
+    assert (bound.transition, mounted.transition) == ("bound", "mounted")
+    artifact_type = session_package.ArtifactLine
+    confirmation_type = session_package.ConfirmationLine
+    assert reader.sharing_events() == (
+        artifact_type("A", "prepared", "catalog", DIGEST, 12, LOCATION, ENTRY, None, AT),
+        bound,
+        confirmation_type("A", CORPUS, "5" * 32, "6" * 64, WORLD, SUBORDINATE, LOCATION, "validated", AT),
+        mounted,
+        artifact_type("B", "completed", "catalog", DIGEST, 12, LOCATION, ENTRY, PREPARED, AT),
+        artifact_type("B", "imported", "providers", DIGEST, 12, LOCATION, None, None, AT),
+        artifact_type("B", "followed", "catalog", DIGEST, 12, LOCATION, None, None, AT),
+    )
+    record_a, record_b = reader.invocations()
+    assert record_a.sharing_events == reader.sharing_events()[:3] and record_a.sharing == (bound,)
+    assert record_b.sharing_events == reader.sharing_events()[3:] and record_b.sharing == (mounted,)
+
+
+@pytest.mark.parametrize(
+    ("line", "field", "value", "message"),
+    [
+        (artifact, "version", 2, "version"),
+        (artifact, "version", True, "version"),
+        (artifact, "version", 1.0, "version"),
+        (artifact, "invocation", "A:bad", "invocation"),
+        (artifact, "transition", "published", "transition"),
+        (artifact, "transition", "imported", "providers"),
+        (artifact, "transition", "completed", "prepared"),
+        (artifact, "kind", "publication", "artifact kind must"),
+        (artifact, "sha256", "A" * 64, "sha256"),
+        (artifact, "size", True, "size"),
+        (artifact, "size", 1.0, "size"),
+        (artifact, "size", 0, "size"),
+        (artifact, "location", "http://remote.test/a", "location"),
+        (artifact, "location", "https://REMOTE.test:443/a", "location"),
+        (artifact, "location", "https://", "location"),
+        (artifact, "predecessor", "a" * 63, "predecessor"),
+        (artifact, "predecessor", DIGEST, "predecessor"),
+        (artifact, "prepared", PREPARED, "prepared"),
+        (artifact, "at", "", "at must"),
+        (artifact, "extra", 1, "carries exactly"),
+        (confirmation, "version", "1", "version"),
+        (confirmation, "invocation", "", "invocation"),
+        (confirmation, "corpus", "A" * 32, "corpus"),
+        (confirmation, "marker", "5" * 31, "marker"),
+        (confirmation, "artifact", "6" * 63, "artifact"),
+        (confirmation, "world", "g" * 32, "world"),
+        (confirmation, "view", f"coord:{P}", "pinned"),
+        (confirmation, "location", "http://remote.test/a", "location"),
+        (confirmation, "location", "https://remote.test", "location"),
+        (confirmation, "verdict", "refuted", "verdict"),
+        (confirmation, "at", None, "at must"),
+        (confirmation, "source", "provider", "carries exactly"),
+    ],
+)
+def test_malformed_sharing_event_is_refused_on_append_and_read(tmp_path, line, field, value, message):
+    invalid = line(**{field: value})
+    write_ledger(tmp_path, open_line(), invocation_open("A"))
+    path = ledger_path(tmp_path, SESSION)
+    before = path.read_bytes()
+    writer = LedgerWriter(path)
+    try:
+        with pytest.raises(LedgerMalformed, match=f"an appended line.*{message}"):
+            writer.append(invalid)
+        assert path.read_bytes() == before
+    finally:
+        writer.close()
+    path.write_bytes(before + encode_line(invalid))
+    with pytest.raises(LedgerMalformed, match=f"line 3.*{message}"):
+        open_ledger_reader(tmp_path, SESSION)
+
+
+@pytest.mark.parametrize("prepared", ["not-a-token", f"{'g' * 32}:A", f"{SESSION}:a:b", f"{SESSION}:", True])
+def test_malformed_preparation_reference_is_refused(tmp_path, prepared):
+    write_ledger(tmp_path, open_line(), invocation_open("A"), artifact(transition="completed", prepared=prepared))
+    with pytest.raises(LedgerMalformed, match="line 3.*prepared"):
+        open_ledger_reader(tmp_path, SESSION)
+
+
+@pytest.mark.parametrize("line", [artifact, confirmation])
+def test_sharing_event_must_name_the_current_invocation(tmp_path, line):
+    write_ledger(tmp_path, open_line(), invocation_open("A"), invocation_open("B"), line())
+    with pytest.raises(LedgerMalformed, match="line 4.*not the current invocation"):
+        open_ledger_reader(tmp_path, SESSION)
+
+
+@pytest.mark.parametrize("line", [artifact, confirmation])
+def test_sharing_event_refuses_missing_field(tmp_path, line):
+    incomplete = line()
+    del incomplete["version"]
+    write_ledger(tmp_path, open_line(), invocation_open("A"), incomplete)
+    with pytest.raises(LedgerMalformed, match="line 3.*carries exactly"):
+        open_ledger_reader(tmp_path, SESSION)
