@@ -32,6 +32,7 @@ from beliefs._job_reports import pinned_directory
 from beliefs.acquisition import bearer_refusal
 from beliefs.adapter import (
     LOG_HANDLER_SCRIPT,
+    REPLAY_SNAKEMAKE_VERSION,
     SANDBOX_VENV,
     CapturedEnvironment,
     WorkflowDefinition,
@@ -1089,7 +1090,11 @@ def _execute_run(
         scratch = create_scratch_root(scratch_base)
         bundle = scratch / "bundle"
         code_identity = capture_bundle(code_roots, bundle)
-        captured = capture_closure() if workflow_venv is None else capture_closure(workflow_venv=workflow_venv)
+        captured = (
+            capture_closure()
+            if workflow_venv is None
+            else capture_closure(workflow_venv=workflow_venv, replay=expected_recipe_identity is not None)
+        )
         environment = captured.manifest
         captured_entrypoint = validate_entrypoint(bundle, entrypoint)
         if captured_entrypoint.read_bytes() != definition.snakefile:
@@ -1171,9 +1176,7 @@ def _execute_run(
 
         planning_dir = Path(tempfile.mkdtemp(prefix="planning-", dir=scratch_base))
         try:
-            planning_handler = planning_dir / "handler.py"
             planning_events = planning_dir / "events.jsonl"
-            planning_handler.write_text(LOG_HANDLER_SCRIPT)
             planning_staged = _stage_inputs(
                 addresses,
                 held_inputs,
@@ -1189,10 +1192,10 @@ def _execute_run(
                 directory=str(planning_dir),
                 targets=targets,
                 config=config,
-                log_handler=str(planning_handler),
                 cores=cores,
                 in_process_jobs=False,
                 dry_run=True,
+                snakemake_version=captured.snakemake_version,
             )
             planning_returncode, _ = run_engine(
                 planning_argv,
@@ -1214,18 +1217,16 @@ def _execute_run(
         )
 
         trace_dir = Path(tempfile.mkdtemp(prefix="trace-", dir=scratch.parent))
-        handler = trace_dir / "handler.py"
         events = trace_dir / "events.jsonl"
-        handler.write_text(LOG_HANDLER_SCRIPT)
         argv = build_argv(
             interpreter=sys.executable,
             snakefile=str(captured_entrypoint),
             directory=str(scratch),
             targets=targets,
             config=config,
-            log_handler=str(handler),
             cores=cores,
             in_process_jobs=False,
+            snakemake_version=captured.snakemake_version,
         )
         env = {**os.environ, "SCIENCE_TRACE_FILE": str(events)}
         require_executing_environment(recipe.environment)
@@ -1346,10 +1347,12 @@ def _execute_confined(
     _check_definition_plan(definition, recipe.nondeterminism)
     trace_file = f"{OUTPUT_ROOT}/{TRACE_DIR}/events.jsonl"
     relative_entrypoint = captured_entrypoint.relative_to(bundle.resolve()).as_posix()
-    environment = sandbox_environment(trace_file)
+    environment = sandbox_environment(trace_file, snakemake_version=captured.snakemake_version)
     environments = staging[0].cache_dir() if staging is not None else scratch_base / "environments"
     snapshot = materialize_snapshot(captured, environments)
     probe_path, probe_digest = stage_probe(scratch)
+    historical = captured.snakemake_version == REPLAY_SNAKEMAKE_VERSION
+    trace_handler = f"{OUTPUT_ROOT}/{TRACE_DIR}/handler.py" if historical else None
     check_bundle_intact(bundle, code_identity)
     inputs_before = fingerprint(output_root / "inputs")
 
@@ -1366,17 +1369,19 @@ def _execute_confined(
             series_graph=spec.estimand.series_graph if spec else (),
         )
         _check_staged_series(spec, profile, records, series_evidence, planning_root, held_inputs, planning_staged)
-        (planning_root / TRACE_DIR / "handler.py").write_text(LOG_HANDLER_SCRIPT)
+        if historical:
+            (planning_root / TRACE_DIR / "handler.py").write_text(LOG_HANDLER_SCRIPT)
         planning_argv = build_argv(
             interpreter=f"{SANDBOX_VENV}/bin/python",
             snakefile=f"{BUNDLE_ROOT}/{relative_entrypoint}",
             directory=OUTPUT_ROOT,
             targets=targets,
             config=config,
-            log_handler=f"{OUTPUT_ROOT}/{TRACE_DIR}/handler.py",
+            log_handler=trace_handler,
             cores=cores,
             in_process_jobs=True,
             dry_run=True,
+            snakemake_version=captured.snakemake_version,
         )
         planning_plan = mount_plan(
             snapshot=snapshot,
@@ -1428,17 +1433,18 @@ def _execute_confined(
     finally:
         shutil.rmtree(planning_root, ignore_errors=True)
 
-    handler = output_root / TRACE_DIR / "handler.py"
-    handler.write_text(LOG_HANDLER_SCRIPT)
+    if historical:
+        (output_root / TRACE_DIR / "handler.py").write_text(LOG_HANDLER_SCRIPT)
     execution_argv = build_argv(
         interpreter=f"{SANDBOX_VENV}/bin/python",
         snakefile=f"{BUNDLE_ROOT}/{relative_entrypoint}",
         directory=OUTPUT_ROOT,
         targets=targets,
         config=config,
-        log_handler=f"{OUTPUT_ROOT}/{TRACE_DIR}/handler.py",
+        log_handler=trace_handler,
         cores=cores,
         in_process_jobs=True,
+        snakemake_version=captured.snakemake_version,
     )
     execution_plan = mount_plan(
         snapshot=snapshot,

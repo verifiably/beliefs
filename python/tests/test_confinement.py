@@ -670,7 +670,8 @@ def test_bubblewrap_gone_after_intent_is_confinement_not_established_not_unavail
 
 # --- the declared environment and the bwrap argv -----------------------------
 def test_the_declared_environment_is_exactly_the_specs_set():
-    assert sandbox_environment(f"{OUTPUT_ROOT}/.trace/events.jsonl") == (
+    trace = f"{OUTPUT_ROOT}/.trace/events.jsonl"
+    expected = (
         ("HOME", "/science/out/.home"),
         ("LC_CTYPE", "C.UTF-8"),
         ("LD_LIBRARY_PATH", "/science/env/lib"),
@@ -682,6 +683,8 @@ def test_the_declared_environment_is_exactly_the_specs_set():
         ("PYTHONSAFEPATH", "1"),
         ("SCIENCE_TRACE_FILE", "/science/out/.trace/events.jsonl"),
     )
+    assert sandbox_environment(trace) == (*expected, ("USER", "science"))
+    assert sandbox_environment(trace, snakemake_version="8.11.4") == expected
 
 
 def test_the_bwrap_argv_binds_then_remounts_the_root_read_only_and_gates_through_the_probe(tmp_path):

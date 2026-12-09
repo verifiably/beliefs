@@ -362,7 +362,7 @@ session ledger.
 (`Path | None = None`) under the confined policy. When supplied, the boundary
 validates and captures the selected Linux CPython venv from files after kernel intent
 (sharing the trusted running CPython base, requiring `include-system-site-packages = false`,
-the pinned Snakemake version, only inert `.pth` files or uv's `_virtualenv.pth` +
+Snakemake 9.27.2 for new runs, only inert `.pth` files or uv's `_virtualenv.pth` +
 adjacent regular `_virtualenv.py` pair, and native libraries resolving beneath the
 selected venv, trusted base CPython or canonical `/lib`, `/lib64`, `/usr/lib`,
 `/usr/lib64` roots). An unsupported selected layout, engine, startup file or native
@@ -374,6 +374,15 @@ recipe identity, refusing drift with `recipe-identity-mismatch` and zero engine
 launches. Replayability of a selected-environment run requires retaining the
 prepared workflow venv and host-local verified snapshot (or restoring a candidate
 whose captured bytes yield the identical environment manifest).
+
+Planning and execution on 9.27.2 use the kernel's logger to capture job events.
+The launcher selects the engine adapter from Snakemake metadata covered by the
+captured environment manifest.
+Confined 9.27.2 launches declare the fixed username `USER=science` for the
+engine's run header.
+Replay can also open a retained 8.11.4 workflow environment and use its trace
+script. Both versions produce the same shape of job report. The same recipe
+identity check applies to both versions before launch.
 
 **Job reports.** Before each confined planning or execution launch, the host pins
 that launch's output directory. After exit it reads the event log and seed claims

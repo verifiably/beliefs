@@ -184,7 +184,9 @@ def test_each_confined_launch_executes_exactly_one_engine_argv(tmp_path):
     assert isinstance(outcome, RunMinted)
     receipt = outcome.run.occurrence.receipt
     for launch in (receipt.planning, receipt.execution):
-        assert launch.argv.count("-m") == 1 and "snakemake" in launch.argv
+        assert launch.argv.count("-c") == 1 and launch.argv[1] == "-c"
+        assert launch.argv.count("--logger") == 1
+        assert launch.argv[launch.argv.index("--logger") + 1] == "beliefs-trace"
     assert "--dryrun" in receipt.planning.argv
     assert "--dryrun" not in receipt.execution.argv
 
