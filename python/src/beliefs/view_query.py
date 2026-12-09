@@ -1,16 +1,19 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Literal, TypeAlias
+from typing import TYPE_CHECKING, Literal, TypeAlias
 
 from nodes.core.node import Node
 
 from beliefs import stored
 from beliefs.coordination import VIEW_KINDS
-from beliefs.errors import MalformedRecord
+from beliefs.errors import MalformedRecord, ValidationRefused
 from beliefs.identifiers import not_an_identifier
 from beliefs.identity import v1
+
+if TYPE_CHECKING:
+    from beliefs.profile import ProfileSpec
 
 VIEW_QUERY_VERSION = "science.view-query.v1"
 
@@ -190,6 +193,19 @@ def parse_view_query(value: object) -> ViewQuery:
         )
         parsed.append(Clause(members))
     return ViewQuery(tuple(sorted(parsed, key=lambda clause: v1.encode(clause.projection()))))
+
+
+def _parse_coordination_query(value: object, kind: str, profiles: Iterable[ProfileSpec]) -> ViewQuery:
+    """Parse once, then check the pin of every corpus that holds the query."""
+    query = parse_view_query(value)
+    for profile in profiles:
+        if VIEW_QUERY_VERSION not in profile.coordination_kinds[kind].query_versions:
+            raise ValidationRefused("view query version is not authorized for this coordination kind")
+        if query.world_kinds() - profile.coordination_query_kinds:
+            raise ValidationRefused("view query names a world kind outside the coordination contract vocabulary")
+        if query.relations() - profile.coordination_query_relations:
+            raise ValidationRefused("view query names a relation outside the coordination contract vocabulary")
+    return query
 
 
 def stored_query(node: Node) -> ViewQuery:

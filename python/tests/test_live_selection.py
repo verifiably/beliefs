@@ -454,6 +454,28 @@ def replace_relation(node, target):
 class TestCapturedTipFailures:
     """Final review I2: a tip's own damage stays with the tip."""
 
+    @pytest.mark.parametrize("legacy_first", [True, False])
+    def test_equal_copies_respect_both_holders_pins_in_either_path_order(self, tmp_path, legacy_first):
+        from coordination_fixtures import coordination_profile, mounted_root, raw_add
+
+        from beliefs.coordination import CoordinationAddress
+        from beliefs.world.live import TipRefused, capture_coordination
+
+        world, mounts, _roots = _setup(tmp_path)
+        legacy, current = coordination_profile(None), _v4()
+        legacy_name, current_name = ("a-copy", "z-copy") if legacy_first else ("z-copy", "a-copy")
+        project = _view(R3, W_, kind="project", clauses=[[{"kinds": ["composite"]}]])
+        for name, profile in ((legacy_name, legacy), (current_name, current)):
+            root = mounted_root(tmp_path / name, profile)
+            raw_add(root, project)
+            mounts[root] = profile
+
+        capture = capture_coordination(world, mounts, KINDS)
+
+        assert [tip.node.uid for tip in capture.tips(CoordinationAddress(W_))] == [R3]
+        assert capture.evaluate(R3) == TipRefused(R3, "query-malformed", ())
+        assert _selected(capture.evaluate(R2)) == (dataset_ref("d-a"),)
+
     def test_a_tip_without_a_query_is_refused_and_its_siblings_answer(self, tmp_path):
         from beliefs.world.live import TipRefused, TipSelection, capture_coordination
 

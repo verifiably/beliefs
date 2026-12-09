@@ -29,7 +29,14 @@ from nodes.core.structural_index import ResolvedEdge
 from beliefs import stored
 from beliefs.consulted import CorpusPins
 from beliefs.coordination import COORDINATION_KINDS, CoordinationAddress, CoordinationRevision, standing_tips
-from beliefs.corpus import CoordinationHistory, ReadView, _operation_lock_for, coordination_history, validated_node
+from beliefs.corpus import (
+    CoordinationHistory,
+    ReadView,
+    _operation_lock_for,
+    _require_distinct_corpus_ids,
+    coordination_history,
+    validated_node,
+)
 from beliefs.errors import (
     CaptureDrift,
     ContractMismatch,
@@ -45,7 +52,7 @@ from beliefs.errors import (
 from beliefs.identity import v1
 from beliefs.profile import ProfileSpec
 from beliefs.sealed import sealed
-from beliefs.view_query import ViewQuery, parse_view_query
+from beliefs.view_query import ViewQuery, _parse_coordination_query
 from beliefs.world import derive, registry
 from beliefs.world.selection import Unresolved, _denoted
 from beliefs.world.view import LocatedState
@@ -223,7 +230,7 @@ def evaluate_live_query(world: registry.World, query: ViewQuery) -> LiveSelectio
     )
 
 
-def _coverage(world: registry.World) -> tuple[dict[str, Path], tuple[str, ...]]:
+def _coverage(world: registry.World, *, name_duplicate_paths: bool = False) -> tuple[dict[str, Path], tuple[str, ...]]:
     """The registry's live admitted set, read under the world
     barrier and released before any capture, each corpus present or absent as
     `open_world_view` resolves it. No epoch is read."""
@@ -240,10 +247,12 @@ def _coverage(world: registry.World) -> tuple[dict[str, Path], tuple[str, ...]]:
                     f"{corpus_id}: a configured root claims a manifest this world cannot read, so it can say "
                     f"neither that the corpus is here nor that it is absent: {caught}"
                 ) from caught
-            if any(finding.code == "duplicate-carrier" for finding in status.findings):
+            duplicate = next((finding for finding in status.findings if finding.code == "duplicate-carrier"), None)
+            if duplicate is not None:
+                detail = f" ({duplicate.detail})" if name_duplicate_paths else ""
                 raise ResolutionRefused(
                     f"{corpus_id}: more than one configured carrier claims this corpus, so which bytes "
-                    "answer is a configuration question rather than a resolution"
+                    f"answer is a configuration question rather than a resolution{detail}"
                 )
             if status.present:
                 carriers[corpus_id] = registry._carrier_roots(world.config, corpus_id)[0]
@@ -432,6 +441,7 @@ class CoordinationCapture:
         stamp: CoordinationStamp,
         kinds: frozenset[str],
         history: CoordinationHistory,
+        profiles: Mapping[Path, ProfileSpec],
         world: _LiveCapture,
     ) -> None:
         self._stamp = stamp
@@ -443,6 +453,7 @@ class CoordinationCapture:
                 self._at[revision.address] = (*self._at.get(revision.address, ()), revision)
         self._tips = {address: standing_tips(found) for address, found in self._at.items()}
         self._tip_uids = {tip.node.uid: tip for tips in self._tips.values() for tip in tips}
+        self._tip_profiles = {uid: tuple(profiles[root] for root in history.holders[uid]) for uid in self._tip_uids}
         self._evaluated: dict[str, TipSelection | TipRefused] = {}
 
     @property
@@ -485,8 +496,8 @@ class CoordinationCapture:
         if "query" not in facet:
             return TipRefused(uid, "query-malformed", ())
         try:
-            query = parse_view_query(deepcopy(facet["query"]))
-        except (TypeError, ValueError):
+            query = _parse_coordination_query(facet["query"], tip.node.kind, self._tip_profiles[uid])
+        except (TypeError, ValueError, ValidationRefused):
             return TipRefused(uid, "query-malformed", ())
         try:
             denoted = _denoted(self._world, query)
@@ -530,12 +541,13 @@ def capture_coordination(
         if resolved in profiles:
             raise ValueError(f"coordination root {resolved} is mounted more than once")
         profiles[resolved] = profile
-    carriers, absent = _coverage(world)
+    carriers, absent = _coverage(world, name_duplicate_paths=True)
     live_roots = {Path(path).resolve(): corpus_id for corpus_id, path in carriers.items()}
     from beliefs.world import load_manifest
 
     order = {root: load_manifest(root).corpus_id for root in profiles}
     order.update(live_roots)
+    _require_distinct_corpus_ids(order)
     held: dict[Path, tuple[Node, ...]] = {}
     states: dict[Path, str] = {}
     damaged: list[str] = []
@@ -566,7 +578,7 @@ def capture_coordination(
         tuple(sorted(absent)),
     )
     return CoordinationCapture(
-        stamp, requested, history, _LiveCapture(recorded, world_records, _inbound(recorded, world_records))
+        stamp, requested, history, profiles, _LiveCapture(recorded, world_records, _inbound(recorded, world_records))
     )
 
 

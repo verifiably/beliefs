@@ -31,9 +31,11 @@ from beliefs.errors import (
     PredecessorMismatch,
     PredecessorNotStanding,
     ProjectNotResolvable,
+    ResolutionRefused,
     ValidationRefused,
 )
 from beliefs.profile import compile_profile
+from beliefs.world import registry
 
 A, B, C, D, E, F = (character * 32 for character in "abcdef")
 
@@ -64,6 +66,25 @@ def test_resolver_reopens_every_mount_and_is_order_inert(tmp_path, base_contract
     refusal = CoordinationRefused("divergent-view", (C, D))
     assert forward.resolve(CoordinationAddress(A)) == refusal
     assert CoordinationResolver({right: profile, left: profile}).resolve(CoordinationAddress(A)) == refusal
+
+
+def test_coordination_reads_and_writes_refuse_duplicate_corpus_ids(tmp_path, base_contract):
+    profile = coordination_profile(base_contract)
+    left = mounted_root(tmp_path / "left", profile)
+    right = mounted_root(tmp_path / "right", profile)
+    manifest = registry.load_manifest(left)
+    (right / "corpus.yaml").write_bytes(registry.manifest_bytes(manifest))
+    resolver = CoordinationResolver({left: profile, right: profile})
+    writer = CorpusWriter(left, DefaultExecutor, authority=FULL, coordination_resolver=resolver, profile=profile)
+
+    with pytest.raises(ResolutionRefused) as refusal:
+        resolver.resolve(CoordinationAddress(A))
+    assert manifest.corpus_id in str(refusal.value)
+    assert str(left) in str(refusal.value) and str(right) in str(refusal.value)
+
+    with pytest.raises(ResolutionRefused):
+        writer.mint_coordination("project", content=content_for("project"))
+    assert tuple(writer.read_view.iter_stored()) == ()
 
 
 def test_a_pinned_address_reads_an_immutable_superseded_revision(tmp_path, base_contract):
@@ -236,6 +257,15 @@ def test_a_query_relation_outside_the_contract_refuses(tmp_path, base_contract):
     }
     with pytest.raises(ValidationRefused, match="relation"):
         writer.mint_coordination("project", content=content_for("project", query=query))
+
+
+def test_a_query_version_outside_the_kind_declaration_refuses(tmp_path, base_contract):
+    document = deepcopy(COORDINATION_DOCUMENT)
+    document["kinds"]["project"]["query_versions"] = []
+    writer = writer_with_document(tmp_path, base_contract, document)
+
+    with pytest.raises(ValidationRefused, match="version is not authorized"):
+        writer.mint_coordination("project", content=content_for("project"))
 
 
 def test_query_syntax_is_refused_but_world_anchors_need_not_resolve(tmp_path, base_contract):

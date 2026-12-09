@@ -112,6 +112,15 @@ diagnosed the same way. Addresses share one namespace across kinds: a genesis re
 an address the mounted history already holds (`CoordinationAddressOccupied`), and a
 root address is held by anything stored under that root.
 
+The resolver refuses two mounted paths claiming one corpus id before reducing
+their history. A bound read (`capture_coordination`) applies this check to the
+union of coordination mounts and present live carriers, including retired
+mounts, and names the conflicting paths in `ResolutionRefused`. Each captured
+tip's query must satisfy the pinned query versions and vocabulary of every
+holder of that revision. Equal copies still contribute one tip. An out-of-pin
+version, kind, or relation yields `TipRefused` with reason `query-malformed` for
+that tip. Other tips remain evaluable.
+
 An `inclusion` is a project's explicit placement of an owner-free view. Its local id
 is derived, never drawn: the first 32 hexadecimal digits of
 `v1.digest("science.inclusion-address.v1", [str(P), str(V)])` for the canonical

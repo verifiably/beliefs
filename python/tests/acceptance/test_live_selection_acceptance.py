@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+from dataclasses import replace
 from pathlib import Path
 from tempfile import mkdtemp
 from types import SimpleNamespace
@@ -520,6 +521,63 @@ def test_a_state_moving_inside_a_coordination_hold_discards_the_read_durably(v4_
     monkeypatch.setattr(registry, "corpus_state_identity", moving)
     with pytest.raises(CaptureDrift):
         capture_coordination(v4_world.world, v4_world.mounts, ("project", "question"))
+
+
+@pytest.mark.parametrize(
+    "predicate",
+    [
+        {"kinds": ["composite"]},
+        {"closure": {"anchor": dataset_ref("d-a"), "predicates": ["composes"], "direction": "in"}},
+    ],
+    ids=["world-kind", "relation"],
+)
+def test_a_stored_query_outside_its_holders_pin_refuses_only_that_tip(v4_world, durable_world, predicate):
+    from beliefs.world.live import TipRefused, capture_coordination
+
+    _, legacy_root, _ = durable_world.corpus(COORDINATION)
+    legacy_question = raw_coordination_node(
+        "question", PROJECT, "7" * 32, local="6" * 32, query=query([predicate]).projection()
+    )
+    raw_write(legacy_root, legacy_question)
+
+    mounts = {**v4_world.mounts, legacy_root: COORDINATION}
+    capture = capture_coordination(v4_world.world, mounts, ("project", "question"))
+
+    assert capture.evaluate(legacy_question.uid) == TipRefused(legacy_question.uid, "query-malformed", ())
+    assert _selected(capture.evaluate(v4_world.question.node.uid)) == (dataset_ref("d-a"),)
+
+
+@pytest.mark.parametrize("coverage", ["retired", "live-unconfigured", "live-configured"])
+def test_a_duplicate_corpus_id_refuses_the_bound_read_naming_both_paths(v4_world, durable_world, coverage):
+    from beliefs.world.live import capture_coordination
+
+    original = v4_world.question_root
+    manifest = load_manifest(original)
+    _, duplicate, _ = durable_world.corpus(V4)
+    (duplicate / "corpus.yaml").write_bytes(registry.manifest_bytes(manifest))
+    question = v4_world.question
+    raw_write(duplicate, question.node)
+    raw_write(
+        duplicate,
+        raw_coordination_node("question", question.address.root, "7" * 32, shared=True, supersedes=(question.node.id,)),
+    )
+    mounts = dict(v4_world.mounts)
+    world = v4_world.world
+    if coverage == "retired":
+        world.retire(manifest.corpus_id)
+        mounts[duplicate] = V4
+    elif coverage == "live-unconfigured":
+        del mounts[original]
+        mounts[duplicate] = V4
+    else:
+        world.config = replace(world.config, corpus_roots=(*world.config.corpus_roots, duplicate))
+
+    with pytest.raises(ResolutionRefused) as refusal:
+        capture_coordination(world, mounts, ("project", "question"))
+
+    assert manifest.corpus_id in str(refusal.value)
+    assert str(original) in str(refusal.value)
+    assert str(duplicate) in str(refusal.value)
 
 
 def _selected(answer):
