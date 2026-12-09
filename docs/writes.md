@@ -139,8 +139,9 @@ and revised there. Each pin refuses the other form with `CoordinationShapeRefuse
 before any effect. A genesis refuses an address the mounted history already holds,
 whatever kind holds it (`CoordinationAddressOccupied`). Each write reduces the
 mounted history once under the write root's lock, decoding every revision under
-its holder's pin. The write uses that history for its address and predecessor
-checks. An `inclusion` is minted `included` under a standing project, at the pair
+its holder's pin. Two mounted paths claiming one corpus id refuse with
+`ResolutionRefused` before that reduction. The write uses the history for its
+address and predecessor checks. An `inclusion` is minted `included` under a standing project, at the pair
 address of its target, and only when the target resolves to one standing owner-free
 view (`InclusionTargetRefused`, with
 the tips of a divergent one). Its revisions and repairs keep the minted target, which

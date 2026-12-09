@@ -136,6 +136,7 @@ from beliefs.errors import (
     RelocationTargetMissing,
     RepinRefused,
     ReservationRefused,
+    ResolutionRefused,
     RetractionCycleMalformed,
     RetractionGroundsMissing,
     RetractionTargetIneligible,
@@ -200,7 +201,7 @@ from beliefs.scope_checks import held_scope_reader
 from beliefs.sealed import sealed
 from beliefs.source_assertion import SourceAssertion, source_assertion_refusal
 from beliefs.traversal import LineageEntry, Reach, RelationEntry, Step, closure
-from beliefs.view_query import _world_address, parse_view_query
+from beliefs.view_query import _parse_coordination_query, _world_address
 
 if TYPE_CHECKING:
     from beliefs.closure import RetractionEnumeration
@@ -2794,6 +2795,7 @@ class CoordinationResolver:
         return MappingProxyType({root: load_manifest(root).corpus_id for root in self._mounts})
 
     def _history(self) -> CoordinationHistory:
+        _require_distinct_corpus_ids(self.mounted())
         return coordination_history(
             (root, profile, ReadView.opened_at(root).iter_stored()) for root, profile in self._mounts.items()
         )
@@ -2832,12 +2834,22 @@ class CoordinationResolver:
         return self._history().standing(kind, project)
 
 
+def _require_distinct_corpus_ids(corpus_ids: Mapping[Path, str]) -> None:
+    """Refuse two paths claiming the same corpus before combining their records."""
+    carriers: dict[str, Path] = {}
+    for root, corpus_id in corpus_ids.items():
+        previous = carriers.get(corpus_id)
+        if previous is not None:
+            raise ResolutionRefused(f"{corpus_id}: both {previous} and {root} claim this corpus")
+        carriers[corpus_id] = root
+
+
 def coordination_history(holdings: Iterable[tuple[Path, ProfileSpec, Iterable[Node]]]) -> CoordinationHistory:
     """Every coordination revision over these mounts, each decoded under its holder's own
     pin, with every record that cannot be decoded or that contradicts another kept as a
     defect of the addresses it names, never skipped."""
     by_uid: dict[str, CoordinationRevision] = {}
-    holders: dict[str, Path] = {}
+    holders: dict[str, list[Path]] = {}
     defects: list[_CoordinationDefect] = []
     for root, profile, records in holdings:
         for node in records:
@@ -2871,7 +2883,7 @@ def coordination_history(holdings: Iterable[tuple[Path, ProfileSpec, Iterable[No
                 )
                 continue
             by_uid[node.uid] = revision
-            holders.setdefault(node.uid, root)
+            holders.setdefault(node.uid, []).append(root)
     revisions = tuple(sorted(by_uid.values(), key=lambda revision: (str(revision.address), revision.node.uid)))
     at_address: dict[CoordinationAddress, list[CoordinationRevision]] = {}
     for revision in revisions:
@@ -2883,7 +2895,7 @@ def coordination_history(holdings: Iterable[tuple[Path, ProfileSpec, Iterable[No
             odd = next(revision for revision in found if inclusion_target(revision) != inclusion_target(found[0]))
             defects.append(
                 _CoordinationDefect(
-                    holders[odd.node.uid],
+                    holders[odd.node.uid][0],
                     odd.node.id,
                     odd.node.uid,
                     frozenset({INCLUSION_KIND}),
@@ -2897,7 +2909,7 @@ def coordination_history(holdings: Iterable[tuple[Path, ProfileSpec, Iterable[No
             odd = next(revision for revision in found if revision.node.kind != first)
             defects.append(
                 _CoordinationDefect(
-                    holders[odd.node.uid],
+                    holders[odd.node.uid][0],
                     odd.node.id,
                     odd.node.uid,
                     frozenset(kinds),
@@ -2905,7 +2917,8 @@ def coordination_history(holdings: Iterable[tuple[Path, ProfileSpec, Iterable[No
                     f"{address}: coordination revisions disagree on kind {sorted(kinds)}",
                 )
             )
-    return CoordinationHistory(revisions, MappingProxyType(holders), tuple(defects))
+    frozen_holders = MappingProxyType({uid: tuple(roots) for uid, roots in holders.items()})
+    return CoordinationHistory(revisions, frozen_holders, tuple(defects))
 
 
 @final
@@ -2938,7 +2951,7 @@ class _CoordinationDefect:
 @dataclass(frozen=True)
 class CoordinationHistory:
     revisions: tuple[CoordinationRevision, ...]
-    holders: Mapping[str, Path]
+    holders: Mapping[str, tuple[Path, ...]]
     defects: tuple[_CoordinationDefect, ...]
 
     @staticmethod
@@ -3624,22 +3637,11 @@ class CorpusWriter:
                 raise ValidationRefused(f"an inclusion status is one of {', '.join(INCLUSION_STATUSES)}")
         if "query" in validated:
             try:
-                query = self._coordination_query(validated, profile, kind_spec.query_versions)
+                query = _parse_coordination_query(validated["query"], kind, (profile,))
             except ValueError as caught:
                 raise ValidationRefused(str(caught)) from caught
             validated["query"] = query.projection()
         return validated
-
-    @staticmethod
-    def _coordination_query(content: Mapping[str, object], profile: ProfileSpec, query_versions: frozenset[str]):
-        query = parse_view_query(content["query"])
-        if "science.view-query.v1" not in query_versions:
-            raise ValidationRefused("view query version is not authorized for this coordination kind")
-        if query.world_kinds() - profile.coordination_query_kinds:
-            raise ValidationRefused("view query names a world kind outside the coordination contract vocabulary")
-        if query.relations() - profile.coordination_query_relations:
-            raise ValidationRefused("view query names a relation outside the coordination contract vocabulary")
-        return query
 
     @staticmethod
     def _coordination_node(
