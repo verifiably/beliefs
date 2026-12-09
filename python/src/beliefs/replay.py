@@ -19,6 +19,7 @@ from beliefs.boundary import (
     execute_production_run,
     resolve_targets,
 )
+from beliefs.confinement import EXECUTION_TIMEOUT, PLANNING_TIMEOUT
 from beliefs.dependencies import HeldRecords
 from beliefs.errors import MalformedRecord, TargetAmbiguous, TargetUnresolvable
 from beliefs.profile import ProfileSpec
@@ -149,6 +150,8 @@ def replay(
     series_evidence: SeriesEvidence | None = None,
     profile: ProfileSpec | None = None,
     records: HeldRecords | None = None,
+    planning_timeout: float = PLANNING_TIMEOUT,
+    execution_timeout: float = EXECUTION_TIMEOUT,
 ) -> RunMinted | RunRefused:
     closure = original.run if type(original) is RunMinted else original
     common = {
@@ -166,6 +169,8 @@ def replay(
         "port": port,
         "boundary_policy": closure.recipe.boundary_policy,
         "workflow_venv": workflow_venv,
+        "planning_timeout": planning_timeout,
+        "execution_timeout": execution_timeout,
     }
     recipe = closure.recipe
     common["expected_recipe_identity"] = recipe.identity()

@@ -49,9 +49,11 @@ from beliefs.adapter import (
 )
 from beliefs.confinement import (
     BUNDLE_ROOT,
+    EXECUTION_TIMEOUT,
     HOME_DIR,
     HOSTNAME,
     OUTPUT_ROOT,
+    PLANNING_TIMEOUT,
     PROBE_DIGEST_KEY,
     TRACE_DIR,
     Launch,
@@ -63,6 +65,7 @@ from beliefs.confinement import (
     materialize_snapshot,
     mount_plan,
     require_host,
+    require_timeout,
     sandbox_environment,
     stage_probe,
 )
@@ -1083,6 +1086,8 @@ def _execute_run(
     series_evidence: SeriesEvidence | None = None,
     profile: ProfileSpec | None = None,
     records: HeldRecords | None = None,
+    planning_timeout: float = PLANNING_TIMEOUT,
+    execution_timeout: float = EXECUTION_TIMEOUT,
 ) -> RunMinted | RunRefused:
     try:
         scratch_base = _scratch_base(staging)
@@ -1139,6 +1144,8 @@ def _execute_run(
                 series_evidence=series_evidence,
                 profile=profile,
                 records=records,
+                planning_timeout=planning_timeout,
+                execution_timeout=execution_timeout,
             )
         staged = _stage_inputs(
             addresses,
@@ -1297,6 +1304,8 @@ def _execute_confined(
     series_evidence: SeriesEvidence | None = None,
     profile: ProfileSpec | None = None,
     records: HeldRecords | None = None,
+    planning_timeout: float = PLANNING_TIMEOUT,
+    execution_timeout: float = EXECUTION_TIMEOUT,
 ) -> RunMinted | RunRefused:
     """The scratch root's ``out/`` is the host side of
     the output root; the closure is snapshotted, verified, bound and observed;
@@ -1401,6 +1410,7 @@ def _execute_confined(
                 inner_argv=planning_argv,
                 captured=captured,
                 probe_digest=probe_digest,
+                timeout=planning_timeout,
             )
             check_closure_intact(
                 bundle=bundle,
@@ -1414,6 +1424,8 @@ def _execute_confined(
             )
             if job is not None and job.checked_exit(planning_result.returncode):
                 return _refused("run-cancelled", subject, actor, observer, started_at, intent)
+            if getattr(planning_result, "timed_out", False):
+                raise PlanUnavailable(f"the confined planning launch timed out after {planning_timeout:g} s")
             if planning_result.returncode != 0:
                 raise PlanUnavailable(f"the confined planning launch exited {planning_result.returncode}")
             planned_jobs = read_plan(Path(TRACE_DIR) / "events.jsonl", output_fd=reports_fd)
@@ -1464,6 +1476,7 @@ def _execute_confined(
             inner_argv=execution_argv,
             captured=captured,
             probe_digest=probe_digest,
+            timeout=execution_timeout,
         )
         check_closure_intact(
             bundle=bundle,
@@ -1477,6 +1490,11 @@ def _execute_confined(
         )
         if job is not None and job.checked_exit(launched.returncode):
             return _refused("run-cancelled", subject, actor, observer, started_at, intent)
+        if getattr(launched, "timed_out", False):
+            detail = f"the confined execution launch timed out after {execution_timeout:g} s"
+            if tail := launched.output.strip()[-2000:]:
+                detail = f"{detail}; sandbox output: {tail}"
+            return _refused("execution-failed", subject, actor, observer, started_at, intent, detail=detail)
         if launched.returncode != 0:
             return _refused(
                 "execution-failed", subject, actor, observer, started_at, intent, detail=launched.output[-2000:]
@@ -1533,11 +1551,15 @@ def execute_assessment_run(
     series_evidence: SeriesEvidence | None = None,
     profile: ProfileSpec | None = None,
     records: HeldRecords | None = None,
+    planning_timeout: float = PLANNING_TIMEOUT,
+    execution_timeout: float = EXECUTION_TIMEOUT,
 ) -> RunMinted | RunRefused:
     try:
         port.authority.require("run", ("run", "act-report"))
     except PermitExceeded as exceeded:
         return RunRefused("permit-exceeded", None, None, None, str(exceeded))
+    planning_timeout_s = require_timeout("planning_timeout", planning_timeout)
+    execution_timeout_s = require_timeout("execution_timeout", execution_timeout)
     staging = _run_staging(port, scratch_base, boundary_policy, "execute_assessment_run")
     if type(staging) is RunRefused:
         return staging
@@ -1599,6 +1621,8 @@ def execute_assessment_run(
             series_evidence=series_evidence,
             profile=profile,
             records=records,
+            planning_timeout=planning_timeout_s,
+            execution_timeout=execution_timeout_s,
         )
     finally:
         _remove_staged_trees(staged_trees)
@@ -1652,11 +1676,15 @@ def execute_production_run(
     cores: int = 1,
     dataset_title: str = "produced dataset",
     output_dir: Path | None = None,
+    planning_timeout: float = PLANNING_TIMEOUT,
+    execution_timeout: float = EXECUTION_TIMEOUT,
 ) -> RunMinted | RunRefused:
     try:
         port.authority.require("run", ("run", "dataset", "act-report"))
     except PermitExceeded as exceeded:
         return RunRefused("permit-exceeded", None, None, None, str(exceeded))
+    planning_timeout_s = require_timeout("planning_timeout", planning_timeout)
+    execution_timeout_s = require_timeout("execution_timeout", execution_timeout)
     staging = _run_staging(port, scratch_base, boundary_policy, "execute_production_run")
     if type(staging) is RunRefused:
         return staging
@@ -1730,6 +1758,8 @@ def execute_production_run(
             cores=cores,
             boundary_policy=supported_policy(boundary_policy),
             staged_trees=staged_trees,
+            planning_timeout=planning_timeout_s,
+            execution_timeout=execution_timeout_s,
         )
         if type(result) is RunMinted and output_dir is not None:
             scratch_root = Path(result.run.occurrence.receipt.execution.scratch_mapping)

@@ -784,6 +784,7 @@ def run_production(
     output_dir=None,
     kernel_scratch=False,
     workflow_venv=None,
+    **extra,
 ):
     """`kernel_scratch` passes no scratch base, for a run session's port."""
     code, held = stage(tmp_path, snakefile=snakefile, data=data)
@@ -831,6 +832,7 @@ def run_production(
         cores=cores,
         output_dir=output_dir,
         workflow_venv=workflow_venv,
+        **extra,
     )
 
 

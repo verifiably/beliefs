@@ -1421,3 +1421,105 @@ def test_replay_forwards_workflow_venv_to_both_executors(monkeypatch, tmp_path):
     )
     replay_module.replay(p_closure, spec=None, **common)
     assert [call["workflow_venv"] for call in seen] == [venv, venv]
+
+
+def test_replay_forwards_timeouts_for_assessment_and_production(tmp_path, monkeypatch):
+    import dataclasses
+
+    from fixtures_cut3 import closure as make_closure
+    from fixtures_cut3 import freeze_context, spec_draft, spec_rules
+
+    import beliefs.replay as replay_module
+    from beliefs.spec import freeze
+
+    frozen = freeze(spec_draft(), held_rules=spec_rules(), **freeze_context())
+    a_closure = make_closure()
+    seen: list[dict] = []
+
+    def capture(**kwargs):
+        seen.append(kwargs)
+        return "ok"
+
+    monkeypatch.setattr(replay_module, "execute_assessment_run", capture)
+    monkeypatch.setattr(replay_module, "execute_production_run", capture)
+    common = {
+        "port": object(),
+        "definition": a_closure.recipe.workflow_definition,
+        "code_roots": (),
+        "held_inputs": {},
+        "entrypoint": "e",
+        "targets": ("t",),
+        "declared_outputs": tuple(n for n, _ in a_closure.result.outputs),
+        "observer": "o",
+        "started_at": "2026-09-09T00:00:00Z",
+        "host_realization": "h",
+        "scratch_base": tmp_path,
+        "planning_timeout": 12.5,
+        "execution_timeout": 45.0,
+    }
+    replay_module.replay(a_closure, spec=frozen, **common)
+    p_closure = dataclasses.replace(
+        a_closure,
+        recipe=dataclasses.replace(
+            a_closure.recipe,
+            shape="dataset-production",
+            spec_identity=None,
+            inputs=(),
+        ),
+    )
+    replay_module.replay(p_closure, spec=None, **common)
+    assert [(call["planning_timeout"], call["execution_timeout"]) for call in seen] == [(12.5, 45.0), (12.5, 45.0)]
+
+
+@pytest.mark.parametrize("shape", ["assessment", "dataset-production"])
+@pytest.mark.parametrize("param", ["planning_timeout", "execution_timeout"])
+@pytest.mark.parametrize("bad,exc", [(True, TypeError), (0, ValueError), (10**400, ValueError)])
+def test_replay_rejects_invalid_timeouts_before_intent(tmp_path, shape, param, bad, exc):
+    import dataclasses
+
+    from fixtures_cut3 import FULL, MemoryPort, definition, freeze_context, spec_draft, spec_rules
+    from fixtures_cut3 import closure as make_closure
+
+    import beliefs.replay as replay_module
+    from beliefs.spec import freeze
+
+    class RecordingPort(MemoryPort):
+        authority = FULL
+        run_staging = None
+
+        def __init__(self) -> None:
+            self.appended: list[bytes] = []
+
+        def append_intent(self, payload: bytes) -> str:
+            self.appended.append(payload)
+            return super().append_intent(payload)
+
+    frozen = freeze(spec_draft(), held_rules=spec_rules(), **freeze_context())
+    base = make_closure()
+    target = (
+        base
+        if shape == "assessment"
+        else dataclasses.replace(
+            base,
+            recipe=dataclasses.replace(base.recipe, shape="dataset-production", spec_identity=None, inputs=()),
+        )
+    )
+    port = RecordingPort()
+    with pytest.raises(exc):
+        replay_module.replay(
+            target,
+            port=port,
+            spec=frozen if shape == "assessment" else None,
+            definition=definition(),
+            code_roots=(),
+            held_inputs={},
+            entrypoint="e",
+            targets=("t",),
+            declared_outputs=tuple(n for n, _ in target.result.outputs),
+            observer="o",
+            started_at="2026-09-09T00:00:00Z",
+            host_realization="h",
+            scratch_base=tmp_path,
+            **{param: bad},
+        )
+    assert port.appended == []
