@@ -376,6 +376,9 @@ prepared workflow venv and host-local verified snapshot (or restoring a candidat
 whose captured bytes yield the identical environment manifest).
 
 Planning and execution on 9.27.2 use the kernel's logger to capture job events.
+Confined (in-process) 9.27.2 launches also convert `SystemExit` raised inside a
+`run:` block into an ordinary rule failure so Snakemake exits promptly instead
+of hanging its scheduler.
 The launcher selects the engine adapter from Snakemake metadata covered by the
 captured environment manifest.
 Confined 9.27.2 launches declare the fixed username `USER=science` for the
@@ -383,6 +386,21 @@ engine's run header.
 Replay can also open a retained 8.11.4 workflow environment and use its trace
 script. Both versions produce the same shape of job report. The same recipe
 identity check applies to both versions before launch.
+
+**Bounded confined launches.** Every confined launch runs under finite bounds:
+the pre-`GO` bubblewrap/probe handshake defaults to 60 s (`HANDSHAKE_TIMEOUT`),
+confined planning defaults to 300 s (`PLANNING_TIMEOUT`), and confined
+execution defaults to 3600 s (`EXECUTION_TIMEOUT`). `execute_assessment_run`,
+`execute_production_run` and `replay` accept optional keyword-only
+`planning_timeout` and `execution_timeout` overrides (positive finite seconds up
+to `MAX_LAUNCH_TIMEOUT`, 2,147,483 s, validated after the permit check and
+before staging or intent). A handshake timeout before `GO` kills the sandbox
+process tree and refuses with `ConfinementNotEstablished`
+(`confinement-not-established`). A post-`GO` timeout kills bubblewrap and its
+process group (which also terminates every descendant in the sandbox's PID
+namespace), preserves captured output, and still runs post-exit closure
+verification and governed-job accounting before refusing planning with
+`PlanUnavailable` or execution with `execution-failed`.
 
 **Job reports.** Before each confined planning or execution launch, the host pins
 that launch's output directory. After exit it reads the event log and seed claims

@@ -11,13 +11,17 @@ is what was observed.
 from __future__ import annotations
 
 import json
+import math
 import os
 import posixpath
+import select
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Mapping
 from contextlib import nullcontext
 from dataclasses import dataclass
@@ -54,10 +58,14 @@ if TYPE_CHECKING:
 __all__ = [
     "BUNDLE_ROOT",
     "DEVICES",
+    "EXECUTION_TIMEOUT",
+    "HANDSHAKE_TIMEOUT",
     "HOME_DIR",
     "HOSTNAME",
     "INPUTS_ROOT",
+    "MAX_LAUNCH_TIMEOUT",
     "OUTPUT_ROOT",
+    "PLANNING_TIMEOUT",
     "PROBE_DIGEST_KEY",
     "PROBE_PATH",
     "TRACE_DIR",
@@ -81,6 +89,7 @@ __all__ = [
     "observe_instance",
     "probe_bytes",
     "require_host",
+    "require_timeout",
     "sandbox_environment",
     "stage_probe",
     "verify_snapshot",
@@ -96,8 +105,28 @@ TRACE_DIR = ".trace"
 HOME_DIR = ".home"
 DEVICES = ("/dev/null", "/dev/urandom")
 UNPLANNED = "unplanned"
+HANDSHAKE_TIMEOUT: float = 60.0
+PLANNING_TIMEOUT: float = 300.0
+EXECUTION_TIMEOUT: float = 3600.0
+# PollSelector / poll(2) takes a signed 32-bit int millisecond timeout (INT_MAX = 2_147_483_647 ms).
+MAX_LAUNCH_TIMEOUT: float = 2_147_483.0
 _BWRAP = "bwrap"
 _NETWORK_UNREACHABLE = ("EAFNOSUPPORT", "ENETUNREACH", "EADDRNOTAVAIL")
+
+
+def require_timeout(name: str, value: object) -> float:
+    """Validate a positive finite launch timeout in seconds."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"{name} must be an int or a float, not {type(value).__name__}")
+    try:
+        seconds = float(value)
+    except OverflowError as error:
+        raise ValueError(
+            f"{name} must be finite and positive (at most {MAX_LAUNCH_TIMEOUT:g} s), not {value}"
+        ) from error
+    if not (math.isfinite(seconds) and 0 < seconds <= MAX_LAUNCH_TIMEOUT):
+        raise ValueError(f"{name} must be finite and positive (at most {MAX_LAUNCH_TIMEOUT:g} s), not {value}")
+    return seconds
 
 
 def sandbox_environment(trace_file: str, *, snakemake_version: str = SNAKEMAKE_VERSION) -> tuple[tuple[str, str], ...]:
@@ -628,13 +657,29 @@ class Launch:
     capabilities: tuple[str, ...]
     facts: InstanceFacts
     report: Mapping[str, object]
+    timed_out: bool = False
 
 
-def _read_info(fd: int) -> int:
+class _HandshakeTimeout(ConfinementNotEstablished):
+    """Internal marker so handshake timeouts skip the SIGTERM grace period."""
+
+
+def _read_bounded(fd: int, size: int, *, deadline: float, phase: str) -> bytes:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise _HandshakeTimeout(f"the confined launch handshake timed out waiting for {phase}")
+    poller = select.poll()
+    poller.register(fd, select.POLLIN)
+    if not poller.poll(remaining * 1000):
+        raise _HandshakeTimeout(f"the confined launch handshake timed out waiting for {phase}")
+    return os.read(fd, size)
+
+
+def _read_info(fd: int, *, deadline: float) -> int:
     """bubblewrap's info JSON, read until it parses; the child pid, or a refusal."""
     buffer = b""
     while True:
-        chunk = os.read(fd, 4096)
+        chunk = _read_bounded(fd, 4096, deadline=deadline, phase="bubblewrap info")
         if not chunk:
             raise ConfinementNotEstablished("bubblewrap closed its info descriptor without reporting the child")
         buffer += chunk
@@ -648,13 +693,13 @@ def _read_info(fd: int) -> int:
         return child
 
 
-def _read_report(fd: int) -> Mapping[str, object]:
+def _read_report(fd: int, *, deadline: float) -> Mapping[str, object]:
     """The probe's JSON report followed by the READY line, read raw so the
     descriptor's ownership stays with the caller."""
     terminator = b"\nREADY\n"
     buffer = b""
     while terminator not in buffer:
-        chunk = os.read(fd, 65536)
+        chunk = _read_bounded(fd, 65536, deadline=deadline, phase="probe READY report")
         if not chunk:
             raise ConfinementNotEstablished("the probe exited before reporting READY")
         buffer += chunk
@@ -673,13 +718,36 @@ def _close(open_fds: set[int], *fds: int) -> None:
             os.close(fd)
 
 
-def _reap(process: subprocess.Popen[str]) -> str:
-    """Terminate and reap a child whose gate failed; its output, for the detail."""
-    process.terminate()
+def _signal_process_tree(process: subprocess.Popen[str], sig: signal.Signals) -> None:
+    """Deliver ``sig`` to the launched child and its process group before reaping.
+
+    When ``process`` is bubblewrap (``--unshare-all --die-with-parent``),
+    killing it also delivers SIGKILL to PID 1 of the sandbox PID namespace,
+    which terminates every descendant inside the sandbox. Never calls
+    ``process.send_signal`` (which polls and reaps an exited direct child,
+    disabling later SIGKILL escalation for surviving process-group descendants)."""
+    if process.returncode is not None:
+        return
     try:
-        output, _ = process.communicate(timeout=10)
+        os.killpg(process.pid, sig)
+    except (ProcessLookupError, PermissionError):
+        try:
+            os.kill(process.pid, sig)
+        except ProcessLookupError:
+            pass
+
+
+def _reap(process: subprocess.Popen[str], *, kill_immediately: bool = False, grace_timeout: float = 10.0) -> str:
+    """Terminate and reap a child whose gate failed; its output, for the detail."""
+    if kill_immediately:
+        _signal_process_tree(process, signal.SIGKILL)
+        output, _ = process.communicate()
+        return output or ""
+    _signal_process_tree(process, signal.SIGTERM)
+    try:
+        output, _ = process.communicate(timeout=grace_timeout)
     except subprocess.TimeoutExpired:
-        process.kill()
+        _signal_process_tree(process, signal.SIGKILL)
         output, _ = process.communicate()
     return output or ""
 
@@ -695,16 +763,23 @@ def launch_confined(
     inner_argv: tuple[str, ...],
     captured: CapturedEnvironment,
     probe_digest: str,
+    timeout: float = EXECUTION_TIMEOUT,
+    handshake_timeout: float = HANDSHAKE_TIMEOUT,
 ) -> Launch:
     """Start bubblewrap with the held probe as its command; read the child pid;
     wait for the probe's report and READY; inspect that child's namespaces and
     mounts from this process's /proc; judge; then GO or close.
 
     Every failure between the start and GO — a refusal, a closed pipe,
-    malformed info or report, a missing key, an unstartable process — is
-    `ConfinementNotEstablished` (post-intent, never the pre-intent
-    `ConfinementUnavailable`); the child is terminated and reaped and every
-    descriptor closed on every path."""
+    malformed info or report, a missing key, an unstartable process, or a
+    handshake timeout — is `ConfinementNotEstablished` (post-intent, never the
+    pre-intent `ConfinementUnavailable`); the child and its process tree are
+    terminated and reaped and every descriptor closed on every path. After GO,
+    if the confined child exceeds `timeout`, its process tree (and sandbox PID
+    namespace) is killed and reaped and `Launch(..., timed_out=True)` is
+    returned so post-exit integrity and governed-job accounting still run."""
+    timeout_s = require_timeout("timeout", timeout)
+    handshake_s = require_timeout("handshake_timeout", handshake_timeout)
     bwrap = shutil.which(_BWRAP)
     if bwrap is None:
         raise ConfinementNotEstablished("bubblewrap (bwrap) left PATH after intent")
@@ -723,6 +798,7 @@ def launch_confined(
             text=True,
             pass_fds=(info_w, report_w, go_r),
             env={},
+            start_new_session=True,
         )
 
     try:
@@ -741,6 +817,8 @@ def launch_confined(
                 captured,
                 inner_argv,
                 probe_digest,
+                timeout=timeout_s,
+                handshake_timeout=handshake_s,
             )
     except OSError as failure:
         raise ConfinementNotEstablished(f"bubblewrap launch failed: {failure}") from failure
@@ -762,11 +840,15 @@ def _drive_probe(
     captured,
     inner_argv,
     probe_digest,
+    *,
+    timeout: float,
+    handshake_timeout: float,
 ) -> Launch:
     try:
         _close(open_fds, info_w, report_w, go_r)
-        child = _read_info(info_r)
-        report = _read_report(report_r)
+        deadline = time.monotonic() + handshake_timeout
+        child = _read_info(info_r, deadline=deadline)
+        report = _read_report(report_r, deadline=deadline)
         facts = observe_instance(child, plan)
         judge_instance(facts, plan)
         capabilities = judge_report(
@@ -779,9 +861,23 @@ def _drive_probe(
         os.write(go_w, b"GO\n")
     except _PROTOCOL_FAILURES as failure:
         _close(open_fds, *tuple(open_fds))  # closing GO tells the probe to exit
-        output = _reap(process)
+        output = _reap(process, kill_immediately=isinstance(failure, _HandshakeTimeout))
         raise ConfinementNotEstablished(f"{failure}; sandbox output: {output.strip()[-2000:]}") from failure
+    except BaseException:
+        _close(open_fds, *tuple(open_fds))
+        _reap(process, kill_immediately=True)
+        raise
     finally:
         _close(open_fds, *tuple(open_fds))
-    output, _ = process.communicate()
-    return Launch(process.returncode, output, capabilities, facts, report)
+    timed_out = False
+    try:
+        output, _ = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        _signal_process_tree(process, signal.SIGKILL)
+        output, _ = process.communicate()
+    except BaseException:
+        _signal_process_tree(process, signal.SIGKILL)
+        process.communicate()
+        raise
+    return Launch(process.returncode, output or "", capabilities, facts, report, timed_out=timed_out)

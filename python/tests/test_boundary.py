@@ -2294,3 +2294,93 @@ def test_damaged_selected_venv_metadata_refuses_closure_unsupported_and_fulfills
     assert len(port.appended) == 1 and len(port.fulfilled) == 1
     assert launches == []
     assert list(export_dir.iterdir()) == []
+
+
+@pytest.mark.parametrize("shape", ["assessment", "production"])
+@pytest.mark.parametrize("param", ["planning_timeout", "execution_timeout"])
+@pytest.mark.parametrize("bad,exc", [(True, TypeError), ("1", TypeError), (0, ValueError), (-2.0, ValueError)])
+def test_execute_run_rejects_invalid_timeouts_before_intent(tmp_path, shape, param, bad, exc):
+    from beliefs.recipe import CONFINED_POLICY
+
+    class RecordingPort(MemoryPort):
+        authority = FULL
+        run_staging = None
+
+        def __init__(self) -> None:
+            self.appended: list[bytes] = []
+
+        def append_intent(self, payload: bytes) -> str:
+            self.appended.append(payload)
+            return super().append_intent(payload)
+
+    port = RecordingPort()
+    with pytest.raises(exc):
+        if shape == "assessment":
+            _assessment(tmp_path, port, boundary_policy=CONFINED_POLICY, **{param: bad})
+        else:
+            _production_with(tmp_path, port, boundary_policy=CONFINED_POLICY, **{param: bad})
+    assert port.appended == []
+
+
+@pytest.mark.parametrize(
+    "phase,output,expected_reason,expected_detail,excluded_detail",
+    [
+        ("planning", "", "the confined planning launch timed out after 1.5 s", "", None),
+        (
+            "execution",
+            "  partial-line\n",
+            "execution-failed",
+            "the confined execution launch timed out after 2.5 s; sandbox output: partial-line",
+            None,
+        ),
+        (
+            "execution",
+            "   \n",
+            "execution-failed",
+            "the confined execution launch timed out after 2.5 s",
+            "sandbox output:",
+        ),
+    ],
+)
+def test_confined_boundary_maps_timed_out_launches_to_typed_refusals(
+    tmp_path, monkeypatch, phase, output, expected_reason, expected_detail, excluded_detail
+):
+    from test_confinement import synthetic
+
+    from beliefs.confinement import InstanceFacts, Launch
+    from beliefs.recipe import CAPABILITIES, CONFINED_POLICY, NAMESPACES
+
+    env_root = tmp_path / "env"
+    env_root.mkdir()
+    captured = synthetic(env_root)
+    monkeypatch.setattr(boundary, "require_host", lambda: None)
+    monkeypatch.setattr(boundary, "capture_closure", lambda **kw: captured)
+    monkeypatch.setattr(boundary, "materialize_snapshot", lambda captured, root: root)
+    monkeypatch.setattr(boundary, "check_closure_intact", lambda **kw: None)
+    monkeypatch.setattr(boundary, "read_plan", lambda path, **kw: ())
+    monkeypatch.setattr(boundary, "check_checkpoint_declaration", lambda *a: None)
+    monkeypatch.setattr(boundary, "resolve_targets", lambda *a: ())
+    monkeypatch.setattr(boundary, "_confined_attestation", lambda **kw: None)
+    facts = InstanceFacts(NAMESPACES, ())
+    seen_timeouts: list[float] = []
+
+    def fake_launch(*, timeout, **kw):
+        seen_timeouts.append(timeout)
+        if phase == "planning" or len(seen_timeouts) == 2:
+            return Launch(-9, output, CAPABILITIES, facts, {}, timed_out=True)
+        return Launch(0, "", CAPABILITIES, facts, {}, timed_out=False)
+
+    monkeypatch.setattr(boundary, "launch_confined", fake_launch)
+    outcome = run_production(
+        tmp_path,
+        boundary_policy=CONFINED_POLICY,
+        planning_timeout=1.5,
+        execution_timeout=2.5,
+    )
+    assert isinstance(outcome, RunRefused)
+    assert outcome.reason == expected_reason
+    if expected_detail:
+        assert outcome.detail == expected_detail
+    if excluded_detail is not None:
+        assert excluded_detail not in outcome.detail
+    assert seen_timeouts == ([1.5] if phase == "planning" else [1.5, 2.5])

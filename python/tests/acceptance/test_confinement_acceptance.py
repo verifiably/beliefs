@@ -287,7 +287,7 @@ def test_a_bundled_file_edited_after_exit_yields_no_run(tmp_path, shared_scratch
     real_launch = boundary_module.launch_confined
     launches = 0
 
-    def launch_then_edit(*, plan, environment, inner_argv, captured, probe_digest, job=None):
+    def launch_then_edit(*, plan, environment, inner_argv, captured, probe_digest, job=None, **kwargs):
         nonlocal launches
         result = real_launch(
             plan=plan,
@@ -295,6 +295,7 @@ def test_a_bundled_file_edited_after_exit_yields_no_run(tmp_path, shared_scratch
             inner_argv=inner_argv,
             captured=captured,
             probe_digest=probe_digest,
+            **kwargs,
         )
         launches += 1
         if launches == 2:
@@ -312,7 +313,7 @@ def test_a_staged_probe_mutated_after_launch_refuses_with_closure_mutated(tmp_pa
     real_launch = boundary_module.launch_confined
     launches = 0
 
-    def launch_then_tamper(*, plan, environment, inner_argv, captured, probe_digest, job=None):
+    def launch_then_tamper(*, plan, environment, inner_argv, captured, probe_digest, job=None, **kwargs):
         nonlocal launches
         result = real_launch(
             plan=plan,
@@ -320,6 +321,7 @@ def test_a_staged_probe_mutated_after_launch_refuses_with_closure_mutated(tmp_pa
             inner_argv=inner_argv,
             captured=captured,
             probe_digest=probe_digest,
+            **kwargs,
         )
         launches += 1
         if launches == phase:
@@ -711,3 +713,133 @@ rule transform:
     assert drifted.reason == "recipe-identity-mismatch"
     assert drifted.intent is not None and drifted.report is not None
     assert launches == []
+
+
+def test_a_confined_run_block_raising_system_exit_refuses_promptly_as_execution_failed(tmp_path, shared_scratch):
+    import time
+
+    snakefile = (
+        "import pathlib, sys\n"
+        "rule transform:\n"
+        '    input: "inputs/data.txt"\n'
+        '    output: "outputs/result.txt"\n'
+        "    run:\n"
+        "        sys.exit(1)\n"
+    )
+    t0 = time.monotonic()
+    outcome = run_production(
+        tmp_path,
+        port=MEMORY_PORT,
+        boundary_policy=CONFINED_POLICY,
+        snakefile=snakefile,
+        scratch_base=shared_scratch,
+    )
+    assert time.monotonic() - t0 < 40.0
+    assert isinstance(outcome, RunRefused), outcome
+    assert outcome.reason == "execution-failed", (outcome.reason, outcome.detail)
+    assert "SystemExit" in outcome.detail or "RuleException" in outcome.detail, outcome.detail
+    assert outcome.intent is not None and outcome.report is not None
+
+
+def test_a_confined_planning_hang_times_out_kills_descendants_and_refuses(tmp_path, shared_scratch):
+    import time
+
+    snakefile = (
+        "import pathlib, signal, subprocess, sys, time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "subprocess.Popen([\n"
+        "    sys.executable, '-c',\n"
+        "    'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)',\n"
+        "])\n"
+        "time.sleep(60)\n"
+        "rule transform:\n"
+        '    input: "inputs/data.txt"\n'
+        '    output: "outputs/result.txt"\n'
+        "    run:\n"
+        '        pathlib.Path(output[0]).write_text("never")\n'
+    )
+    t0 = time.monotonic()
+    outcome = run_production(
+        tmp_path,
+        port=MEMORY_PORT,
+        boundary_policy=CONFINED_POLICY,
+        snakefile=snakefile,
+        scratch_base=shared_scratch,
+        planning_timeout=1.5,
+    )
+    assert time.monotonic() - t0 < 40.0
+    assert isinstance(outcome, RunRefused), outcome
+    assert "timed out" in outcome.reason, (outcome.reason, outcome.detail)
+    assert outcome.intent is not None and outcome.report is not None
+
+
+def test_a_confined_execution_hang_times_out_kills_descendants_and_refuses_as_execution_failed(
+    tmp_path, shared_scratch
+):
+    import time
+
+    snakefile = (
+        "import pathlib, signal, subprocess, sys, time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "rule transform:\n"
+        '    input: "inputs/data.txt"\n'
+        '    output: "outputs/result.txt"\n'
+        "    run:\n"
+        "        subprocess.Popen([\n"
+        "            sys.executable, '-c',\n"
+        "            'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)',\n"
+        "        ])\n"
+        "        print('hanging-execution-marker', flush=True)\n"
+        "        time.sleep(60)\n"
+    )
+    t0 = time.monotonic()
+    outcome = run_production(
+        tmp_path,
+        port=MEMORY_PORT,
+        boundary_policy=CONFINED_POLICY,
+        snakefile=snakefile,
+        scratch_base=shared_scratch,
+        execution_timeout=6.0,
+    )
+    assert time.monotonic() - t0 < 45.0
+    assert isinstance(outcome, RunRefused), outcome
+    assert outcome.reason == "execution-failed", (outcome.reason, outcome.detail)
+    assert "timed out" in outcome.detail, outcome.detail
+    assert "hanging-execution-marker" in outcome.detail, outcome.detail
+    assert outcome.intent is not None and outcome.report is not None
+
+
+def test_a_mutated_closure_during_a_timed_out_launch_still_refuses_with_closure_mutated(
+    tmp_path, shared_scratch, monkeypatch
+):
+    real_launch = boundary_module.launch_confined
+    launches = 0
+
+    def launch_then_tamper(*, plan, **kwargs):
+        nonlocal launches
+        result = real_launch(plan=plan, **kwargs)
+        launches += 1
+        if launches == 2:
+            bundle = Path(dict(plan.host_mapping())["/science/bundle"])
+            (bundle / "code" / "helper.py").write_text("VALUE = 99\n")
+        return result
+
+    snakefile = (
+        "import pathlib, time\n"
+        "rule transform:\n"
+        '    input: "inputs/data.txt"\n'
+        '    output: "outputs/result.txt"\n'
+        "    run:\n"
+        "        time.sleep(60)\n"
+    )
+    monkeypatch.setattr(boundary_module, "launch_confined", launch_then_tamper)
+    outcome = run_production(
+        tmp_path,
+        port=MEMORY_PORT,
+        boundary_policy=CONFINED_POLICY,
+        snakefile=snakefile,
+        scratch_base=shared_scratch,
+        execution_timeout=1.5,
+    )
+    assert isinstance(outcome, RunRefused), outcome
+    assert outcome.reason == "closure-mutated", (outcome.reason, outcome.detail)

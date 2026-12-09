@@ -1636,6 +1636,39 @@ def test_governed_job_can_be_cut_in_either_confined_launch(certified_work, monke
         session.close()
 
 
+def test_governed_job_timeout_returns_execution_failed_not_cancelled(certified_work):
+    session = _durable_run_session(certified_work)
+    hanging = (
+        "import pathlib, time\n"
+        "rule transform:\n"
+        '    input: "inputs/data.txt"\n'
+        '    output: "outputs/result.txt"\n'
+        "    run:\n"
+        "        time.sleep(60)\n"
+    )
+    try:
+        session.claim_invocation("A", "run", DIGEST)
+        session.govern_job("A", "original")
+        port = session.scoped(RUNS, "A").operation_port()
+        result = run_production(
+            certified_work / "A",
+            port=port,
+            boundary_policy=CONFINED_POLICY,
+            snakefile=hanging,
+            kernel_scratch=True,
+            execution_timeout=1.5,
+        )
+        assert type(result) is RunRefused and result.reason == "execution-failed"
+        assert "timed out" in result.detail
+        assert session.begin_close("lease", 5).observation() is None
+        (act,) = session.invocation_acts("A")
+        assert len(_registered(session.corpus_root, act.intent)) == 1
+        session.close_invocation("A", {"done": [list(pair) for pair in act.record_ids]})
+        session.seal(5)
+    finally:
+        session.close()
+
+
 def test_ledgered_ensure_locks_the_store_and_writes_no_act(tmp_path, monkeypatch):
     from io import BytesIO
 

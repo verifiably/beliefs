@@ -77,13 +77,19 @@ def log_handler(msg):
 """
 
 # Register explicitly so the selected venv needs only Snakemake and the workflow's wheels.
+# Wrap local.run_wrapper so SystemExit from a `run:` block becomes an ordinary RuleException:
+# in Snakemake 9.27.2 local.run_wrapper re-raises SystemExit, which Executor._callback does
+# not catch, leaving the scheduler deadlocked forever on self._open_jobs.acquire().
 # https://github.com/snakemake/snakemake/blob/v9.27.2/src/snakemake/cli.py
 _LOGGER_ENTRYPOINT = """\
+import inspect
 import json
 import os
 import sys
 
+import snakemake.executors.local as _snakemake_local
 from snakemake.cli import main
+from snakemake.exceptions import RuleException, format_error, get_exception_origin, log_verbose_traceback
 from snakemake_interface_logger_plugins.base import LogHandlerBase
 from snakemake_interface_logger_plugins.common import LogEvent
 from snakemake_interface_logger_plugins.registry import LoggerPluginRegistry
@@ -112,6 +118,26 @@ class LogHandler(LogHandlerBase):
             events.write(json.dumps(event) + "\\n")
 
 
+_orig_run_wrapper = _snakemake_local.run_wrapper
+_run_wrapper_sig = inspect.signature(_orig_run_wrapper)
+
+
+def _run_wrapper_with_system_exit(*args, **kwargs):
+    try:
+        return _orig_run_wrapper(*args, **kwargs)
+    except SystemExit as ex:
+        linemaps = _run_wrapper_sig.bind(*args, **kwargs).arguments.get("linemaps")
+        origin = get_exception_origin(ex, linemaps) if linemaps is not None else None
+        if origin is not None:
+            log_verbose_traceback(ex)
+            lineno, file = origin
+            raise RuleException(
+                format_error(ex, lineno, linemaps=linemaps, snakefile=file, show_traceback=True)
+            ) from ex
+        raise RuleException(f"SystemExit: {ex}") from ex
+
+
+_snakemake_local.run_wrapper = _run_wrapper_with_system_exit
 LoggerPluginRegistry().register_plugin("snakemake_logger_plugin_beliefs_trace", sys.modules[__name__])
 raise SystemExit(main())
 """

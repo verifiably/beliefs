@@ -577,6 +577,7 @@ def test_a_launch_protocol_failure_is_confinement_not_established_and_the_child_
     sleeps: the launch refuses with the stable reason, terminates and reaps the
     child, and leaves no descriptor open."""
     import sys
+    import time
 
     pid_file = tmp_path / "pid"
     fake = tmp_path / "bwrap"
@@ -594,6 +595,7 @@ def test_a_launch_protocol_failure_is_confinement_not_established_and_the_child_
     captured = synthetic(tmp_path)
     environment = sandbox_environment(f"{OUTPUT_ROOT}/.trace/events.jsonl")
     open_before = set(os.listdir("/proc/self/fd"))
+    t0 = time.monotonic()
     with pytest.raises(ConfinementNotEstablished, match="info descriptor"):
         launch_confined(
             plan=_plan(tmp_path),
@@ -602,6 +604,7 @@ def test_a_launch_protocol_failure_is_confinement_not_established_and_the_child_
             captured=captured,
             probe_digest=PROBE_DIGEST,
         )
+    assert time.monotonic() - t0 < 3.0
     assert set(os.listdir("/proc/self/fd")) <= open_before
     with pytest.raises(ProcessLookupError):
         os.kill(int(pid_file.read_text()), 0)
@@ -820,3 +823,447 @@ def test_probe_listing_preserves_paths_containing_spaces(tmp_path, monkeypatch):
     real_resolved = real_out["resolved"]
     assert isinstance(real_resolved, dict)
     assert real_resolved[soname][0] == str(copied.resolve())
+
+
+# --- bounded confined launches ------------------------------------------------
+@pytest.mark.parametrize("param", ["timeout", "handshake_timeout"])
+@pytest.mark.parametrize(
+    "bad,exc",
+    [
+        (None, TypeError),
+        ("5", TypeError),
+        (True, TypeError),
+        (False, TypeError),
+        (0, ValueError),
+        (-1, ValueError),
+        (-0.5, ValueError),
+        (float("nan"), ValueError),
+        (float("inf"), ValueError),
+        (float("-inf"), ValueError),
+    ],
+)
+def test_launch_confined_rejects_invalid_timeouts_before_spawning(tmp_path, monkeypatch, param, bad, exc):
+    import sys
+
+    marker = tmp_path / "spawned"
+    fake = tmp_path / "bwrap"
+    fake.write_text(f"#!{sys.executable}\nimport pathlib\npathlib.Path({str(marker)!r}).write_text('yes')\n")
+    fake.chmod(0o755)
+    monkeypatch.setattr(confinement_module, "_BWRAP", str(fake))
+    captured = synthetic(tmp_path)
+    environment = sandbox_environment(f"{OUTPUT_ROOT}/.trace/events.jsonl")
+    open_before = set(os.listdir("/proc/self/fd"))
+    with pytest.raises(exc):
+        launch_confined(
+            plan=_plan(tmp_path),
+            environment=environment,
+            inner_argv=INNER,
+            captured=captured,
+            probe_digest=PROBE_DIGEST,
+            **{param: bad},
+        )
+    assert not marker.exists()
+    assert set(os.listdir("/proc/self/fd")) <= open_before
+
+
+def test_launch_confined_rejects_timeout_exceeding_max_and_huge_int(tmp_path, monkeypatch):
+    import threading
+
+    from beliefs.confinement import MAX_LAUNCH_TIMEOUT, require_timeout
+
+    captured = synthetic(tmp_path)
+    environment = sandbox_environment(f"{OUTPUT_ROOT}/.trace/events.jsonl")
+    for bad in (MAX_LAUNCH_TIMEOUT + 1.0, threading.TIMEOUT_MAX, 10**400):
+        with pytest.raises(ValueError):
+            require_timeout("timeout", bad)
+        with pytest.raises(ValueError):
+            launch_confined(
+                plan=_plan(tmp_path),
+                environment=environment,
+                inner_argv=INNER,
+                captured=captured,
+                probe_digest=PROBE_DIGEST,
+                timeout=bad,
+            )
+
+
+def test_launch_confined_accepts_max_launch_timeout_without_overflow(tmp_path, monkeypatch):
+    import json
+    import sys
+
+    from beliefs.confinement import MAX_LAUNCH_TIMEOUT
+
+    captured = synthetic(tmp_path)
+    environment = sandbox_environment(f"{OUTPUT_ROOT}/.trace/events.jsonl")
+    monkeypatch.setattr(confinement_module, "judge_instance", lambda facts, plan: None)
+    fake = tmp_path / "bwrap"
+    fake.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys\n"
+        "argv = sys.argv\n"
+        "info = int(argv[argv.index('--info-fd') + 1])\n"
+        "report_fd = int(argv[argv.index('--report-fd') + 1])\n"
+        "go_fd = int(argv[argv.index('--go-fd') + 1])\n"
+        f"report = {json.dumps(good_report(captured, environment))!r}\n"
+        "os.write(info, json.dumps({'child-pid': os.getpid()}).encode())\n"
+        "os.close(info)\n"
+        "os.write(report_fd, (report + '\\nREADY\\n').encode())\n"
+        "os.close(report_fd)\n"
+        "os.read(go_fd, 16)\n"
+        "os.close(go_fd)\n"
+        "print('max-timeout-ok', flush=True)\n"
+    )
+    fake.chmod(0o755)
+    monkeypatch.setattr(confinement_module, "_BWRAP", str(fake))
+    result = launch_confined(
+        plan=_plan(tmp_path),
+        environment=environment,
+        inner_argv=INNER,
+        captured=captured,
+        probe_digest=PROBE_DIGEST,
+        timeout=MAX_LAUNCH_TIMEOUT,
+    )
+    assert result.returncode == 0
+    assert result.timed_out is False
+    assert "max-timeout-ok" in result.output
+
+
+def test_launch_confined_kills_child_on_base_exception_during_communicate(tmp_path, monkeypatch):
+    import json
+    import subprocess
+    import sys
+
+    captured = synthetic(tmp_path)
+    environment = sandbox_environment(f"{OUTPUT_ROOT}/.trace/events.jsonl")
+    monkeypatch.setattr(confinement_module, "judge_instance", lambda facts, plan: None)
+    parent_pid_file = tmp_path / "parent.pid"
+    fake = tmp_path / "bwrap"
+    fake.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, signal, sys, time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "argv = sys.argv\n"
+        "info = int(argv[argv.index('--info-fd') + 1])\n"
+        "report_fd = int(argv[argv.index('--report-fd') + 1])\n"
+        "go_fd = int(argv[argv.index('--go-fd') + 1])\n"
+        f"open({str(parent_pid_file)!r}, 'w').write(str(os.getpid()))\n"
+        f"report = {json.dumps(good_report(captured, environment))!r}\n"
+        "os.write(info, json.dumps({'child-pid': os.getpid()}).encode())\n"
+        "os.close(info)\n"
+        "os.write(report_fd, (report + '\\nREADY\\n').encode())\n"
+        "os.close(report_fd)\n"
+        "os.read(go_fd, 16)\n"
+        "os.close(go_fd)\n"
+        "time.sleep(60)\n"
+    )
+    fake.chmod(0o755)
+    monkeypatch.setattr(confinement_module, "_BWRAP", str(fake))
+    real_communicate = subprocess.Popen.communicate
+    raised = False
+
+    def interrupt_once(self, input=None, timeout=None):
+        nonlocal raised
+        if not raised and timeout is not None:
+            raised = True
+            raise KeyboardInterrupt("injected interrupt")
+        return real_communicate(self, input=input, timeout=timeout)
+
+    monkeypatch.setattr(subprocess.Popen, "communicate", interrupt_once)
+    with pytest.raises(KeyboardInterrupt, match="injected interrupt"):
+        launch_confined(
+            plan=_plan(tmp_path),
+            environment=environment,
+            inner_argv=INNER,
+            captured=captured,
+            probe_digest=PROBE_DIGEST,
+            timeout=5.0,
+        )
+    assert parent_pid_file.exists()
+    _assert_dead(int(parent_pid_file.read_text()))
+
+
+def _assert_dead(pid: int, *, timeout: float = 2.0) -> None:
+    import time
+
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return
+        if time.monotonic() >= deadline:
+            pytest.fail(f"process {pid} survived {timeout} s after termination")
+        time.sleep(0.02)
+
+
+def test_launch_confined_handshake_timeout_on_info_fd_reaps_descendants_and_closes_fds(tmp_path, monkeypatch):
+    import sys
+    import time
+
+    parent_pid_file = tmp_path / "parent.pid"
+    child_pid_file = tmp_path / "child.pid"
+    child_code = (
+        "import os, signal, time; "
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+        f"open({str(child_pid_file)!r}, 'w').write(str(os.getpid())); "
+        "time.sleep(60)"
+    )
+    fake = tmp_path / "bwrap"
+    fake.write_text(
+        f"#!{sys.executable}\n"
+        "import os, signal, subprocess, sys, time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        f"open({str(parent_pid_file)!r}, 'w').write(str(os.getpid()))\n"
+        f"child = subprocess.Popen([sys.executable, '-c', {child_code!r}])\n"
+        "time.sleep(60)\n"
+    )
+    fake.chmod(0o755)
+    monkeypatch.setattr(confinement_module, "_BWRAP", str(fake))
+    captured = synthetic(tmp_path)
+    environment = sandbox_environment(f"{OUTPUT_ROOT}/.trace/events.jsonl")
+    open_before = set(os.listdir("/proc/self/fd"))
+    t0 = time.monotonic()
+    with pytest.raises(ConfinementNotEstablished, match="timed out"):
+        launch_confined(
+            plan=_plan(tmp_path),
+            environment=environment,
+            inner_argv=INNER,
+            captured=captured,
+            probe_digest=PROBE_DIGEST,
+            handshake_timeout=0.4,
+        )
+    assert time.monotonic() - t0 < 5.0
+    assert set(os.listdir("/proc/self/fd")) <= open_before
+    for pid_file in (parent_pid_file, child_pid_file):
+        if pid_file.exists():
+            _assert_dead(int(pid_file.read_text()))
+
+
+def test_launch_confined_handshake_timeout_on_report_fd_reaps_descendants_and_closes_fds(tmp_path, monkeypatch):
+    import sys
+    import time
+
+    parent_pid_file = tmp_path / "parent.pid"
+    child_pid_file = tmp_path / "child.pid"
+    child_code = (
+        "import os, signal, time; "
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+        f"open({str(child_pid_file)!r}, 'w').write(str(os.getpid())); "
+        "time.sleep(60)"
+    )
+    fake = tmp_path / "bwrap"
+    fake.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, signal, subprocess, sys, time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "argv = sys.argv\n"
+        "info = int(argv[argv.index('--info-fd') + 1])\n"
+        f"open({str(parent_pid_file)!r}, 'w').write(str(os.getpid()))\n"
+        f"child = subprocess.Popen([sys.executable, '-c', {child_code!r}])\n"
+        "os.write(info, json.dumps({'child-pid': os.getpid()}).encode())\n"
+        "os.close(info)\n"
+        "time.sleep(60)\n"
+    )
+    fake.chmod(0o755)
+    monkeypatch.setattr(confinement_module, "_BWRAP", str(fake))
+    captured = synthetic(tmp_path)
+    environment = sandbox_environment(f"{OUTPUT_ROOT}/.trace/events.jsonl")
+    open_before = set(os.listdir("/proc/self/fd"))
+    t0 = time.monotonic()
+    with pytest.raises(ConfinementNotEstablished, match="timed out"):
+        launch_confined(
+            plan=_plan(tmp_path),
+            environment=environment,
+            inner_argv=INNER,
+            captured=captured,
+            probe_digest=PROBE_DIGEST,
+            handshake_timeout=0.4,
+        )
+    assert time.monotonic() - t0 < 5.0
+    assert set(os.listdir("/proc/self/fd")) <= open_before
+    for pid_file in (parent_pid_file, child_pid_file):
+        if pid_file.exists():
+            _assert_dead(int(pid_file.read_text()))
+
+
+def test_launch_confined_post_go_timeout_kills_process_tree_and_preserves_output(tmp_path, monkeypatch):
+    import json
+    import signal
+    import sys
+    import time
+
+    captured = synthetic(tmp_path)
+    environment = sandbox_environment(f"{OUTPUT_ROOT}/.trace/events.jsonl")
+    monkeypatch.setattr(confinement_module, "judge_instance", lambda facts, plan: None)
+    parent_pid_file = tmp_path / "parent.pid"
+    child_pid_file = tmp_path / "child.pid"
+    child_code = (
+        "import os, signal, time; "
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+        f"open({str(child_pid_file)!r}, 'w').write(str(os.getpid())); "
+        "time.sleep(60)"
+    )
+    fake = tmp_path / "bwrap"
+    fake.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, signal, subprocess, sys, time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "argv = sys.argv\n"
+        "info = int(argv[argv.index('--info-fd') + 1])\n"
+        "report_fd = int(argv[argv.index('--report-fd') + 1])\n"
+        "go_fd = int(argv[argv.index('--go-fd') + 1])\n"
+        f"open({str(parent_pid_file)!r}, 'w').write(str(os.getpid()))\n"
+        f"report = {json.dumps(good_report(captured, environment))!r}\n"
+        "os.write(info, json.dumps({'child-pid': os.getpid()}).encode())\n"
+        "os.close(info)\n"
+        "os.write(report_fd, (report + '\\nREADY\\n').encode())\n"
+        "os.close(report_fd)\n"
+        "os.read(go_fd, 16)\n"
+        "os.close(go_fd)\n"
+        f"child = subprocess.Popen([sys.executable, '-c', {child_code!r}])\n"
+        "print('partial-before-hang', flush=True)\n"
+        "time.sleep(60)\n"
+    )
+    fake.chmod(0o755)
+    monkeypatch.setattr(confinement_module, "_BWRAP", str(fake))
+    open_before = set(os.listdir("/proc/self/fd"))
+    t0 = time.monotonic()
+    result = launch_confined(
+        plan=_plan(tmp_path),
+        environment=environment,
+        inner_argv=INNER,
+        captured=captured,
+        probe_digest=PROBE_DIGEST,
+        timeout=0.5,
+    )
+    assert time.monotonic() - t0 < 5.0
+    assert result.timed_out is True
+    assert result.returncode == -signal.SIGKILL
+    assert result.output.count("partial-before-hang") == 1
+    assert set(os.listdir("/proc/self/fd")) <= open_before
+    for pid_file in (parent_pid_file, child_pid_file):
+        assert pid_file.exists()
+        _assert_dead(int(pid_file.read_text()))
+
+
+def test_launch_confined_handshake_timeout_on_slow_drip_kills_immediately(tmp_path, monkeypatch):
+    import sys
+    import time
+
+    parent_pid_file = tmp_path / "parent.pid"
+    fake = tmp_path / "bwrap"
+    fake.write_text(
+        f"#!{sys.executable}\n"
+        "import os, signal, sys, time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "info = int(sys.argv[sys.argv.index('--info-fd') + 1])\n"
+        f"open({str(parent_pid_file)!r}, 'w').write(str(os.getpid()))\n"
+        "while True:\n"
+        "    try:\n"
+        "        os.write(info, b' ')\n"
+        "    except BrokenPipeError:\n"
+        "        break\n"
+        "    time.sleep(0.05)\n"
+        "time.sleep(60)\n"
+    )
+    fake.chmod(0o755)
+    monkeypatch.setattr(confinement_module, "_BWRAP", str(fake))
+    captured = synthetic(tmp_path)
+    environment = sandbox_environment(f"{OUTPUT_ROOT}/.trace/events.jsonl")
+    open_before = set(os.listdir("/proc/self/fd"))
+    t0 = time.monotonic()
+    with pytest.raises(ConfinementNotEstablished, match="timed out"):
+        launch_confined(
+            plan=_plan(tmp_path),
+            environment=environment,
+            inner_argv=INNER,
+            captured=captured,
+            probe_digest=PROBE_DIGEST,
+            handshake_timeout=0.25,
+        )
+    assert time.monotonic() - t0 < 3.0
+    assert set(os.listdir("/proc/self/fd")) <= open_before
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(parent_pid_file.read_text()), 0)
+
+
+def test_signal_process_tree_skips_already_reaped_process(monkeypatch):
+    import signal
+    from types import SimpleNamespace
+
+    called: list[object] = []
+    monkeypatch.setattr(confinement_module.os, "killpg", lambda pid, sig: called.append(("killpg", pid, sig)))
+    monkeypatch.setattr(confinement_module.os, "kill", lambda pid, sig: called.append(("kill", pid, sig)))
+    reaped = SimpleNamespace(pid=999999, returncode=0)
+    confinement_module._signal_process_tree(reaped, signal.SIGKILL)  # type: ignore[arg-type]
+    assert called == []
+
+
+def test_reap_escalates_to_sigkill_even_when_direct_child_already_exited(tmp_path):
+    import subprocess
+    import sys
+    import time
+
+    child_pid_file = tmp_path / "grandchild.pid"
+    child_code = (
+        "import os, signal, time; "
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+        f"open({str(child_pid_file)!r}, 'w').write(str(os.getpid())); "
+        "time.sleep(60)"
+    )
+    parent = subprocess.Popen(
+        [sys.executable, "-c", f"import subprocess, sys; subprocess.Popen([sys.executable, '-c', {child_code!r}])"],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        start_new_session=True,
+    )
+    deadline = time.monotonic() + 5.0
+    while not child_pid_file.exists() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert child_pid_file.exists()
+    # Let the direct parent exit into zombie state while the SIGTERM-ignoring grandchild holds stdout.
+    time.sleep(0.1)
+    t0 = time.monotonic()
+    confinement_module._reap(parent, kill_immediately=False, grace_timeout=0.3)
+    assert time.monotonic() - t0 < 3.0
+    _assert_dead(int(child_pid_file.read_text()))
+
+
+def test_read_bounded_handles_fd_at_or_above_fd_setsize():
+    import subprocess
+    import sys
+
+    script = (
+        "import os, resource, time\n"
+        "from beliefs.confinement import _read_bounded\n"
+        "soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)\n"
+        "resource.setrlimit(resource.RLIMIT_NOFILE, (max(soft, 2048), hard))\n"
+        "r, w = os.pipe()\n"
+        "high = 1050\n"
+        "os.dup2(r, high)\n"
+        "os.close(r)\n"
+        "try:\n"
+        "    os.write(w, b'ok')\n"
+        "    data = _read_bounded(high, 16, deadline=time.monotonic() + 5.0, phase='high-fd')\n"
+        "    assert data == b'ok', data\n"
+        "finally:\n"
+        "    os.close(high)\n"
+        "    os.close(w)\n"
+    )
+    completed = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=False, timeout=15)
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+
+
+def test_read_bounded_refuses_already_expired_deadline_even_when_fd_is_readable():
+    import time
+
+    r, w = os.pipe()
+    try:
+        os.write(w, b"late-bytes")
+        with pytest.raises(ConfinementNotEstablished, match="timed out"):
+            confinement_module._read_bounded(r, 16, deadline=time.monotonic() - 1.0, phase="expired")
+    finally:
+        os.close(r)
+        os.close(w)

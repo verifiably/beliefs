@@ -657,3 +657,76 @@ def test_reports_refuse_special_or_oversized_entries(tmp_path, reader, error, mo
     monkeypatch.setattr(_job_reports, "_REPORT_BYTES", events.stat().st_size - 1)
     with pytest.raises(error):
         reader(events)
+
+
+@pytest.mark.parametrize("exit_stmt", ["sys.exit(1)", 'sys.exit("bad input")', "sys.exit(0)"])
+def test_snakemake_9_run_block_system_exit_fails_promptly_as_job_error(tmp_path, exit_stmt):
+    entry = tmp_path / "Snakefile"
+    entry.write_text(
+        f'import sys\nrule transform:\n    output: "outputs/result.txt"\n    run:\n        {exit_stmt}\n',
+        encoding="utf-8",
+    )
+    events = tmp_path / "events.jsonl"
+    argv = build_argv(
+        interpreter=sys.executable,
+        snakefile=str(entry),
+        directory=str(tmp_path),
+        targets=("outputs/result.txt",),
+        config={},
+        cores=1,
+        in_process_jobs=True,
+    )
+    completed = subprocess.run(
+        list(argv),
+        shell=False,
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+        env={
+            "PATH": os.environ["PATH"],
+            "HOME": str(tmp_path),
+            "USER": "science",
+            "SCIENCE_TRACE_FILE": str(events),
+        },
+        check=False,
+        timeout=15,
+    )
+    combined = completed.stdout + completed.stderr
+    assert completed.returncode != 0, combined
+    assert "SystemExit" in combined or "RuleException" in combined, combined
+
+
+def test_snakemake_9_logger_entrypoint_preserves_keyboard_interrupt():
+    from beliefs.adapter import _LOGGER_ENTRYPOINT
+
+    probe_code = (
+        "import sys\n"
+        "import snakemake.cli as _cli\n"
+        "import snakemake.executors.local as _local\n"
+        "_cli.main = lambda *a, **kw: 0\n"
+        "try:\n"
+        f"    exec({_LOGGER_ENTRYPOINT!r}, sys.modules['__main__'].__dict__)\n"
+        "except SystemExit:\n"
+        "    pass\n"
+        "class _Rule:\n"
+        "    name = 'k'\n"
+        "    shellcmd = None\n"
+        "    def run_func(self, *a):\n"
+        "        raise KeyboardInterrupt()\n"
+        "try:\n"
+        "    _local.run_wrapper(\n"
+        "        _Rule(), [], [], [], {}, 1, {}, [], None, None, None, None, None,\n"
+        "        None, None, False, {}, False, True, None, 0, None, None, '.', None, None, None,\n"
+        "    )\n"
+        "except KeyboardInterrupt:\n"
+        "    print('KBINT_OK')\n"
+    )
+    completed = subprocess.run(
+        [sys.executable, "-c", probe_code],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=15,
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert "KBINT_OK" in completed.stdout, completed.stdout + completed.stderr
