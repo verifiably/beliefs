@@ -19,7 +19,7 @@ dependencies = [
   # way; an undeclared import is a dependency nobody can see going stale.
   "pydantic>=2.0",
   "pyyaml>=6.0.3",
-  "snakemake==8.11.4",
+  "snakemake==9.27.2",
 ]
 
 # The engine and the substrate are unpublished, so their source is overridden with

@@ -27,9 +27,11 @@ from typing import TYPE_CHECKING, cast, final
 
 from beliefs import probe as _probe_module
 from beliefs.adapter import (
+    REPLAY_SNAKEMAKE_VERSION,
     SANDBOX_ENV,
     SANDBOX_LIB,
     SANDBOX_VENV,
+    SNAKEMAKE_VERSION,
     CapturedEnvironment,
     _fold,
     elf_interpreter,
@@ -98,9 +100,9 @@ _BWRAP = "bwrap"
 _NETWORK_UNREACHABLE = ("EAFNOSUPPORT", "ENETUNREACH", "EADDRNOTAVAIL")
 
 
-def sandbox_environment(trace_file: str) -> tuple[tuple[str, str], ...]:
+def sandbox_environment(trace_file: str, *, snakemake_version: str = SNAKEMAKE_VERSION) -> tuple[tuple[str, str], ...]:
     """The explicit environment, exactly. Sorted by name."""
-    return (
+    environment = (
         ("HOME", f"{OUTPUT_ROOT}/{HOME_DIR}"),
         ("LC_CTYPE", "C.UTF-8"),
         ("LD_LIBRARY_PATH", SANDBOX_LIB),
@@ -112,6 +114,10 @@ def sandbox_environment(trace_file: str) -> tuple[tuple[str, str], ...]:
         ("PYTHONSAFEPATH", "1"),
         ("SCIENCE_TRACE_FILE", trace_file),
     )
+    if snakemake_version == REPLAY_SNAKEMAKE_VERSION:
+        return environment
+    # Snakemake 9's run header calls getpass.getuser() in a sandbox without passwd.
+    return (*environment, ("USER", "science"))
 
 
 # --- host prerequisites (pre-intent) -------------------------------------------

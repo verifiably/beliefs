@@ -20,6 +20,7 @@ import sysconfig
 import tempfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from email.parser import BytesParser
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
@@ -50,7 +51,8 @@ SANDBOX_SITE = "/science/env/site"
 SANDBOX_PATH = "/science/env/path"
 SANDBOX_LIB = "/science/env/lib"
 SANDBOX_VENV = "/science/env/venv"
-SNAKEMAKE_VERSION = "8.11.4"
+SNAKEMAKE_VERSION = "9.27.2"
+REPLAY_SNAKEMAKE_VERSION = "8.11.4"
 _SYSTEM_NATIVE_ROOTS = ("/lib", "/lib64", "/usr/lib", "/usr/lib64")
 _ELF_MAGIC = b"\x7fELF"
 _PT_INTERP = 3
@@ -72,6 +74,46 @@ def log_handler(msg):
     if msg.get("level") == "job_info":
         with open(_EVENTS, "a", encoding="utf-8") as events:
             events.write(json.dumps(msg, default=str) + "\\n")
+"""
+
+# Register explicitly so the selected venv needs only Snakemake and the workflow's wheels.
+# https://github.com/snakemake/snakemake/blob/v9.27.2/src/snakemake/cli.py
+_LOGGER_ENTRYPOINT = """\
+import json
+import os
+import sys
+
+from snakemake.cli import main
+from snakemake_interface_logger_plugins.base import LogHandlerBase
+from snakemake_interface_logger_plugins.common import LogEvent
+from snakemake_interface_logger_plugins.registry import LoggerPluginRegistry
+
+
+class LogHandler(LogHandlerBase):
+    writes_to_stream = False
+    writes_to_file = False
+    has_filter = True
+    has_formatter = True
+    needs_rulegraph = False
+
+    def emit(self, record):
+        if getattr(record, "event", None) != LogEvent.JOB_INFO:
+            return
+        event = {
+            "level": "job_info",
+            "name": record.rule_name,
+            "jobid": record.jobid,
+            "input": record.input,
+            "output": record.output,
+            "wildcards": record.wildcards,
+            "is_checkpoint": record.is_checkpoint,
+        }
+        with open(os.environ["SCIENCE_TRACE_FILE"], "a", encoding="utf-8") as events:
+            events.write(json.dumps(event) + "\\n")
+
+
+LoggerPluginRegistry().register_plugin("snakemake_logger_plugin_beliefs_trace", sys.modules[__name__])
+raise SystemExit(main())
 """
 
 
@@ -213,6 +255,7 @@ class CapturedEnvironment:
     interpreter: str
     loader_map: tuple[tuple[str, str, str], ...]
     loader_elves: tuple[str, ...]
+    snakemake_version: str = SNAKEMAKE_VERSION
 
     def __post_init__(self) -> None:
         if type(self.manifest) is not EnvironmentManifest:
@@ -471,8 +514,7 @@ class _Closure:
         *,
         search_paths: tuple[Path, ...] | None = None,
         contained_root: Path | None = None,
-        require_snakemake_version: str | None = None,
-    ) -> None:
+    ) -> str | None:
         dists = (
             importlib.metadata.distributions()
             if search_paths is None
@@ -530,18 +572,15 @@ class _Closure:
             try:
                 metadata = dist.metadata
                 name = metadata["Name"]
-                dist_version = dist.version if contained_root is not None else None
             except (OSError, UnicodeError) as error:
                 raise ClosureUnsupported(f"distribution has unreadable METADATA: {error}") from error
             if not name:
                 raise ClosureUnsupported("distribution metadata is missing Name")
+            canonical = _canonical_distribution_name(name)
             if contained_root is not None:
-                canonical = _canonical_distribution_name(name)
                 if canonical in seen_names:
                     raise ClosureUnsupported(f"selected venv contains duplicate distribution {canonical!r}")
                 seen_names.add(canonical)
-                if canonical == "snakemake":
-                    snakemake_version = dist_version
             try:
                 record = dist.read_text("RECORD")
             except (OSError, UnicodeError) as error:
@@ -601,13 +640,31 @@ class _Closure:
                 sandbox = self._sandbox_of_str(located, located)
                 if sandbox not in self.rows:
                     self._record_regular_file(sandbox, Path(located))
-        if require_snakemake_version is not None:
-            if snakemake_version is None:
-                raise ClosureUnsupported("selected venv does not install snakemake")
-            if snakemake_version != require_snakemake_version:
-                raise ClosureUnsupported(
-                    f"selected venv installs snakemake {snakemake_version!r}, expected {require_snakemake_version!r}"
-                )
+            if canonical == "snakemake":
+                snakemake_version = self._captured_snakemake_version(dist)
+        return snakemake_version
+
+    def _captured_snakemake_version(self, dist: importlib.metadata.Distribution) -> str:
+        dist_path = getattr(dist, "_path", None)
+        if dist_path is None:
+            raise ClosureUnsupported("Snakemake has no filesystem metadata path")
+        source = self._located(Path(os.fspath(dist_path)) / "METADATA")
+        sandbox = self.sandbox_of(source)
+        seen: set[str] = set()
+        while sandbox in self.rows and sandbox not in seen:
+            kind, content = self.rows[sandbox]
+            if kind == "file":
+                raw = self.plan[sandbox].read_bytes()
+                if "sha256:" + sha256(raw).hexdigest() != content:
+                    raise ClosureUnsupported("Snakemake METADATA changed during closure capture")
+                metadata = BytesParser().parsebytes(raw, headersonly=True)
+                version = metadata["Version"]
+                if _canonical_distribution_name(metadata.get("Name", "")) != "snakemake" or not version:
+                    raise ClosureUnsupported("captured Snakemake METADATA is missing its name or version")
+                return version
+            seen.add(sandbox)
+            sandbox = posixpath.normpath(posixpath.join(posixpath.dirname(sandbox), content))
+        raise ClosureUnsupported("Snakemake METADATA is not covered by the closure")
 
     def add_selected_pth(self, purelib: Path) -> None:
         """Selected-venv .pth policy: admit only inert blank/comment files and
@@ -1089,14 +1146,14 @@ def _validate_selected_venv(workflow_venv: Path) -> tuple[Path, Path, Path, Path
     return base, prefix, purelib, python_entry, trusted_exe
 
 
-def capture_closure(*, workflow_venv: Path | None = None) -> CapturedEnvironment:
+def capture_closure(*, workflow_venv: Path | None = None, replay: bool = False) -> CapturedEnvironment:
     """The closure walk; a host read or decode that fails mid-walk is
     ClosureUnsupported, never a raw OSError or UnicodeError reaching the run
     boundary."""
     try:
         if workflow_venv is None:
             return _walk_closure()
-        return _walk_selected_closure(workflow_venv)
+        return _walk_selected_closure(workflow_venv, replay=replay)
     except (OSError, UnicodeError) as error:
         raise ClosureUnsupported(f"the runtime closure could not be read: {error}") from error
 
@@ -1111,10 +1168,11 @@ def _walk_closure() -> CapturedEnvironment:
         purelib=purelib,
         interpreter_entry=Path(sys.executable),
         selected=False,
+        replay=False,
     )
 
 
-def _walk_selected_closure(workflow_venv: Path) -> CapturedEnvironment:
+def _walk_selected_closure(workflow_venv: Path, *, replay: bool) -> CapturedEnvironment:
     base, prefix, purelib, python_entry, trusted_exe = _validate_selected_venv(workflow_venv)
     return _walk_environment(
         base=base,
@@ -1122,6 +1180,7 @@ def _walk_selected_closure(workflow_venv: Path) -> CapturedEnvironment:
         purelib=purelib,
         interpreter_entry=python_entry,
         selected=True,
+        replay=replay,
         expected_interpreter=trusted_exe,
     )
 
@@ -1133,6 +1192,7 @@ def _walk_environment(
     purelib: Path,
     interpreter_entry: Path,
     selected: bool,
+    replay: bool,
     expected_interpreter: Path | None = None,
 ) -> CapturedEnvironment:
     walker = _Closure()
@@ -1151,17 +1211,22 @@ def _walk_environment(
     for name in ("stdlib", "platstdlib"):
         walker.add_tree(Path(os.path.realpath(sysconfig.get_path(name))), excluded=_stdlib_excluded)
     if selected:
-        walker.add_records(
+        snakemake_version = walker.add_records(
             search_paths=(purelib,),
             contained_root=prefix,
-            require_snakemake_version=SNAKEMAKE_VERSION,
         )
         walker.add_selected_pth(purelib)
         allowed_native = _allowed_native_roots(prefix, base)
     else:
-        walker.add_records()
+        snakemake_version = walker.add_records()
         walker.add_pth(purelib)
         allowed_native = None
+    runtime = "selected venv" if selected else "running environment"
+    if snakemake_version is None:
+        raise ClosureUnsupported(f"{runtime} does not install snakemake")
+    if snakemake_version != SNAKEMAKE_VERSION and not (replay and snakemake_version == REPLAY_SNAKEMAKE_VERSION):
+        expected = f"{SNAKEMAKE_VERSION} or {REPLAY_SNAKEMAKE_VERSION}" if replay else SNAKEMAKE_VERSION
+        raise ClosureUnsupported(f"{runtime} installs snakemake {snakemake_version!r}, expected {expected}")
     loader = elf_interpreter(interpreter_host)
     if allowed_native is not None:
         loader_path = Path(loader)
@@ -1200,6 +1265,7 @@ def _walk_environment(
         interpreter=interpreter,
         loader_map=tuple(sorted(walker.loader_map)),
         loader_elves=tuple(walker.loader_elves),
+        snakemake_version=snakemake_version,
     )
 
 
@@ -1232,10 +1298,11 @@ def build_argv(
     directory: str,
     targets: tuple[str, ...],
     config: Mapping[str, str],
-    log_handler: str,
+    log_handler: str | None = None,
     cores: int,
     in_process_jobs: bool,
     dry_run: bool = False,
+    snakemake_version: str = SNAKEMAKE_VERSION,
 ) -> tuple[str, ...]:
     """Policy-neutral: the minimal policy supplies host paths, the confined
     policy sandbox paths. `in_process_jobs` adds `--force-use-threads`, under
@@ -1250,23 +1317,31 @@ def build_argv(
     for key in config:
         if not _CONFIG_KEY.fullmatch(key):
             raise UnsafeInvocation(f"config key {key!r} is not an identifier and could parse as an option")
-    argv = [
-        interpreter,
-        "-m",
-        "snakemake",
-        "--snakefile",
-        snakefile,
-        "--cores",
-        str(cores),
-        "--directory",
-        directory,
-        "--nolock",
-    ]
+    historical = snakemake_version == REPLAY_SNAKEMAKE_VERSION
+    if not historical and snakemake_version != SNAKEMAKE_VERSION:
+        raise ClosureUnsupported(f"no trace adapter for snakemake {snakemake_version!r}")
+    argv = [interpreter, "-m", "snakemake"] if historical else [interpreter, "-c", _LOGGER_ENTRYPOINT]
+    argv.extend(
+        [
+            "--snakefile",
+            snakefile,
+            "--cores",
+            str(cores),
+            "--directory",
+            directory,
+            "--nolock",
+        ]
+    )
     if in_process_jobs:
         argv.append("--force-use-threads")
     if dry_run:
         argv.append("--dryrun")
-    argv.extend(["--log-handler-script", log_handler])
+    if historical:
+        if log_handler is None:
+            raise ClosureUnsupported("Snakemake 8.11.4 replay requires a trace script")
+        argv.extend(["--log-handler-script", log_handler])
+    else:
+        argv.extend(["--logger", "beliefs-trace"])
     if config:
         argv.append("--config")
         argv.extend(f"{key}={value}" for key, value in sorted(config.items()))

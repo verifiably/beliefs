@@ -13,9 +13,9 @@ from pathlib import Path
 
 import pytest
 from fixtures_cut3 import SNAKEFILE_DETERMINISTIC, SNAKEFILE_NONDETERMINISTIC, definition
+from fixtures_cut15 import SNAKEFILE_CHECKPOINT
 
 from beliefs.adapter import (
-    LOG_HANDLER_SCRIPT,
     WORKFLOW_DEFINITION_DOMAIN,
     WorkflowDefinition,
     _canonical_distribution_name,
@@ -30,7 +30,7 @@ from beliefs.adapter import (
     tree_digest,
     validate_entrypoint,
 )
-from beliefs.errors import MalformedClosure, PlanUnavailable, SeedClaimMalformed, UnsafeInvocation
+from beliefs.errors import ClosureUnsupported, MalformedClosure, PlanUnavailable, SeedClaimMalformed, UnsafeInvocation
 from beliefs.recipe import PlannedJob, job_key
 from beliefs.seeds import record_digest_of
 from beliefs.spec import derive_seed
@@ -277,15 +277,33 @@ def test_execution_is_direct_argv_with_shell_false(tmp_path):
         directory=str(tmp_path),
         targets=("outputs/result.txt",),
         config=_seed_config("7"),
-        log_handler=str(tmp_path / "handler.py"),
         cores=1,
         in_process_jobs=False,
     )
-    assert argv[0] == sys.executable and argv[1:3] == ("-m", "snakemake")
-    assert "--log-handler-script" in argv
+    assert argv[0] == sys.executable
+    assert "--logger" in argv
+    assert "--log-handler-script" not in argv
     assert argv[argv.index("--") + 1 :] == ("outputs/result.txt",)  # targets after the delimiter, always
     source = inspect.getsource(run_engine)  # the function a patching test would target
     assert "shell=False" in source and "shell=True" not in source
+
+
+@pytest.mark.parametrize(
+    ("version", "match"),
+    [("8.12.0", "no trace adapter"), ("8.11.4", "requires a trace script")],
+)
+def test_argv_refuses_an_engine_without_a_trace_handler(version, match):
+    with pytest.raises(ClosureUnsupported, match=match):
+        build_argv(
+            interpreter="/science/env/venv/bin/python",
+            snakefile="/science/bundle/code/Snakefile",
+            directory="/science/out",
+            targets=("outputs/result.txt",),
+            config={},
+            cores=1,
+            in_process_jobs=True,
+            snakemake_version=version,
+        )
 
 
 def engine_run(scratch, entry, trace_dir, *, config):
@@ -294,25 +312,28 @@ def engine_run(scratch, entry, trace_dir, *, config):
     # tidiness — the channel is trusted by convention, not enforced: this
     # suite's fixtures never touch it, and tampering defers with confinement.
     trace_dir.mkdir(exist_ok=True)
-    handler = trace_dir / "handler.py"
-    handler.write_text(LOG_HANDLER_SCRIPT)
     events = trace_dir / "events.jsonl"
+    home = scratch / "home"
+    home.mkdir(exist_ok=True)
     argv = build_argv(
         interpreter=sys.executable,
         snakefile=str(entry),
         directory=str(scratch),
         targets=("outputs/result.txt",),
         config=config,
-        log_handler=str(handler),
         cores=1,
         in_process_jobs=False,
     )
-    code, log = run_engine(argv, cwd=scratch, env={**os.environ, "SCIENCE_TRACE_FILE": str(events)})
+    code, log = run_engine(
+        argv,
+        cwd=scratch,
+        env={"PATH": os.environ["PATH"], "HOME": str(home), "USER": "science", "SCIENCE_TRACE_FILE": str(events)},
+    )
     return code, log, events
 
 
 def test_the_adapter_executes_the_held_definition_and_observes_the_trace(tmp_path):
-    # The smoke test: one real subprocess through Snakemake 8.11.4.
+    # The smoke test runs a real subprocess through the locked Snakemake.
     root = make_code_root(tmp_path)
     bundle, scratch = tmp_path / "bundle", create_scratch_root(tmp_path / "scratch-base")
     capture_bundle((root,), bundle)
@@ -328,6 +349,47 @@ def test_the_adapter_executes_the_held_definition_and_observes_the_trace(tmp_pat
     seeds = read_realized_seeds(scratch)
     key = job_key("transform", ())
     assert seeds.seeds[key]["model-initialization"] == derive_seed(7, key, "model-initialization")
+
+
+def test_snakemake_9_keeps_checkpoint_and_wildcard_evidence(tmp_path):
+    entry = tmp_path / "Snakefile"
+    entry.write_text(SNAKEFILE_CHECKPOINT)
+    (tmp_path / "inputs").mkdir()
+    (tmp_path / "inputs" / "data.txt").write_text("hello")
+    for dry_run in (True, False):
+        events = tmp_path / f"events-{dry_run}.jsonl"
+        argv = build_argv(
+            interpreter=sys.executable,
+            snakefile=str(entry),
+            directory=str(tmp_path),
+            targets=("all",),
+            config={},
+            cores=1,
+            in_process_jobs=True,
+            dry_run=dry_run,
+        )
+        code, log = run_engine(
+            argv,
+            cwd=tmp_path,
+            env={
+                "PATH": os.environ["PATH"],
+                "HOME": str(tmp_path),
+                "USER": "science",
+                "SCIENCE_TRACE_FILE": str(events),
+            },
+        )
+        assert code == 0, log
+        if dry_run:
+            assert [(job.family, job.outputs) for job in read_plan(events) if job.is_checkpoint] == [
+                ("split", ("splits",)),
+            ]
+        else:
+            assert sorted(
+                (job.wildcards, job.inputs, job.outputs) for job in read_trace(events) if job.rule == "fit"
+            ) == [
+                ((("n", "a"),), ("splits/a.txt",), ("outputs/a.done",)),
+                ((("n", "b"),), ("splits/b.txt",), ("outputs/b.done",)),
+            ]
 
 
 def test_the_computation_derives_from_the_seed_it_reports(tmp_path):

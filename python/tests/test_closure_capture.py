@@ -570,7 +570,7 @@ def test_a_foreign_class_or_machine_elf_is_a_row_but_never_listed_or_mapped(tmp_
 
 
 # --- the policy-neutral argv --------------------------------------------------
-def test_build_argv_is_policy_neutral_and_the_minimal_spelling_is_unchanged():
+def test_build_argv_preserves_the_historical_spelling_and_confines_snakemake_9_paths():
     minimal = build_argv(
         interpreter="/host/python",
         snakefile="/host/scratch/bundle/code/workflow/Snakefile",
@@ -580,6 +580,7 @@ def test_build_argv_is_policy_neutral_and_the_minimal_spelling_is_unchanged():
         log_handler="/host/trace/handler.py",
         cores=1,
         in_process_jobs=False,
+        snakemake_version="8.11.4",
     )
     assert minimal == (
         "/host/python",
@@ -609,7 +610,7 @@ def test_build_argv_is_policy_neutral_and_the_minimal_spelling_is_unchanged():
         cores=2,
         in_process_jobs=True,
     )
-    assert confined[:3] == ("/science/env/venv/bin/python", "-m", "snakemake")
+    assert confined[:2] == ("/science/env/venv/bin/python", "-c")
     assert "--force-use-threads" in confined and confined.index("--force-use-threads") == confined.index("--nolock") + 1
     assert not any(part.startswith("/host") for part in confined)
     with pytest.raises(UnsafeInvocation):
@@ -907,7 +908,7 @@ def _write_dist(
 def _make_selected_venv(
     root: Path,
     *,
-    snakemake_version: str | None = "8.11.4",
+    snakemake_version: str | None = "9.27.2",
     include_system_site: str | None = "false",
     home: Path | None = None,
     python_target: Path | None = None,
@@ -934,13 +935,95 @@ def _make_selected_venv(
             name="snakemake",
             version=snakemake_version,
             files={
-                "snakemake/__init__.py": b"__version__ = '8.11.4'\n",
+                "snakemake/__init__.py": f"__version__ = {snakemake_version!r}\n".encode(),
                 "../../../bin/snakemake": f"#!{root}/bin/python\nimport sys\n".encode(),
             },
         )
     for dist_name, (dist_ver, dist_files) in (extra_dists or {}).items():
         _write_dist(site, name=dist_name, version=dist_ver, files=dist_files)
     return root, site
+
+
+def test_selected_snakemake_9_venv_can_be_captured(tmp_path):
+    venv, _ = _make_selected_venv(tmp_path / "wf-venv", snakemake_version="9.27.2")
+
+    captured = capture_closure(workflow_venv=venv)
+
+    assert any(path.endswith("/snakemake-9.27.2.dist-info/METADATA") for path, _, _ in captured.manifest.artifacts)
+
+
+def test_selected_snakemake_8_venv_is_admitted_only_for_replay(tmp_path):
+    venv, _ = _make_selected_venv(tmp_path / "wf-venv", snakemake_version="8.11.4")
+
+    with pytest.raises(ClosureUnsupported, match="8.11.4"):
+        capture_closure(workflow_venv=venv)
+    captured = capture_closure(workflow_venv=venv, replay=True)
+
+    assert any(path.endswith("/snakemake-8.11.4.dist-info/METADATA") for path, _, _ in captured.manifest.artifacts)
+
+
+def test_selected_snakemake_metadata_must_be_in_the_capture_inventory(tmp_path):
+    venv, site = _make_selected_venv(tmp_path / "wf-venv")
+    record = site / "snakemake-9.27.2.dist-info/RECORD"
+    rows = record.read_text().splitlines(keepends=True)
+    record.write_text("".join(row for row in rows if not row.startswith("snakemake-9.27.2.dist-info/METADATA,")))
+
+    with pytest.raises(ClosureUnsupported, match="Snakemake METADATA is not covered by the closure"):
+        capture_closure(workflow_venv=venv)
+
+
+def test_selected_snakemake_metadata_must_match_its_measured_bytes(tmp_path, monkeypatch):
+    venv, site = _make_selected_venv(tmp_path / "wf-venv")
+    metadata = site / "snakemake-9.27.2.dist-info/METADATA"
+    read_bytes = Path.read_bytes
+    observed = False
+
+    def read(path: Path) -> bytes:
+        nonlocal observed
+        raw = read_bytes(path)
+        if path != metadata:
+            return raw
+        if observed:
+            return raw + b"\nchanged during capture\n"
+        observed = True
+        return raw
+
+    monkeypatch.setattr(Path, "read_bytes", read)
+    with pytest.raises(ClosureUnsupported, match="Snakemake METADATA changed during closure capture"):
+        capture_closure(workflow_venv=venv)
+
+
+def test_selected_snakemake_version_can_be_read_through_captured_links(tmp_path):
+    venv, site = _make_selected_venv(tmp_path / "wf-venv")
+    metadata = site / "snakemake-9.27.2.dist-info/METADATA"
+    source = metadata.with_name("engine-metadata")
+    metadata.rename(source)
+    metadata.symlink_to(source.name)
+
+    captured = capture_closure(workflow_venv=venv)
+
+    assert captured.snakemake_version == "9.27.2"
+
+
+def test_snakemake_requires_filesystem_metadata(tmp_path, monkeypatch):
+    import importlib.metadata
+
+    walker, site = _site_walker(tmp_path)
+    (site / "engine.py").write_text("PASS = True\n")
+    dist = _FakeDistribution(site, _record("engine.py"), name="snakemake")
+    monkeypatch.setattr(importlib.metadata, "distributions", lambda: (dist,))
+
+    with pytest.raises(ClosureUnsupported, match="Snakemake has no filesystem metadata path"):
+        walker.add_records()
+
+
+def test_selected_snakemake_requires_a_measured_version_header(tmp_path):
+    venv, site = _make_selected_venv(tmp_path / "wf-venv")
+    metadata = site / "snakemake-9.27.2.dist-info/METADATA"
+    metadata.write_text("Metadata-Version: 2.1\nName: snakemake\n")
+
+    with pytest.raises(ClosureUnsupported, match="captured Snakemake METADATA is missing its name or version"):
+        capture_closure(workflow_venv=venv)
 
 
 def test_selected_venv_captures_only_selected_distributions_and_sensitive_to_console_script(tmp_path, captured):
@@ -1076,7 +1159,8 @@ def test_selected_venv_refuses_unsupported_layouts_and_startup_files(tmp_path, c
             link.symlink_to(venv_dir, target_is_directory=True)
             venv_dir = link
 
-    with pytest.raises(ClosureUnsupported):
+    match = "selected venv does not install snakemake" if case == "missing_snakemake" else None
+    with pytest.raises(ClosureUnsupported, match=match):
         capture_closure(workflow_venv=venv_dir)
 
 
