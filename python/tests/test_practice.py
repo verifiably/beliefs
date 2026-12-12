@@ -82,6 +82,8 @@ def _shipped_practice_errors(practices: Path) -> list[str]:
     reaches a regular file through no symlink, so `<commit>:practices/<name>/<guide>`
     names it.
     """
+    if practices.is_symlink() or not practices.is_dir():
+        return [f"{practices.name}: not a directory"]
     errors = []
     for entry in sorted(practices.iterdir()):
         if entry.is_symlink() or not entry.is_dir():
@@ -94,6 +96,8 @@ def _shipped_practice_errors(practices: Path) -> list[str]:
         practice = load_practice(manifest)
         if practice.name != entry.name:
             errors.append(f"{entry.name}: practice is named {practice.name}")
+        if not practice.guidance:
+            errors.append(f"{entry.name}: no guidance")
         for guide in practice.guidance:
             parts = guide.split("/")
             if any(part in ("", ".", "..") for part in parts):
@@ -195,6 +199,17 @@ def _missing_guide(tmp_path, practices):
     _pack(practices)
 
 
+def _empty_guidance(tmp_path, practices):
+    pack = _pack(practices)
+    (pack / "PRACTICE.yaml").write_text("practice: pack\nversion: 1\ndescription: d\nguidance: []\n")
+
+
+def _symlinked_practices(tmp_path, practices):
+    real = tmp_path / "real-practices"
+    (_pack(real) / "guide.md").write_text("guide\n")
+    practices.symlink_to(real)
+
+
 @pytest.mark.parametrize(
     "build",
     [
@@ -209,6 +224,8 @@ def _missing_guide(tmp_path, practices):
         _stray_directory,
         _misnamed,
         _missing_guide,
+        _empty_guidance,
+        _symlinked_practices,
     ],
 )
 def test_a_malformed_practices_tree_is_refused(tmp_path, build):

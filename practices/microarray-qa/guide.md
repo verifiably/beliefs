@@ -99,10 +99,10 @@ and the choices move results.
 
 ## 3. Is each column the sample it claims to be?
 
-Five of the twelve series above failed a first identity check, and none of the
+Six of the twelve series above failed a first identity check, and none of the
 failures is visible in the deposited matrix alone. A method-matched recheck settled
 two (GSE24080, GSE6477). Two put the disagreement in the deposited matrix's column
-labels (GSE13591, GSE19554). One remains partly unresolved (GSE5900).
+labels (GSE13591, GSE19554). Two remain partly unresolved (GSE5900, GSE68871).
 
 - **With CEL files, rank-match every array against every deposited column.** Summarize
   the CELs, then for each array compute Spearman ρ against all deposited columns over
@@ -132,9 +132,13 @@ labels (GSE13591, GSE19554). One remains partly unresolved (GSE5900).
     each conflicting profile remains unsettled.
   - *Partly unresolved.* GSE5900: RMA profiles of nine arrays failed against the
     deposit. MAS5 on five of them reproduced three, left one self-matching, and left
-    GSM137206 best-matching another column (ρ 0.825 against 0.769 for its own), a
-    result that changes with the number of probe sets compared. The other four were
-    not rechecked.
+    GSM137206 best-matching another column (ρ 0.825 against 0.769 for its own).
+    Perfect-match probe medians favour its own column over the 1,000 or 2,500 most
+    variable probe sets and the other column over 5,000. The other four were not
+    rechecked. GSE68871 (GCRMA deposit): one of 118 arrays, GSM1684827, best-matched
+    another sample's column under stock RMA by ρ 0.0012, though its header, the
+    reverse comparison and two other profile definitions all supported its own
+    label; no method-matched check was run.
   - *Values that do not reproduce.* GSE57317, GSM1379438: the array matches its own
     column, but 23% of probe sets differed more than twofold from a recomputation.
 
