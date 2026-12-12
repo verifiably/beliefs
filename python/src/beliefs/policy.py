@@ -264,6 +264,15 @@ BELIEF_V1_FIXTURES: tuple[FixtureCase, ...] = (
         (("a", "c"), ("a", "d"), ("a", "e"), ("b", "c")),
         0,
     ),
+    # The same with the two selections in the other order by uid. Here a and c
+    # are independent and a and b are not, so {b, d, e, f} is contested to the
+    # prior and {c, d, e, f} lands on -1. The value is 0; scoring on
+    # corroboration and taking the last by uid gives -1.
+    _fixture(
+        {"a": 1, "b": 1, "c": 1, "d": -1, "e": -1, "f": -1},
+        (("a", "b"), ("a", "d"), ("a", "e"), ("b", "c")),
+        0,
+    ),
 )
 
 

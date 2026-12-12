@@ -279,8 +279,11 @@ WRONG_CHOICES: dict[str, Choice] = {
         candidates, key=lambda c: (-max(-final(c), 0), c)
     ),
     # By the corroboration of a selection, before its objections are heard.
-    "least corroboration": lambda candidates, corroboration, final: min(
+    "least corroboration, first": lambda candidates, corroboration, final: min(
         candidates, key=lambda c: (abs(corroboration(c)), c)
+    ),
+    "least corroboration, last": lambda candidates, corroboration, final: max(
+        candidates, key=lambda c: (-abs(corroboration(c)), c)
     ),
     # Displacement read as yes or no: a selection at the prior if there is
     # one, and otherwise no comparison of how far each is displaced.
@@ -318,9 +321,21 @@ CHOICE_CASES: dict[str, AggregationInput] = {
     "six candidates": graph(
         {"a": -1, "b": 1, "c": -1, "d": -1, "e": -1}, ("a", "b"), ("a", "e"), ("b", "e"), ("c", "d")
     ),
-    "corroboration": graph(
+    "corroboration, displaced first": graph(
         {"a": 1, "b": 1, "c": 1, "d": -1, "e": -1, "f": -1}, ("a", "c"), ("a", "d"), ("a", "e"), ("b", "c")
     ),
+    "corroboration, displaced last": graph(
+        {"a": 1, "b": 1, "c": 1, "d": -1, "e": -1, "f": -1}, ("a", "b"), ("a", "d"), ("a", "e"), ("b", "c")
+    ),
+}
+
+# The five cases first shipped, named the same way.
+FIRST_CASES: dict[str, AggregationInput] = {
+    "two independent supports": graph({"A": 1, "C": 1}),
+    "a chain of supports": graph({"A": 1, "B": 1, "C": 1}, ("A", "B"), ("B", "C")),
+    "a dependent objection contests": graph({"A": 1, "B": -1, "C": 1}, ("A", "B"), ("B", "C")),
+    "a support and its dispute": graph({"A": 1, "B": -1}, ("A", "B")),
+    "the double contest": graph({"A": 1, "C": 1, "B": -1, "D": -1}, ("A", "B"), ("A", "D"), ("C", "B"), ("C", "D")),
 }
 
 FOUR_EXACT = {
@@ -334,35 +349,46 @@ TWO_DISPLACED = {"two displaced, refuting", "two displaced, supporting"}
 # Which cases each wrong choice fails. The table is what the added cases bind:
 # a case swapped for one that binds less changes a row.
 CAUGHT_BY: dict[str, set[str]] = {
-    "first by uid": {"exact selection", "exact selection, refuting", "six candidates", "corroboration"} | TWO_DISPLACED,
-    "last by uid": {"exact selection, balanced first", "exact selection, refuting, balanced first", "six candidates"}
+    "first by uid": {"exact selection", "exact selection, refuting", "six candidates", "corroboration, displaced first"}
+    | TWO_DISPLACED,
+    "last by uid": {
+        "exact selection, balanced first",
+        "exact selection, refuting, balanced first",
+        "six candidates",
+        "corroboration, displaced last",
+    }
     | TWO_DISPLACED,
     "least signed value": {
         "exact selection, refuting",
         "exact selection, refuting, balanced first",
         "two displaced, refuting",
         "six candidates",
-        "corroboration",
+        "corroboration, displaced first",
+        "corroboration, displaced last",
     },
     "greatest signed value": {"exact selection", "exact selection, balanced first", "two displaced, supporting"},
     "refuting counted as none, first": {
         "exact selection, refuting",
         "two displaced, refuting",
         "six candidates",
-        "corroboration",
+        "corroboration, displaced first",
     },
     "refuting counted as none, last": {
         "exact selection, refuting, balanced first",
         "two displaced, refuting",
         "six candidates",
+        "corroboration, displaced last",
     },
     "supporting counted as none, first": {"exact selection", "two displaced, supporting"},
     "supporting counted as none, last": {"exact selection, balanced first", "two displaced, supporting"},
-    "least corroboration": {"corroboration"},
+    "least corroboration, first": {"corroboration, displaced first"},
+    "least corroboration, last": {"corroboration, displaced last"},
     "at the prior, else first": TWO_DISPLACED,
     "at the prior, else last": TWO_DISPLACED,
     "at the prior, else most displaced": TWO_DISPLACED,
-    "most displaced": FOUR_EXACT | TWO_DISPLACED | {"six candidates", "corroboration"},
+    "most displaced": FOUR_EXACT
+    | TWO_DISPLACED
+    | {"six candidates", "corroboration, displaced first", "corroboration, displaced last"},
     "first two candidates only": {"six candidates"},
     "last two candidates only": {"six candidates"},
     "first and last candidates only": TWO_DISPLACED | {"six candidates"},
@@ -394,8 +420,13 @@ class TestTheFixtureSetBindsTheReference:
     def test_every_fixture_case_is_exercised(self):
         # Five cases cover selection, contestation, the clamp, the tie and the
         # two-independent-supports case the detector needs. The rest bind the
-        # choice among maximum selections, and each of those is named above.
-        assert len(BELIEF_V1_FIXTURES) == 5 + len(named_fixtures())
+        # choice among maximum selections. Every case is named above, and the
+        # set holds each named problem once and nothing else.
+        named = [*FIRST_CASES.values(), *CHOICE_CASES.values()]
+        problems = [case.problem for case in BELIEF_V1_FIXTURES]
+        assert len(problems) == len(named)
+        for name, problem in {**FIRST_CASES, **CHOICE_CASES}.items():
+            assert problems.count(problem) == 1, name
 
     def test_the_rule_written_out_again_is_the_reference(self):
         # The control for the tests below: with least displacement as its
