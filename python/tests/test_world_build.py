@@ -203,7 +203,7 @@ def sample_nodes(slug: str = "one") -> tuple[Node, ...]:
         target=node_target(verification),
         reason="authored-error",
         rationale="the verification was wrong",
-        grounds=[dataset.id],
+        grounds=["source:ground"],
         actor="alice",
         event_token=f"event-{slug}",
     )
@@ -888,7 +888,7 @@ class TestSerialCapture:
             target=node_target(first),
             reason="authored-error",
             rationale="the first retraction was wrong",
-            grounds=[dataset.id],
+            grounds=["source:ground"],
             actor="bob",
             event_token="event-two",
         )
@@ -937,7 +937,7 @@ class TestSerialCapture:
             target=stored.NodeTarget(ref=verification.id, resolved=verification.id, content_identity="d" * 64),
             reason="authored-error",
             rationale="the verification moved under this retraction",
-            grounds=[dataset.id],
+            grounds=["source:ground"],
             actor="alice",
             event_token="event-drift",
         )

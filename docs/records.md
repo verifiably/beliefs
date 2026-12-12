@@ -187,8 +187,14 @@ The write boundary enforces these signatures:
   assignments](#exposure-events-and-reservation-assignments)).
 
 The other signatures are declarations that the write boundary does not check.
-Audit reports a `supersedes` edge across kinds that was written around the
-boundary.
+`corpus_check` (and through it `audit_corpus` and `audit_world`) checks every
+stored world or prose record against the compiled profile's relation signatures
+and reports each fault as `relation-undeclared-predicate`,
+`relation-unowned-edge`, `relation-source-kind` or `relation-target-kind`
+(detail `<source> <predicate> <target>`), plus `assessment-edge-mismatch` when
+an assessment's edges disagree with its facet; prose records allow undeclared
+predicates, and coordination records are outside this check. Audit also reports
+a `supersedes` edge across kinds that was written around the boundary.
 
 ## Identity
 
@@ -486,6 +492,9 @@ folded only when a route in the chain records an identity, which boundary-minted
 routes never do; a malformed or cyclic retraction then refuses standing.
 `corpus_check` reports an unmet rule as `eligibility-unmet`, and one resting on a
 run, producer or ancestor the corpus does not hold as `eligibility-unresolved`.
+An assessment's stored relations must mirror its facet as the exact multiset
+`(id, assesses, facet.proposition)` and `(id, produced_by, facet.run)`; any
+missing, extra or repeated edge is reported as `assessment-edge-mismatch`.
 
 
 ## Series bindings

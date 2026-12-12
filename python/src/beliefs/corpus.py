@@ -186,6 +186,7 @@ from beliefs.proxy_model import (
 from beliefs.record import RunInput, RunValue
 from beliefs.referent_mapping import MAPPING_FACET, MAPPING_KIND, mapping_from_stored
 from beliefs.register import ENTRY_KINDS, REGISTER_FACET, REGISTER_KIND, AssumptionsRegister, register_from_stored
+from beliefs.relation_signature import ASSESSMENT_EDGE_MISMATCH, assessment_edges_mismatch, relation_faults
 from beliefs.report import OperationIntent
 from beliefs.reservation import (
     UNREAD,
@@ -2453,6 +2454,26 @@ def _record_findings(
                 if target is not None and stored.EMPIRICAL_OBSERVATION_FACET in check.get(target).facets:
                     finding_reasons = bearer_or_retrieval.setdefault(("facet-bearer-produced", target), set())
                     finding_reasons.add(f"produced by {node.id}")
+        for fault in relation_faults(node, profile):
+            findings.append(
+                Finding(
+                    severity="error",
+                    code=f"relation-{fault.reason}",
+                    ref=node.id,
+                    detail=f"{fault.source} {fault.predicate} {fault.target}",
+                    message=f"{node.id}: {fault.reason}: {fault.source} {fault.predicate} {fault.target}",
+                )
+            )
+        if assessment_edges_mismatch(node):
+            findings.append(
+                Finding(
+                    severity="error",
+                    code=ASSESSMENT_EDGE_MISMATCH,
+                    ref=node.id,
+                    detail=stored.ASSESSMENT_FACET,
+                    message=f"{node.id}: assessment edges do not mirror its assessment facet",
+                )
+            )
         if not base_valid or not coordination_valid:
             unread.append(node.id)
             continue

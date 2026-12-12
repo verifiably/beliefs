@@ -306,10 +306,12 @@ def test_pre_grammar_records_are_refused_by_their_typed_readers(corpora):
     )
     raw_write(writer.root, stored.stamp_semantic_identity(pre_grammar_spec))
     raw_write(writer.root, stored.stamp_semantic_identity(pre_grammar_assessment))
-    codes = {f.ref: f.code for f in audit_corpus(reopen(writer.root), evidence=NO_EVIDENCE, profile=TESTING_PROFILE)}
-    assert codes[pre_grammar_spec.id] == "spec-pre-grammar"
-    assert codes[pre_grammar_assessment.id] == "assessment-pre-grammar"
-    assert "derivation-malformed" not in codes.values()
+    findings = audit_corpus(reopen(writer.root), evidence=NO_EVIDENCE, profile=TESTING_PROFILE)
+    spec_codes = {f.code for f in findings if f.ref == pre_grammar_spec.id}
+    assessment_codes = {f.code for f in findings if f.ref == pre_grammar_assessment.id}
+    assert spec_codes == {"spec-pre-grammar"}
+    assert assessment_codes == {"assessment-edge-mismatch", "assessment-pre-grammar"}
+    assert "derivation-malformed" not in {f.code for f in findings}
 
     # The stored readers themselves refuse by name, over the unvalidated route
     # `audit_corpus` takes — no reader returns a typed value for either.
