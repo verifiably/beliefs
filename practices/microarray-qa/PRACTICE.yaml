@@ -1,0 +1,7 @@
+practice: microarray-qa
+version: 1
+description: >-
+  Quality assessment of expression microarray data, from a deposited matrix or from
+  raw CEL files, before it enters an analysis.
+guidance:
+  - guide.md

@@ -25,7 +25,7 @@ Code follows `tools/code-organization.md`. Every member uses language roots (pyt
 
 ## Layout
 
-- `python/`, `ts/`, `fixtures/`, `contracts/`, `domains/`, `tools/` — as the README's Layout.
+- `python/`, `ts/`, `fixtures/`, `contracts/`, `domains/`, `practices/`, `tools/` — as the README's Layout.
 - `docs/` — the public documents: `guide.md`, `development.md`, `glossary.md`, and the
   reference documents `records.md`, `contracts.md` and `writes.md`. Task records, design specs, plans and every other working document live
   in beliefs's records directory, committed in the records repository.
