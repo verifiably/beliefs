@@ -123,18 +123,7 @@ def durable_world(work_directory):
 @pytest.fixture()
 def chain(durable_world):
     d0, r1, d1, r2, d2 = chain_nodes()
-    # A declared relation chain crossing the corpus boundary alongside the dataset lineage chain; one dangling edge.
-    p0 = stored.proposition_node("p0", title="p0", claim={"operator": "affects"})
-    p1 = stored.proposition_node("p1", title="p1", claim={"operator": "affects"})
-    p1.relations.append(Relation(source=p1.id, predicate=stored.SUPERSEDES, target=p0.id))
-    p2 = stored.proposition_node("p2", title="p2", claim={"operator": "affects"})
-    p2.relations.extend(
-        [
-            Relation(source=p2.id, predicate=stored.SUPERSEDES, target=p1.id),
-            Relation(source=p2.id, predicate=stored.SUPERSEDES, target="proposition:unknown"),
-        ]
-    )
-    return durable_world((d0, r2, d2, p0, p2), (r1, d1, p1))
+    return durable_world((d0, r2, d2), (r1, d1))
 
 
 def absent(roots, corpus_id):
@@ -162,8 +151,20 @@ def test_the_world_closure_is_complete_and_the_local_one_truncates_durably(chain
     }
 
 
-def test_the_relation_and_lineage_chains_cross_the_edge_durably(chain):
-    world, roots, published, a, b = chain
+def test_the_relation_and_lineage_chains_cross_the_edge_durably(durable_world):
+    d0, r1, d1, r2, d2 = chain_nodes()
+    # A declared relation chain crossing the corpus boundary alongside the dataset lineage chain; one dangling edge.
+    p0 = stored.proposition_node("p0", title="p0", claim={"operator": "affects"})
+    p1 = stored.proposition_node("p1", title="p1", claim={"operator": "affects"})
+    p1.relations.append(Relation(source=p1.id, predicate=stored.SUPERSEDES, target=p0.id))
+    p2 = stored.proposition_node("p2", title="p2", claim={"operator": "affects"})
+    p2.relations.extend(
+        [
+            Relation(source=p2.id, predicate=stored.SUPERSEDES, target=p1.id),
+            Relation(source=p2.id, predicate=stored.SUPERSEDES, target="proposition:unknown"),
+        ]
+    )
+    world, roots, published, a, b = durable_world((d0, r2, d2, p0, p2), (r1, d1, p1))
     view = open_world_view(world, published)
     relation = closure("proposition:p2", RelationAdjacency(view, stored.SUPERSEDES, "outbound"))
     assert set(relation.reached) == {"proposition:p1", "proposition:p0"}

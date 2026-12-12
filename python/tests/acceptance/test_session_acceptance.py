@@ -253,7 +253,7 @@ def test_each_scoped_write_is_one_intent_and_one_fulfilling_registration(session
     q2 = w.add(proposition("q2"))
     w.revise(q2.model_copy(update={"title": "renamed"}))
     w.supersede(proposition("q3", "inhibits"), of="proposition:q1")
-    w.retract(session_retraction(target, "proposition:q3", session.actor))
+    w.retract(session_retraction(target, "verification:v1", session.actor))
     w.delete("proposition:q3")
     entries = chain(root).entries[before:]
     kinds = [type(e).__name__ for e in entries]
@@ -279,7 +279,7 @@ def test_each_scoped_write_is_one_intent_and_one_fulfilling_registration(session
     r2 = library.add(proposition("q2"))
     library.revise(r2.model_copy(update={"title": "renamed"}))
     library.supersede(proposition("q3", "inhibits"), of="proposition:q1")
-    library.retract(session_retraction(twin_target, "proposition:q3", ACTOR))
+    library.retract(session_retraction(twin_target, "verification:v1", ACTOR))
     library.delete("proposition:q3")
     assert intents(twin) == []
 
@@ -312,7 +312,7 @@ def test_refusals_append_nothing_of_their_own(session_rig):
     assert intents(root) == []  # no intent decodes to any refused call
     target = mint_eligible_assessment(open_corpus(root, authority=FULL, profile=WITH_BIOLOGY))
     session_head = chain(root).tip
-    retraction = session_retraction(target, "proposition:p0", session.actor)
+    retraction = session_retraction(target, "verification:v1", session.actor)
     with pytest.raises(WriteRefused) as ordinary:  # a retraction enters through retract, not add — both paths
         open_corpus(root, authority=FULL, profile=WITH_BIOLOGY).add(retraction)
     with pytest.raises(WriteRefused) as operation:
@@ -418,12 +418,12 @@ def test_every_intent_carries_the_session_actor(session_rig):
     target = mint_eligible_assessment(open_corpus(root, authority=FULL, profile=WITH_BIOLOGY))
     w = fresh(session, "A", ORDINARY)
     w.add(proposition("q1"))
-    foreign = session_retraction(target, "proposition:q1", "someone-else")
+    foreign = session_retraction(target, "verification:v1", "someone-else")
     head = chain(root).tip
     with pytest.raises(ActorMismatch):
         w.retract(foreign)
     assert chain(root).tip == head
-    w.retract(session_retraction(target, "proposition:q1", session.actor))
+    w.retract(session_retraction(target, "verification:v1", session.actor))
     assert {i.actor for i in intents(root)} == {session.actor}
     # No session or scoped method accepts an actor: the actor is `Authority.actor`, always.
     for owner in (WriterSession, ScopedWriter, OperationWrites):
@@ -998,7 +998,7 @@ def test_continuation_after_unresolved_effects_recovers_before_the_prepare(work_
     session.close_invocation("A", {"done": []})
     w2 = fresh(session, "B", ASSESSMENTS)
     with pytest.raises(RelocationTargetMissing):
-        w2.retract(session_retraction(assessment("staged", template), "proposition:p1", session.actor))
+        w2.retract(session_retraction(assessment("staged", template), "verification:v1", session.actor))
     assert not (root / "assessment" / "staged.md").exists()
     assert not stage.exists()
     after = chain(root)
@@ -1111,7 +1111,7 @@ def test_library_and_mixed_handles_settle_first(work_directory, monkeypatch):
     # Import: a member deriving from the deleted record — a retraction naming it as its target.
     # Settlement precedes validation, and the rebuilt index no longer resolves the target, so the
     # import is judged against disk and not against the stale index the failed delete left behind.
-    bundle = [session_retraction(target, "proposition:p1", FULL.actor)]
+    bundle = [session_retraction(target, "verification:v1", FULL.actor)]
     with pytest.raises(ImportRefused):
         library.import_bundle(bundle, observer="o", instrument="i", opened_at=OPENED_AT, closed_at=CLOSED_AT)
     assert order[:2] == ["settle", "validate"], order
