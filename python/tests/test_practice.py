@@ -75,16 +75,143 @@ def test_compile_profile_accepts_no_practice():
     assert "practice" not in inspect.signature(compile_profile).parameters
 
 
-def test_every_shipped_practice_loads_and_its_guidance_resolves_beside_it():
-    directories = sorted(path for path in PRACTICES.iterdir() if path.is_dir())
-    assert "microarray-qa" in {directory.name for directory in directories}
-    for directory in directories:
-        assert (directory / "PRACTICE.yaml").is_file(), f"{directory.name}: no PRACTICE.yaml"
-        practice = load_practice(directory / "PRACTICE.yaml")
-        assert practice.name == directory.name
-        assert practice.guidance
-        root = directory.resolve()
+def _shipped_practice_errors(practices: Path) -> list[str]:
+    """Each entry is a real pack directory whose guidance a consumer can read with `git show`.
+
+    A guidance path is canonical (no empty, `.` or `..` component, not absolute) and
+    reaches a regular file through no symlink, so `<commit>:practices/<name>/<guide>`
+    names it.
+    """
+    errors = []
+    for entry in sorted(practices.iterdir()):
+        if entry.is_symlink() or not entry.is_dir():
+            errors.append(f"{entry.name}: not a practice directory")
+            continue
+        manifest = entry / "PRACTICE.yaml"
+        if manifest.is_symlink() or not manifest.is_file():
+            errors.append(f"{entry.name}: no PRACTICE.yaml")
+            continue
+        practice = load_practice(manifest)
+        if practice.name != entry.name:
+            errors.append(f"{entry.name}: practice is named {practice.name}")
         for guide in practice.guidance:
-            path = directory / guide
-            assert path.resolve().is_relative_to(root), f"{directory.name}: {guide} leaves the pack"
-            assert path.is_file(), f"{directory.name}: {guide} is missing"
+            parts = guide.split("/")
+            if any(part in ("", ".", "..") for part in parts):
+                errors.append(f"{entry.name}: {guide} is not a canonical relative path")
+                continue
+            path = entry
+            for part in parts:
+                path = path / part
+                if path.is_symlink():
+                    errors.append(f"{entry.name}: {guide} passes through a symlink")
+                    break
+            else:
+                if not path.is_file():
+                    errors.append(f"{entry.name}: {guide} is missing")
+    return errors
+
+
+def test_the_shipped_practices_are_well_formed():
+    assert (PRACTICES / "microarray-qa" / "PRACTICE.yaml").is_file()
+    assert _shipped_practice_errors(PRACTICES) == []
+
+
+def _pack(practices: Path, name: str = "pack", guidance: str = "guide.md") -> Path:
+    directory = practices / name
+    directory.mkdir(parents=True)
+    (directory / "PRACTICE.yaml").write_text(f"practice: {name}\nversion: 1\ndescription: d\nguidance: [{guidance}]\n")
+    return directory
+
+
+def _outside(tmp_path: Path) -> Path:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "guide.md").write_text("elsewhere\n")
+    return outside
+
+
+def test_a_canonical_nested_guidance_path_is_accepted(tmp_path):
+    pack = _pack(tmp_path / "practices", guidance="sub/guide.md")
+    (pack / "sub").mkdir()
+    (pack / "sub" / "guide.md").write_text("guide\n")
+    assert _shipped_practice_errors(tmp_path / "practices") == []
+
+
+def _escaping_parent(tmp_path, practices):
+    _pack(practices, guidance="../../outside/guide.md")
+
+
+def _dot_prefixed(tmp_path, practices):
+    (_pack(practices, guidance="./guide.md") / "guide.md").write_text("guide\n")
+
+
+def _dot_dot_inside(tmp_path, practices):
+    pack = _pack(practices, guidance="sub/../guide.md")
+    (pack / "sub").mkdir()
+    (pack / "guide.md").write_text("guide\n")
+
+
+def _absolute(tmp_path, practices):
+    _pack(practices, guidance=str(_outside(tmp_path) / "guide.md"))
+
+
+def _symlinked_guide_inside(tmp_path, practices):
+    pack = _pack(practices)
+    (pack / "real.md").write_text("guide\n")
+    (pack / "guide.md").symlink_to(pack / "real.md")
+
+
+def _symlinked_directory_inside(tmp_path, practices):
+    pack = _pack(practices, guidance="linkdir/guide.md")
+    (pack / "realdir").mkdir()
+    (pack / "realdir" / "guide.md").write_text("guide\n")
+    (pack / "linkdir").symlink_to(pack / "realdir")
+
+
+def _symlinked_pack(tmp_path, practices):
+    practices.mkdir()
+    real = _pack(tmp_path / "elsewhere")
+    (real / "guide.md").write_text("guide\n")
+    (practices / "pack").symlink_to(real)
+
+
+def _stray_file(tmp_path, practices):
+    (_pack(practices) / "guide.md").write_text("guide\n")
+    (practices / "README.md").write_text("stray\n")
+
+
+def _stray_directory(tmp_path, practices):
+    (_pack(practices) / "guide.md").write_text("guide\n")
+    (practices / "stray").mkdir()
+
+
+def _misnamed(tmp_path, practices):
+    pack = _pack(practices)
+    (pack / "guide.md").write_text("guide\n")
+    pack.rename(practices / "other")
+
+
+def _missing_guide(tmp_path, practices):
+    _pack(practices)
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        _escaping_parent,
+        _dot_prefixed,
+        _dot_dot_inside,
+        _absolute,
+        _symlinked_guide_inside,
+        _symlinked_directory_inside,
+        _symlinked_pack,
+        _stray_file,
+        _stray_directory,
+        _misnamed,
+        _missing_guide,
+    ],
+)
+def test_a_malformed_practices_tree_is_refused(tmp_path, build):
+    practices = tmp_path / "practices"
+    build(tmp_path, practices)
+    assert _shipped_practice_errors(practices)

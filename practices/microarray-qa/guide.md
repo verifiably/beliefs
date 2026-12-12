@@ -99,8 +99,10 @@ and the choices move results.
 
 ## 3. Is each column the sample it claims to be?
 
-Four of the twelve series above failed an identity check; in two of them the cause
-remains unresolved. None of these failures is visible in the deposited matrix alone.
+Five of the twelve series above failed a first identity check, and none of the
+failures is visible in the deposited matrix alone. A method-matched recheck settled
+two (GSE24080, GSE6477). Two put the disagreement in the deposited matrix's column
+labels (GSE13591, GSE19554). One remains partly unresolved (GSE5900).
 
 - **With CEL files, rank-match every array against every deposited column.** Summarize
   the CELs, then for each array compute Spearman ρ against all deposited columns over
@@ -115,15 +117,29 @@ remains unresolved. None of these failures is visible in the deposited matrix al
   GSE19784's GCRMA deposit, RMA profiles identified all 328 arrays, with self-match
   ρ from 0.71 to 0.97. Treat a cross-method mismatch as unresolved until a
   method-matched check settles it.
-- **Failure patterns seen.** Shifted columns, where arrays best-match the deposited
-  column one or two accessions later (GSE19554: a contiguous block of 27 of 59 arrays,
-  while each CEL's internal keys agreed with its own GEO title; GSE13591: a rotation
-  of 51 columns by one, GSM341957 matching the next column at ρ = 0.99997 and its own
-  at 0.83). A single array whose deposited values do not reproduce from its own CEL
-  (GSE57317, GSM1379438: 23% of probe sets differed more than twofold). Failures of
-  some profiles or one probe-set definition only, left unresolved (GSE5900: nine
-  arrays; GSE6477: six arrays under Brainarray, one by a margin of 0.003). The CEL
-  header's sample and experiment names can help adjudicate.
+- **Failure patterns seen.**
+  - *Cross-method mismatches that a method-matched check settled.* GSE24080, above.
+    GSE6477: RMA left four arrays failing the reverse match and six best-matching
+    another column under Brainarray; MAS5, the deposit's method, matched all 162 CELs
+    to their own columns in both directions.
+  - *Disagreement in the deposited labels.* GSE13591: a rotation of 51 columns by
+    one, GSM341957 matching the next column at ρ = 0.99997 and its own at 0.83. An
+    earlier GEO deposit of the same arrays (GSE6401) traced 43 of the 51 to their
+    original accessions, placing the error in the later deposit's column labels.
+    GSE19554: a contiguous block of 27 of 59 arrays best-matches other deposited
+    columns, with 57 distinct best matches for 59 arrays, so it is not a clean shift;
+    each CEL's internal keys agree with its own GEO title, and the clinical label of
+    each conflicting profile remains unsettled.
+  - *Partly unresolved.* GSE5900: RMA profiles of nine arrays failed against the
+    deposit. MAS5 on five of them reproduced three, left one self-matching, and left
+    GSM137206 best-matching another column (ρ 0.825 against 0.769 for its own), a
+    result that changes with the number of probe sets compared. The other four were
+    not rechecked.
+  - *Values that do not reproduce.* GSE57317, GSM1379438: the array matches its own
+    column, but 23% of probe sets differed more than twofold from a recomputation.
+
+  To adjudicate, read the CEL header's sample and experiment names, and look for an
+  earlier GEO deposit of the same arrays that links accessions explicitly.
 - **When identity fails, do not switch to the raw files on trust.** Keep the deposit,
   or resolve the mapping with evidence, and record which.
 - **Look for duplicate profiles, within and across series.** GSE19784 holds two pairs
@@ -149,7 +165,7 @@ Judge arrays by several per-array measures together; no single one settles quali
 | Within-gene extremes owned by the array | either | in GSE19784, GSM494136 owned the most in the GCRMA deposit and in Brainarray RMA | count genes where this array is ≥ 4 SD from the gene's mean |
 | Self-identity ρ (§3) | CEL and deposit | GSM494136 also had the weakest | weak identity and poor quality travel together |
 | Scan date | CEL | GSE19784: 37 days, the largest same-day group 19 arrays | a batch variable to check against biology |
-| 3′/5′ ratio of control probe sets (`AFFX-` actin, GAPDH) | CEL, or a deposit that kept those rows | not measured on these series | a rule of thumb: 1–3 is usual, above 5 suggests degraded RNA |
+| 3′/5′ ratio of control probe sets (`AFFX-` actin, GAPDH) | CEL, or a deposit that kept those rows | not measured on these series | a rule of thumb on linear intensities: 1–3 is usual, above 5 suggests degraded RNA. On a log₂ deposit, take the difference of the two values: about 0–1.6 is usual, above 2.3 suggests degradation |
 
 Relative log expression (Gandolfo & Speed 2018): subtract each gene's median across
 arrays; an array's RLE median measures its offset and its IQR its spread. It assumes
@@ -183,8 +199,8 @@ an analysis that excludes it reports the result with and without it.
 ## 5. Re-summarizing from CEL files
 
 - **The deposit is the largest source of difference.** Moving from a deposited matrix
-  to uniform RMA changed per-cohort survival rankings far more than the CDF did: the
-  p-value rank correlation was 0.39–0.49 across phenotypes in GSE57317 (MAS5
+  to uniform RMA changed per-cohort association rankings far more than the CDF
+  did: the p-value rank correlation was 0.39–0.49 across phenotypes in GSE57317 (MAS5
   deposit) and GSE19784 (GCRMA deposit), against 0.74–0.80 between stock and
   Brainarray RMA. Uniform summarization removes that source of between-series
   heterogeneity in a meta-analysis; it does not by itself show which version
@@ -202,8 +218,10 @@ an analysis that excludes it reports the result with and without it.
   symbol source, so the matrix can be rebuilt.
 - **Whole-transcript arrays.** The `affy` reader with Brainarray v25 CDFs read
   GPL6244, GPL5175 and GPL25401 CELs without failure, but these were measured for
-  coverage only: the Brainarray mapping left 2% (GPL6244) to 26% (GPL25401) of
-  non-control features without a symbol.
+  coverage only. Between 2% (GPL6244) and 26% (GPL25401) of non-control features
+  ended without a gene symbol, mostly because the pinned GRCh38 lookup gives their
+  Ensembl gene a blank symbol (442 of 478 on GPL6244, 11,356 of 12,128 on GPL25401);
+  the rest are Ensembl IDs missing from that lookup.
 
 ## 6. Quantile normalization's assumption
 
@@ -241,9 +259,9 @@ analysis is rarely defensible.
 - Gandolfo LC, Speed TP (2018). RLE plots: visualizing unwanted variation in high
   dimensional data. *PLoS One.* PMID 29401521.
 - Hicks SC, Irizarry RA (2015). quantro: a data-driven approach to guide the choice
-  of an appropriate normalization method. *Genome Biol.* PMID 25742680.
+  of an appropriate normalization method. *Genome Biol.* PMID 26040460.
 - Irizarry RA et al. (2003). Exploration, normalization, and summaries of high
-  density oligonucleotide array probe level data. *Biostatistics.*
+  density oligonucleotide array probe level data. *Biostatistics.* PMID 12925520.
 - Kauffmann A, Gentleman R, Huber W (2009). arrayQualityMetrics — a bioconductor
   package for quality assessment of microarray data. *Bioinformatics.* PMID 19106121.
 - Kauffmann A, Huber W (2010). Microarray data quality control improves the detection
@@ -256,4 +274,4 @@ analysis is rarely defensible.
   relationships in genomic datasets: application to Huntington's disease. *BMC Syst
   Biol.* PMID 22691535.
 - Sandberg R, Larsson O (2007). Improved precision and accuracy for microarrays using
-  updated probe set definitions. *BMC Bioinformatics.* PMID 17540033.
+  updated probe set definitions. *BMC Bioinformatics.* PMID 17288599.
