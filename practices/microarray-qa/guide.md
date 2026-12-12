@@ -70,10 +70,11 @@ and the choices move results.
   `_s_at` probes are shared by several transcripts of one gene or close paralogs;
   `_x_at` probe sets contain probes that cross-hybridize to similar sequences
   (immunoglobulin loci, `HBA1`/`HBA2`, HLA, histones); `_a_at` probes recognize
-  alternative transcripts. In GSE24080, the 20 most correlated probe-set pairs were all
-  the same gene measured twice or the overlapping immunoglobulin heavy-chain locus,
-  led by a six-member `_x_at` clique for `HBA2///HBA1`. Correlation alone cannot
-  tell such a clique from a real co-regulated module; the annotation can.
+  alternative transcripts. In GSE24080, the 20 most correlated pairs among the 1,000
+  most variable probe sets were all the same gene measured twice or the overlapping
+  immunoglobulin heavy-chain locus, led by a six-member `_x_at` clique for
+  `HBA2///HBA1`. Correlation alone cannot tell such a clique from a real co-regulated
+  module; the annotation can.
 - **Multi-gene probe sets.** NetAffx annotations join several genes with `" /// "`.
   On GPL570, 2,214 of 54,675 probe sets (4%) carry more than one gene and 9,557
   (17%) carry none. Split them deliberately or drop them from gene-level inference;
@@ -98,27 +99,31 @@ and the choices move results.
 
 ## 3. Is each column the sample it claims to be?
 
-Four of the twelve series above failed an identity check, and none of those errors
-is visible in the deposited matrix alone.
+Four of the twelve series above failed an identity check; in two of them the cause
+remains unresolved. None of these failures is visible in the deposited matrix alone.
 
 - **With CEL files, rank-match every array against every deposited column.** Summarize
   the CELs, then for each array compute Spearman ρ against all deposited columns over
   the few thousand most variable probe sets. Each array should best-match its own
   column, uniquely. Record the margin over the runner-up as well as the match.
-- **Match the deposit's method where you can.** Recomputing the depositor's own
-  summarization gives near-identity: GSE24080's CELs recomputed with MAS5 matched
-  their deposited columns at ρ ≥ 0.999998, against ρ ≥ 0.90 for RMA. Across methods
-  the agreement is much lower and still identifying: against GSE19784's GCRMA
-  deposit, RMA self-matches ran from 0.71 to 0.97, because GCRMA's floor flattens
-  low intensities. Low whole-profile agreement across methods is not by itself a
-  mismatch.
-- **Failure patterns seen.** Shifted labels, where arrays match the column one or two
-  accessions later (GSE19554: seven arrays two positions on; GSE13591: a rotation of
-  51 columns by one; GSM341957 matched the next column at ρ = 0.99997 and its own at
-  0.83). A single array whose deposited values do not reproduce from its
-  own CEL (GSE57317, GSM1379438: 23% of probe sets differed more than twofold).
-  Failures under one probe-set definition only, with small margins (GSE6477, under
-  Brainarray). The CEL header's sample and experiment names can help adjudicate.
+- **Match the deposit's method.** Recompute the depositor's own summarization from
+  the CELs and match against that. GSE24080's CELs recomputed with MAS5 matched their
+  deposited MAS5 columns uniquely, at ρ ≥ 0.999998 for all 554 analysed arrays. RMA
+  profiles of the same CELs matched against that MAS5 deposit gave 287–304 of 554
+  arrays a best match in someone else's column: cross-method matching can report
+  hundreds of false label errors. Across methods it can still work: against
+  GSE19784's GCRMA deposit, RMA profiles identified all 328 arrays, with self-match
+  ρ from 0.71 to 0.97. Treat a cross-method mismatch as unresolved until a
+  method-matched check settles it.
+- **Failure patterns seen.** Shifted columns, where arrays best-match the deposited
+  column one or two accessions later (GSE19554: a contiguous block of 27 of 59 arrays,
+  while each CEL's internal keys agreed with its own GEO title; GSE13591: a rotation
+  of 51 columns by one, GSM341957 matching the next column at ρ = 0.99997 and its own
+  at 0.83). A single array whose deposited values do not reproduce from its own CEL
+  (GSE57317, GSM1379438: 23% of probe sets differed more than twofold). Failures of
+  some profiles or one probe-set definition only, left unresolved (GSE5900: nine
+  arrays; GSE6477: six arrays under Brainarray, one by a margin of 0.003). The CEL
+  header's sample and experiment names can help adjudicate.
 - **When identity fails, do not switch to the raw files on trust.** Keep the deposit,
   or resolve the mapping with evidence, and record which.
 - **Look for duplicate profiles, within and across series.** GSE19784 holds two pairs
@@ -127,6 +132,9 @@ is visible in the deposited matrix alone.
   whether they are repeat hybridizations of one specimen. A screen across series
   found one GSE24080 array close to arrays in GSE5900 (ρ ≈ 0.93–0.94). Such pairs
   need a decision before a meta-analysis counts them as independent patients.
+- **Cross-check the sample annotations.** GEO's per-sample `characteristics_ch1`
+  fields are filled in inconsistently. Treat them as best-effort metadata and check
+  them against the publication's cohort table or supplement where one exists.
 
 ## 4. Which arrays are suspect?
 
@@ -138,9 +146,10 @@ Judge arrays by several per-array measures together; no single one settles quali
 | MAS5 present-call rate | CEL | 23.0–42.6% (GSE57317, median 34.0%); 19.5–42.0% (GSE19784, median 32.9%) | the lowest arrays deserve a look; tissue sets the typical level |
 | Median raw log₂(PM + 1) and its IQR | CEL | medians 5.8–9.0 (GSE19784) | a low outlier often pairs with low present calls |
 | Per-array RLE median and IQR | either | see below | offset and spread against the cohort's per-gene median |
-| Within-gene extremes owned by the array | either | GSM494136 owned the most in GSE19784 | count genes where this array is ≥ 4 SD from the gene's mean |
+| Within-gene extremes owned by the array | either | in GSE19784, GSM494136 owned the most in the GCRMA deposit and in Brainarray RMA | count genes where this array is ≥ 4 SD from the gene's mean |
 | Self-identity ρ (§3) | CEL and deposit | GSM494136 also had the weakest | weak identity and poor quality travel together |
 | Scan date | CEL | GSE19784: 37 days, the largest same-day group 19 arrays | a batch variable to check against biology |
+| 3′/5′ ratio of control probe sets (`AFFX-` actin, GAPDH) | CEL, or a deposit that kept those rows | not measured on these series | a rule of thumb: 1–3 is usual, above 5 suggests degraded RNA |
 
 Relative log expression (Gandolfo & Speed 2018): subtract each gene's median across
 arrays; an array's RLE median measures its offset and its IQR its spread. It assumes
@@ -175,7 +184,7 @@ an analysis that excludes it reports the result with and without it.
 
 - **The deposit is the largest source of difference.** Moving from a deposited matrix
   to uniform RMA changed per-cohort survival rankings far more than the CDF did: the
-  p-value rank correlation was 0.45–0.49 for every phenotype in GSE57317 (MAS5
+  p-value rank correlation was 0.39–0.49 across phenotypes in GSE57317 (MAS5
   deposit) and GSE19784 (GCRMA deposit), against 0.74–0.80 between stock and
   Brainarray RMA. Uniform summarization removes that source of between-series
   heterogeneity in a meta-analysis; it does not by itself show which version

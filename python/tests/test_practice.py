@@ -76,10 +76,15 @@ def test_compile_profile_accepts_no_practice():
 
 
 def test_every_shipped_practice_loads_and_its_guidance_resolves_beside_it():
-    packs = {path.parent.name: load_practice(path) for path in sorted(PRACTICES.glob("*/PRACTICE.yaml"))}
-    assert "microarray-qa" in packs
-    for directory, practice in packs.items():
-        assert practice.name == directory
+    directories = sorted(path for path in PRACTICES.iterdir() if path.is_dir())
+    assert "microarray-qa" in {directory.name for directory in directories}
+    for directory in directories:
+        assert (directory / "PRACTICE.yaml").is_file(), f"{directory.name}: no PRACTICE.yaml"
+        practice = load_practice(directory / "PRACTICE.yaml")
+        assert practice.name == directory.name
         assert practice.guidance
+        root = directory.resolve()
         for guide in practice.guidance:
-            assert (PRACTICES / directory / guide).is_file(), f"{directory}: {guide} is missing"
+            path = directory / guide
+            assert path.resolve().is_relative_to(root), f"{directory.name}: {guide} leaves the pack"
+            assert path.is_file(), f"{directory.name}: {guide} is missing"
