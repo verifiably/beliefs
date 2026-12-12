@@ -30,6 +30,7 @@ EXPECTED = frozenset(
         "docs",
         "domains",
         "fixtures",
+        "practices",
         "python",
         "tasks",
         "tools",
