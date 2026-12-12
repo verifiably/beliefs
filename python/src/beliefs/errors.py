@@ -1149,6 +1149,22 @@ class SignatureRefused(RecordError):
     exception, and the exception is declared exactly once."""
 
 
+class RelationSignatureRefused(SignatureRefused):
+    """A record carries a relation outside its compiled profile's declared
+    signatures: one class, a closed reason, and the offending edge."""
+
+    REASONS = ("undeclared-predicate", "unowned-edge", "source-kind", "target-kind")
+
+    def __init__(self, message: str, *, reason: str, predicate: str, source: str, target: str) -> None:
+        if reason not in self.REASONS:
+            raise ValueError(f"{reason!r} is not a relation signature refusal reason")
+        super().__init__(message)
+        self.reason = reason
+        self.predicate = predicate
+        self.source = source
+        self.target = target
+
+
 class CompositeError(RecordError):
     """A composite refused at construction, at the boundary or at reading. `code` is the stable name
     the composite tables carry; the message names the position.
