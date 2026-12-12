@@ -765,8 +765,10 @@ the function's signature for its optional arguments. It runs these steps:
 1. Require the publish, `corpus-write`, `lifecycle` and `registry` families.
 2. Resolve the view and evaluate it at the current [epoch](glossary.md#epoch).
    The publish is refused if the selection is incomplete (`selection-incomplete`),
-   if it is empty (`empty-selection`), or if a selected record depends on one left
-   out (`closure-incomplete`). Closure follows world relations, a selected
+   if it is empty (`empty-selection`), if a selected record depends on one left
+   out (`closure-incomplete`), or if any selected record breaks a relation
+   signature or assessment edge mirror (`signature-refused`, naming every
+   offending address). Closure follows world relations, a selected
    reservation assignment's `supersedes` edge (so a published successor carries
    its predecessor chain; other kinds' `supersedes` edges stay outside it), and
    a selected source assertion's `anchored_in` target and `bears_on.proposition`
