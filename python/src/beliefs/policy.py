@@ -204,21 +204,55 @@ BELIEF_V1_FIXTURES: tuple[FixtureCase, ...] = (
         (("A", "B"), ("A", "D"), ("C", "B"), ("C", "D")),
         0,
     ),
-    # The four cases below bind the choice among maximum selections, which the
-    # five above leave open: in each of those the maximum selection is unique
-    # or every candidate lands on the same value.
+    # The cases below bind the choice among maximum selections, which the five
+    # above leave open: in each of those the maximum selection is unique or
+    # every candidate lands on the same value. They are finite, so they bind
+    # the wrong choices they were written against (python/tests/test_aggregation.py
+    # lists them) and not every one.
     #
-    # Two supports and an objection adjacent to one of them. {A, C} stands at 2
-    # and is contested to 1; {B, C} is balanced at 0. The least displaced is
-    # taken, so the value is 0. Taking the first selection by uid gives 1.
+    # The smallest graph with a choice: two supports and an objection adjacent
+    # to one of them. {A, C} stands at 2 and is contested to 1; {B, C} is
+    # balanced at 0. The least displaced is taken, so the value is 0. Taking
+    # the first selection by uid gives 1.
     _fixture({"A": 1, "B": -1, "C": 1}, (("A", "B"),), 0),
     # The same graph with the objection named first, so the balanced selection
     # {A, C} sorts ahead of {B, C}. Taking the last selection by uid gives 1.
     _fixture({"B": 1, "A": -1, "C": 1}, (("A", "B"),), 0),
-    # Its mirror at the refuting pole: {A, C} lands on -1 and {B, C} on 0.
-    # Displacement is a distance, so the value is 0; taking the least signed
-    # value gives -1.
+    # The first of the two at the refuting pole: {A, C} lands on -1 and {B, C}
+    # on 0. Displacement is a distance, so the value is 0; taking the least
+    # signed value gives -1.
     _fixture({"A": -1, "B": 1, "C": -1}, (("A", "B"),), 0),
+    # The second at the refuting pole, the balanced selection sorting first.
+    # Counting only supporting displacement and taking the last by uid gives -1.
+    _fixture({"B": -1, "A": 1, "C": -1}, (("A", "B"),), 0),
+    # In the four cases above the selection taken is at the prior. Here none
+    # is: a, b and c depend on each other, so a maximum selection holds one of
+    # them with d and e. {a, d, e} and {c, d, e} sum to -3 and are contested by
+    # b to -2; {b, d, e} sums to -1 with no objection left outside it. The
+    # least displaced is the middle one by uid, and the value is -1. A choice
+    # that only asks whether a selection is at the prior gives -2.
+    _fixture(
+        {"a": -1, "b": 1, "c": -1, "d": -1, "e": -1},
+        (("a", "b"), ("a", "c"), ("b", "c")),
+        -1,
+    ),
+    # The same at the supporting pole.
+    _fixture(
+        {"a": 1, "b": -1, "c": 1, "d": 1, "e": 1},
+        (("a", "b"), ("a", "c"), ("b", "c")),
+        1,
+    ),
+    # More than two or three candidates. A maximum selection holds one of a, b
+    # and e, which depend on each other, and one of c and d: six selections.
+    # The two holding b are balanced; the other four stand at -2 and are
+    # contested by b to -1. The value is 0, and the balanced selections are
+    # the third and fourth by uid, so a choice that looks only at the first
+    # two, the last two, or the first and the last gives -1.
+    _fixture(
+        {"a": -1, "b": 1, "c": -1, "d": -1, "e": -1},
+        (("a", "b"), ("a", "e"), ("b", "e"), ("c", "d")),
+        0,
+    ),
     # Corroboration is not the score. The two maximum selections both sum to
     # -2. {b, d, e, f} is contested by one support, since a and c depend on
     # each other, and lands on -1; {c, d, e, f} is contested by a and b, which
