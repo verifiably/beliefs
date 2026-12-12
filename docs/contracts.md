@@ -811,6 +811,14 @@ A practice document has exactly four fields: `practice` (a non-empty name),
 `version` (a positive integer), `description` and `guidance` (a list of paths).
 A practice carries procedure only. It never compiles into a profile.
 
+This repository ships its practices under `practices/<name>/`, outside the `beliefs`
+package: each directory holds a `PRACTICE.yaml` whose `practice` equals the directory
+name, and its `guidance` paths are relative to that directory. The shipped practice is
+`microarray-qa`, a guide to quality-assessing expression microarray data. A consumer
+cites a practice by repository revision and path, for example
+`practices/microarray-qa/guide.md` at a full commit, and reads it at that revision
+(`git show <commit>:practices/microarray-qa/guide.md`) without installing `beliefs`.
+
 ## Versions
 
 - **3 — 2026-11-17:** Base v6 adds `scope_grammar`; domain contracts may declare

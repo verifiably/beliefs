@@ -1,12 +1,15 @@
 """A practice carries procedure and no vocabulary."""
 
 import inspect
+from pathlib import Path
 
 import pytest
 
 from beliefs.contract.practice import Practice, load_practice, parse_practice
 from beliefs.errors import MalformedContract
 from beliefs.profile import compile_profile
+
+PRACTICES = Path(__file__).resolve().parents[2] / "practices"
 
 GOOD = {
     "practice": "causal-modeling",
@@ -70,3 +73,18 @@ def test_load_practice_delegates_document_loading_and_parsing(tmp_path):
 
 def test_compile_profile_accepts_no_practice():
     assert "practice" not in inspect.signature(compile_profile).parameters
+
+
+def test_every_shipped_practice_loads_and_its_guidance_resolves_beside_it():
+    directories = sorted(path for path in PRACTICES.iterdir() if path.is_dir())
+    assert "microarray-qa" in {directory.name for directory in directories}
+    for directory in directories:
+        assert (directory / "PRACTICE.yaml").is_file(), f"{directory.name}: no PRACTICE.yaml"
+        practice = load_practice(directory / "PRACTICE.yaml")
+        assert practice.name == directory.name
+        assert practice.guidance
+        root = directory.resolve()
+        for guide in practice.guidance:
+            path = directory / guide
+            assert path.resolve().is_relative_to(root), f"{directory.name}: {guide} leaves the pack"
+            assert path.is_file(), f"{directory.name}: {guide} is missing"
