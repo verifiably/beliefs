@@ -2484,22 +2484,34 @@ def _record_findings(
         if node.kind == "retraction":
             try:
                 target = CorpusWriter._validated_retraction(node)["target"]
-                CorpusWriter._resolve_retraction_target(node, check)
             except ScienceError as refused:
                 findings.append(
                     Finding(
                         severity="error",
                         code="retraction-target-invalid",
                         ref=node.id,
-                        detail="target",
+                        detail="shape",
                         message=str(refused),
                     )
                 )
             else:
-                if target["arm"] == "node":
-                    resolved = check.resolve(target["ref"])
-                    assert resolved is not None
-                    retraction_targets.setdefault(resolved, []).append(node.id)
+                try:
+                    CorpusWriter._resolve_retraction_target(node, check)
+                except ScienceError as refused:
+                    findings.append(
+                        Finding(
+                            severity="error",
+                            code="retraction-target-invalid",
+                            ref=node.id,
+                            detail="target",
+                            message=str(refused),
+                        )
+                    )
+                else:
+                    if target["arm"] == "node":
+                        resolved = check.resolve(target["ref"])
+                        assert resolved is not None
+                        retraction_targets.setdefault(resolved, []).append(node.id)
         outcome = (
             eligibility_outcome(check, node, profile) if citations is None else citations.eligibility(node, profile)
         )

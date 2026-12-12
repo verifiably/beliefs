@@ -265,16 +265,70 @@ def test_route_target_carries_route_identity():
     }
 
 
-def test_successor_derives_succeeded_by_relation():
+def test_successor_stays_in_facet_and_emits_no_succeeded_by_relation():
     node = retraction(grounds=("verification:v1", "source:s1"), successor="assessment:a2")
 
-    assert [(relation.predicate, relation.target) for relation in node.relations] == [
-        ("retracts", "assessment:a1"),
-        ("grounded-in", "verification:v1"),
-        ("grounded-in", "source:s1"),
-        ("succeeded-by", "assessment:a2"),
+    assert [(relation.source, relation.predicate, relation.target) for relation in node.relations] == [
+        (node.id, "retracts", "assessment:a1"),
+        (node.id, "grounded-in", "verification:v1"),
+        (node.id, "grounded-in", "source:s1"),
     ]
     assert node.facets[stored.RETRACTION_FACET]["successor"] == "assessment:a2"
+
+
+@pytest.mark.parametrize(
+    ("target", "successor", "expected_edges"),
+    [
+        (
+            TARGET,
+            None,
+            [("retracts", "assessment:a1"), ("grounded-in", "verification:v1"), ("grounded-in", "source:s1")],
+        ),
+        (
+            TARGET,
+            "assessment:a2",
+            [("retracts", "assessment:a1"), ("grounded-in", "verification:v1"), ("grounded-in", "source:s1")],
+        ),
+        (
+            ROUTE_TARGET,
+            None,
+            [("grounded-in", "verification:v1"), ("grounded-in", "source:s1")],
+        ),
+        (
+            ROUTE_TARGET,
+            "dataset:d2",
+            [("grounded-in", "verification:v1"), ("grounded-in", "source:s1")],
+        ),
+        (
+            stored.SnapshotTarget(subject_kind="producer", subject_identity="1" * 64),
+            None,
+            [("grounded-in", "verification:v1"), ("grounded-in", "source:s1")],
+        ),
+        (
+            stored.SnapshotTarget(subject_kind="producer", subject_identity="1" * 64),
+            "2" * 64,
+            [("grounded-in", "verification:v1"), ("grounded-in", "source:s1")],
+        ),
+    ],
+    ids=[
+        "node-no-successor",
+        "node-with-successor",
+        "route-no-successor",
+        "route-with-successor",
+        "snapshot-no-successor",
+        "snapshot-with-successor",
+    ],
+)
+def test_retraction_edges_per_arm_match_declared_table(target, successor, expected_edges):
+    node = retraction(target=target, grounds=("verification:v1", "source:s1"), successor=successor)
+    assert [(rel.source, rel.predicate, rel.target) for rel in node.relations] == [
+        (node.id, pred, tgt) for pred, tgt in expected_edges
+    ]
+    assert all(rel.predicate != stored.SUCCEEDED_BY for rel in node.relations)
+    if successor is None:
+        assert "successor" not in node.facets[stored.RETRACTION_FACET]
+    else:
+        assert node.facets[stored.RETRACTION_FACET]["successor"] == successor
 
 
 def test_retraction_facet_is_wholly_covered():

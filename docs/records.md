@@ -175,7 +175,9 @@ The write boundary enforces these signatures:
 - a `verifies` target must be an assessment (when the verification carries a
   report and an assessment);
 - a `retracts` node target must be an assessment, retraction, verification, procedure,
-  referent mapping, proxy model, classification rule or assumptions register;
+  referent mapping, proxy model, classification rule or assumptions register (only
+  the `node` arm emits a `retracts` edge; `route` and `snapshot` arms carry their
+  targets in the facet, and no arm emits `succeeded-by`);
 - a source assertion carries one `anchored_in` edge from itself to its `source`,
   which must resolve to a `source`, and no other edges (see [Source
   assertions](#source-assertions));
@@ -1020,6 +1022,13 @@ Its `reason` is one of `authored-error`, `corrupt-input`, `defective-code`,
 `environment-miscapture`, `false-certification`, `upstream-retraction` and
 `wrong-route`. It also carries a non-empty `rationale`, at least one ground, its
 `actor` and `event_token`, and an optional `successor`.
+
+A `node` retraction emits one `retracts` edge to `target.ref` and one `grounded-in`
+edge per ground; `route` and `snapshot` retractions emit `grounded-in` edges only
+and keep their target in the facet. No arm emits a `succeeded-by` edge; an optional
+`successor` stays in the facet. `corpus_check` reports `retraction-target-invalid`
+with detail `shape` when a stored retraction differs from this controlled shape and
+`target` when its target fails to resolve or its pinned content identity disagrees.
 
 A `coreference-attestation` names exactly two distinct endpoints, sorted and in NFC.
 It also carries a `stance` of `1` or `-1`, an `actor`, `grounds` and an
