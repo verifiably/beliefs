@@ -51,6 +51,9 @@ class TestTheDependencyGraph:
     def test_e_non_amplification_the_value_half(self):
         # Duplicate a dependent contrary assessment N times: the value is
         # identical. (The digest half — the inputs changed — is test_belief's.)
+        # B depends on every support and is never selected. A dependent copy of
+        # a *selected* objection does lower the value once more; that is a
+        # defect of the rule (beliefs-01aff3) and is deliberately not pinned.
         base = graph({"A": 1, "C": 1, "B": -1}, ("A", "B"), ("B", "C"))
         dupes = graph(
             {"A": 1, "C": 1, "B": -1, "B2": -1, "B3": -1},
@@ -108,6 +111,74 @@ class TestTheDependencyGraph:
         # multiply), and the support contests it once — the value is -1,
         # not a clamped 0 measured from the support's side.
         assert aggregate_v1(graph({"A": 1, "B": -1, "D": -1}, ("A", "B"), ("A", "D"))) == -1
+
+
+CHAIN_EDGES = (("A", "B"), ("B", "C"))
+
+
+def flipped(signs: dict[str, int]) -> dict[str, int]:
+    return {a: -s for a, s in signs.items()}
+
+
+class TestLeastDisplacementIsNotMonotone:
+    """Among the maximum selections the rule takes the least displaced one, so
+    the value can fall when a support is added or when a support and an
+    objection are certified independent. Both follow from the choice of
+    selection and neither confers multiplicity on dependent evidence; they are
+    pinned so that a successor reusing the selection step knows what it
+    inherits. The chain {A+, B-, C+; A–B, B–C} is the starting point of both:
+    {A, C} is its only maximum selection and B contests it, giving 1."""
+
+    def test_an_added_support_can_lower_the_value(self):
+        # X+ shares a source with A and with C and is certified independent of
+        # B, so {B, X} joins {A, C} as a maximum selection. {A, C} still
+        # finishes at 1; {B, X} is balanced, and the least displaced wins.
+        chain = {"A": 1, "B": -1, "C": 1}
+        assert aggregate_v1(graph(chain, *CHAIN_EDGES)) == 1
+        added = graph({**chain, "X": 1}, *CHAIN_EDGES, ("X", "A"), ("X", "C"))
+        assert aggregate_v1(added) == 0
+
+    def test_the_added_support_lowers_the_value_only_through_its_independence(self):
+        # The same X, now dependent on B as well, is certified independent of
+        # nothing: it forms no new selection and the value stays at 1.
+        universal = graph(
+            {"A": 1, "B": -1, "C": 1, "X": 1},
+            *CHAIN_EDGES,
+            ("X", "A"),
+            ("X", "C"),
+            ("X", "B"),
+        )
+        assert aggregate_v1(universal) == 1
+
+    def test_certifying_a_support_and_an_objection_independent_can_lower_the_value(self):
+        # Without B–C the objection B is independent of the support C, so
+        # {B, C} is a maximum selection beside {A, C} and it is balanced. This
+        # is the kernel design's own worked case for exact selection: two
+        # supports, one dispute, one edge between a support and the dispute.
+        assert aggregate_v1(graph({"A": 1, "B": -1, "C": 1}, ("A", "B"))) == 0
+
+    def test_both_falls_are_symmetric_at_the_refuting_pole(self):
+        # Displacement, not the signed value, is minimized: with every sign
+        # flipped the chain reads -1 and both changes bring it to 0.
+        chain = flipped({"A": 1, "B": -1, "C": 1})
+        assert aggregate_v1(graph(chain, *CHAIN_EDGES)) == -1
+        added = graph({**chain, "X": -1}, *CHAIN_EDGES, ("X", "A"), ("X", "C"))
+        assert aggregate_v1(added) == 0
+        assert aggregate_v1(graph(chain, ("A", "B"))) == 0
+
+    def test_neither_fall_hangs_on_a_uid(self):
+        # Renamed so the balanced selection sorts first instead of last: the
+        # tie-break orders candidates of equal displacement and never picks
+        # the one-sided selection over the balanced one.
+        added = graph(
+            {"Y": 1, "B": -1, "Z": 1, "X": 1},
+            ("Y", "B"),
+            ("B", "Z"),
+            ("X", "Y"),
+            ("X", "Z"),
+        )
+        assert aggregate_v1(added) == 0
+        assert aggregate_v1(graph({"Y": 1, "B": -1, "Z": 1}, ("Y", "B"))) == 0
 
 
 class TestUnequalWeightsAreUnspellable:
