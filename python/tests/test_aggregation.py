@@ -6,6 +6,9 @@ policy that admits unequal weights, and under v1's unit weight the case cannot
 be constructed. What binds v1 today is the fixture-set check, below.
 """
 
+import itertools
+from collections.abc import Callable
+
 import pytest
 
 from beliefs.errors import MalformedRecord
@@ -205,12 +208,107 @@ class TestUnequalWeightsAreUnspellable:
         assert not conforms(PolicyImplementation(identity="weighted", aggregate=weighted), BELIEF_V1_FIXTURES)
 
 
+Candidate = tuple[str, ...]
+Choice = Callable[[list[Candidate], Callable[[Candidate], int], Callable[[Candidate], int]], Candidate]
+
+
+def rule_with(choose: Choice) -> PolicyImplementation:
+    """The rule written out a second time, with the choice among maximum
+    selections left open. `choose` receives the candidates in sorted order, the
+    value each selection sums to, and the value left after its contrary
+    reduction. Nothing here calls the reference."""
+
+    def aggregate(problem: AggregationInput) -> int:
+        signs = {v.assessment: v.sign for v in problem.vertices}
+        ids = sorted(signs)
+        edges = {frozenset(pair) for pair in problem.edges}
+
+        def maximum(pool: list[str]) -> list[Candidate]:
+            for size in range(len(pool), 0, -1):
+                found = [
+                    c
+                    for c in itertools.combinations(pool, size)
+                    if not any(frozenset(pair) in edges for pair in itertools.combinations(c, 2))
+                ]
+                if found:
+                    return found
+            return [()]
+
+        def corroboration(candidate: Candidate) -> int:
+            return sum(signs[a] for a in candidate)
+
+        def final(candidate: Candidate) -> int:
+            value = corroboration(candidate)
+            if value == 0:
+                return 0
+            direction = 1 if value > 0 else -1
+            contrary = [a for a in ids if a not in candidate and signs[a] == -direction]
+            magnitude = len(maximum(contrary)[0]) if contrary else 0
+            return value - direction * min(magnitude, abs(value))
+
+        return final(choose(maximum(ids), corroboration, final))
+
+    return PolicyImplementation(identity="variant", aggregate=aggregate)
+
+
+def least_displaced(candidates, corroboration, final):
+    return min(candidates, key=lambda c: (abs(final(c)), c))
+
+
+def first_by_uid(candidates, corroboration, final):
+    return min(candidates)
+
+
+def last_by_uid(candidates, corroboration, final):
+    return max(candidates)
+
+
+def least_signed_value(candidates, corroboration, final):
+    return min(candidates, key=lambda c: (final(c), c))
+
+
+def least_corroboration(candidates, corroboration, final):
+    # Scores a selection before its objections are heard.
+    return min(candidates, key=lambda c: (abs(corroboration(c)), c))
+
+
+def every_graph(size: int):
+    ids = [chr(ord("a") + i) for i in range(size)]
+    pairs = list(itertools.combinations(ids, 2))
+    for signs in itertools.product((1, -1), repeat=size):
+        for mask in range(2 ** len(pairs)):
+            yield graph(dict(zip(ids, signs, strict=True)), *(p for i, p in enumerate(pairs) if mask >> i & 1))
+
+
 class TestTheFixtureSetBindsTheReference:
     def test_the_reference_conforms(self):
         assert conforms(BELIEF_V1, BELIEF_V1_FIXTURES)
 
     def test_every_fixture_case_is_exercised(self):
-        # A fixture set with fewer than five cases could not cover selection,
-        # contestation, the clamp, the tie and the two-independent-supports
-        # case the detector needs.
-        assert len(BELIEF_V1_FIXTURES) >= 5
+        # Fewer than five cases could not cover selection, contestation, the
+        # clamp, the tie and the two-independent-supports case the detector
+        # needs; four more bind the choice among maximum selections.
+        assert len(BELIEF_V1_FIXTURES) >= 9
+
+    def test_the_rule_written_out_again_is_the_reference(self):
+        # The control for the four tests below: with least displacement as its
+        # choice, the second writing agrees with the reference on every graph
+        # of up to four vertices, so each wrong choice below is wrong only in
+        # its choice.
+        rule = rule_with(least_displaced)
+        assert conforms(rule, BELIEF_V1_FIXTURES)
+        for size in range(1, 5):
+            for problem in every_graph(size):
+                assert rule.aggregate(problem) == aggregate_v1(problem), problem
+
+    @pytest.mark.parametrize(
+        "choose",
+        [first_by_uid, last_by_uid, least_signed_value, least_corroboration],
+        ids=lambda choose: choose.__name__,
+    )
+    def test_the_fixtures_catch_a_wrong_choice_among_maximum_selections(self, choose):
+        # Taking a maximum selection by uid alone, in either direction; taking
+        # the least signed value, which breaks the symmetry of the two poles;
+        # and scoring a selection on its corroboration before contestation.
+        # Each is the rule in every step but the choice, and none is the rule.
+        assert not conforms(rule_with(choose), BELIEF_V1_FIXTURES)

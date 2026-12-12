@@ -204,6 +204,32 @@ BELIEF_V1_FIXTURES: tuple[FixtureCase, ...] = (
         (("A", "B"), ("A", "D"), ("C", "B"), ("C", "D")),
         0,
     ),
+    # The four cases below bind the choice among maximum selections, which the
+    # five above leave open: in each of those the maximum selection is unique
+    # or every candidate lands on the same value.
+    #
+    # Two supports and an objection adjacent to one of them. {A, C} stands at 2
+    # and is contested to 1; {B, C} is balanced at 0. The least displaced is
+    # taken, so the value is 0. Taking the first selection by uid gives 1.
+    _fixture({"A": 1, "B": -1, "C": 1}, (("A", "B"),), 0),
+    # The same graph with the objection named first, so the balanced selection
+    # {A, C} sorts ahead of {B, C}. Taking the last selection by uid gives 1.
+    _fixture({"B": 1, "A": -1, "C": 1}, (("A", "B"),), 0),
+    # Its mirror at the refuting pole: {A, C} lands on -1 and {B, C} on 0.
+    # Displacement is a distance, so the value is 0; taking the least signed
+    # value gives -1.
+    _fixture({"A": -1, "B": 1, "C": -1}, (("A", "B"),), 0),
+    # Corroboration is not the score. The two maximum selections both sum to
+    # -2. {b, d, e, f} is contested by one support, since a and c depend on
+    # each other, and lands on -1; {c, d, e, f} is contested by a and b, which
+    # are independent, and lands on the prior. The value is 0. Scoring a
+    # selection before its objections are heard cannot tell the two apart and
+    # takes the first by uid, giving -1.
+    _fixture(
+        {"a": 1, "b": 1, "c": 1, "d": -1, "e": -1, "f": -1},
+        (("a", "c"), ("a", "d"), ("a", "e"), ("b", "c")),
+        0,
+    ),
 )
 
 
