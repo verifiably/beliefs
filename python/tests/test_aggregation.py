@@ -17,6 +17,7 @@ from beliefs.policy import (
     BELIEF_V1_FIXTURES,
     AggregationInput,
     DirectionalInput,
+    FixtureCase,
     PolicyImplementation,
     aggregate_v1,
     conforms,
@@ -368,6 +369,16 @@ CAUGHT_BY: dict[str, set[str]] = {
 }
 
 
+def named_fixtures() -> dict[str, FixtureCase]:
+    """Each named case's fixture, found by its problem."""
+    found = {}
+    for name, problem in CHOICE_CASES.items():
+        matches = [case for case in BELIEF_V1_FIXTURES if case.problem == problem]
+        assert len(matches) == 1, f"{name}: {len(matches)} fixtures hold this problem"
+        found[name] = matches[0]
+    return found
+
+
 def every_graph(size: int):
     ids = [chr(ord("a") + i) for i in range(size)]
     pairs = list(itertools.combinations(ids, 2))
@@ -384,10 +395,7 @@ class TestTheFixtureSetBindsTheReference:
         # Five cases cover selection, contestation, the clamp, the tie and the
         # two-independent-supports case the detector needs. The rest bind the
         # choice among maximum selections, and each of those is named above.
-        problems = [case.problem for case in BELIEF_V1_FIXTURES]
-        assert len(problems) == 5 + len(CHOICE_CASES)
-        for name, problem in CHOICE_CASES.items():
-            assert problems.count(problem) == 1, name
+        assert len(BELIEF_V1_FIXTURES) == 5 + len(named_fixtures())
 
     def test_the_rule_written_out_again_is_the_reference(self):
         # The control for the tests below: with least displacement as its
@@ -409,5 +417,6 @@ class TestTheFixtureSetBindsTheReference:
         # Several wrong choices fail more than one case, so the test above
         # would pass with a case removed or weakened. This one would not.
         wrong = rule_with(WRONG_CHOICES[name]).aggregate
-        failed = {case for case, problem in CHOICE_CASES.items() if wrong(problem) != aggregate_v1(problem)}
+        expected = {case: fixture.expected for case, fixture in named_fixtures().items()}
+        failed = {case for case, problem in CHOICE_CASES.items() if wrong(problem) != expected[case]}
         assert failed == CAUGHT_BY[name]
