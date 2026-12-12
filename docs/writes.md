@@ -237,6 +237,25 @@ citation view with `SourceAssertionReplicasDisagree` (a subclass of
 `RelocationRefused`), and keeps the survivor's `recorded_by` and `anchored_in`
 edge while uniting `deprecated_ids`.
 
+Every world or prose write through `add`, `supersede`, `retract`,
+`attest_coreference`, `import_bundle`, acquisition, a `move`'s destination
+preflight or `relocation.consolidate` also checks each edge of the record
+against the compiled profile's relation signatures, after the family checks and
+before governed-stamp, lossless rendering and collision checks. Every edge must
+be owned by the record (`source` equal to its `id` or one of its
+`deprecated_ids`), carry a declared predicate (prose records permit undeclared
+predicates, still own their edges, and are checked on declared predicates), and
+match the predicate's declared source kind, target spelled kind and `same_kind`
+rule (`RelationSignatureRefused`, a subclass of `SignatureRefused`, with
+`reason` in `undeclared-predicate`, `unowned-edge`, `source-kind` or
+`target-kind`). A current assessment's edges must also equal the exact
+`assesses` and `produced_by` pair its facet names (`SignatureRefused` naming
+`assessment-edge-mismatch`). Coordination records lie outside this check, and
+`revise`, `correct_identifier` and publication staging do not run it. On
+`import_bundle`, a per-member `RelationSignatureRefused` or `SignatureRefused`
+writes the failure act report and surfaces wrapped in `ImportRefused` with
+`member` naming the record and `__cause__` holding the inner refusal.
+
 A kind with its own door is refused through `add`. Holdings observations, act
 reports and publication records have no ordinary door at all. `revise` operates
 only on propositions, datasets, exposure events and reservation assignments,
@@ -784,7 +803,11 @@ main ones are:
   [records.md](records.md#source-assertions) and
   [records.md](records.md#write-rules)): the record, import or relocation fails
   a check;
-- `SignatureRefused`: a relation breaks an enforced signature;
+- `SignatureRefused`: a relation breaks an enforced signature (including
+  `assessment-edge-mismatch` and earlier family or resolving-target signature
+  refusals); its subclass `RelationSignatureRefused` carries `reason` in
+  `undeclared-predicate`, `unowned-edge`, `source-kind` or `target-kind`
+  alongside the offending triple and record id;
 - `SessionRefused`: a session cannot open; its subclass `ChainClaimed` names a
   write root or store root another session on this host holds;
 - `PublicationRefused`: a publish is refused before its intent, and the exception

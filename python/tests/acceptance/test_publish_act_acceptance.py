@@ -21,6 +21,7 @@ import pytest
 from atoms.coordinator.lifecycle import RootOperationMismatch
 from authority import ACTOR, FULL
 from coordination_fixtures import content_for, coordination_profile, raw_add
+from dataset_fixtures import dataset_ref
 from durable_fixture import pinned
 from nodes.core.frontmatter import node_to_markdown
 from nodes.core.paths import path_for_node_id
@@ -305,7 +306,11 @@ def _absent(s):
 
 STEP_0 = {
     "empty-selection": (lambda s: _revise_query(s, _query("verification")) or {}, PublicationRefused, ()),
-    "closure-incomplete": (lambda s: _revise_query(s, _query("dataset")) or {}, PublicationRefused, ("run:r-b",)),
+    "closure-incomplete": (
+        lambda s: _revise_query(s, _query("run")) or {},
+        PublicationRefused,
+        tuple(sorted((dataset_ref("d-a"), dataset_ref("d-b")))),
+    ),
     "pins-disagree": (_pins_disagree, PublicationRefused, ()),
     "coordination-unpinned": (_coordination_v1, PublicationRefused, ()),
     "selection-incomplete": (_absent, PublicationRefused, ()),

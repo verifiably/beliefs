@@ -186,7 +186,12 @@ from beliefs.proxy_model import (
 from beliefs.record import RunInput, RunValue
 from beliefs.referent_mapping import MAPPING_FACET, MAPPING_KIND, mapping_from_stored
 from beliefs.register import ENTRY_KINDS, REGISTER_FACET, REGISTER_KIND, AssumptionsRegister, register_from_stored
-from beliefs.relation_signature import ASSESSMENT_EDGE_MISMATCH, assessment_edges_mismatch, relation_faults
+from beliefs.relation_signature import (
+    ASSESSMENT_EDGE_MISMATCH,
+    assessment_edges_mismatch,
+    refuse_relations,
+    relation_faults,
+)
 from beliefs.report import OperationIntent
 from beliefs.reservation import (
     UNREAD,
@@ -3409,6 +3414,7 @@ class CorpusWriter:
             raise ValidationRefused(f"{node.id}: refused by document validation: malformed display facet")
         self._refuse_invalid(node)
         self._refuse_facets(node, view=self._citation_view(), provenance=provenance)
+        refuse_relations(node, self._profile)
         self._refuse_governed_stamp(node)
         self._refuse_rendering(node)
         self._refuse_collision(node)
@@ -5003,6 +5009,7 @@ class CorpusWriter:
         self._refuse_supersedes_same_kind(node, view=reading)
         if node.kind == "composite":
             self._refuse_composite(node, view=reading)
+        refuse_relations(node, self._profile)
         self._refuse_governed_stamp(node)
         self._refuse_rendering(node)
         self._refuse_collision(node)

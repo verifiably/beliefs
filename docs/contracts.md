@@ -140,7 +140,14 @@ field rather than read as an implicit upgrade.
   `{required, covered}`. A prose kind has no domain and no facet except `display`.
 - Each relation has a `group` (`world` or `lifecycle`), `sources` and `targets`
   (declared kinds), and an optional `same_kind`, which requires `sources` and
-  `targets` to be equal sets. `composes` must be composite → proposition.
+  `targets` to be equal sets. `composes` must be composite → proposition. A
+  relation signature binds every world and prose record at write time and in
+  audit: each edge must be owned by its bearer (`source` equal to its `id` or
+  one of its `deprecated_ids`), its predicate must be declared (prose records
+  permit undeclared predicates while still owning their edges and obeying
+  declared predicates), and the bearer's kind and target's spelled kind prefix
+  must satisfy `sources`, `targets` and `same_kind`. Coordination records lie
+  outside this check.
 - A base facet is either `reader`-shaped, naming its reader, or `schema`-shaped,
   declaring `fields`.
 

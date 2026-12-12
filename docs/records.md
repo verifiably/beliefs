@@ -167,7 +167,14 @@ each predicate's signature:
 | `reports` | reservation-assignment | run |
 | `applies` | reservation-assignment | reservation-assignment |
 
-The write boundary enforces these signatures:
+The write boundary enforces every declared relation signature in the table
+above on every world and prose record (`RelationSignatureRefused`: each edge
+must be owned by its bearer, carry a declared predicate, and match `sources`,
+`targets` and `same_kind`, with prose records permitting undeclared predicates
+and coordination records outside the check), requires a current assessment's
+edges to match the exact `assesses` and `produced_by` pair its facet names
+(`SignatureRefused`, `assessment-edge-mismatch`), and additionally enforces
+these resolving-target and family checks:
 
 - an `assesses` target must resolve in the corpus and be a proposition;
 - a `supersedes` edge to a record of another kind is refused;
@@ -186,7 +193,6 @@ The write boundary enforces these signatures:
   gives (see [Exposure events and reservation
   assignments](#exposure-events-and-reservation-assignments)).
 
-The other signatures are declarations that the write boundary does not check.
 `corpus_check` (and through it `audit_corpus` and `audit_world`) checks every
 stored world or prose record against the compiled profile's relation signatures
 and reports each fault as `relation-undeclared-predicate`,
