@@ -312,3 +312,15 @@ class TestTheFixtureSetBindsTheReference:
         # and scoring a selection on its corroboration before contestation.
         # Each is the rule in every step but the choice, and none is the rule.
         assert not conforms(rule_with(choose), BELIEF_V1_FIXTURES)
+
+    @pytest.mark.parametrize(
+        ("case", "choose"),
+        [(5, first_by_uid), (6, last_by_uid), (7, least_signed_value), (8, least_corroboration)],
+        ids=lambda value: getattr(value, "__name__", str(value)),
+    )
+    def test_each_added_case_catches_the_wrong_choice_it_names(self, case, choose):
+        # Some wrong choices fail more than one case, so the test above would
+        # still pass with a case removed. Each case is held to its own.
+        fixture = BELIEF_V1_FIXTURES[case]
+        assert aggregate_v1(fixture.problem) == fixture.expected
+        assert rule_with(choose).aggregate(fixture.problem) != fixture.expected
