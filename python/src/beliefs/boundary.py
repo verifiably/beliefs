@@ -107,6 +107,7 @@ from beliefs.recipe import (
     project_recipe,
     supported_policy,
 )
+from beliefs.relation_signature import spelled_kind
 from beliefs.report import (
     ActReport,
     AssessmentRunIntent,
@@ -533,6 +534,8 @@ def _preflight(
 ) -> str | None:
     if any(_is_acquisition(address) for address in addresses):
         return "acquisition-not-a-run"
+    if any(spelled_kind(address) != "dataset" for address in addresses):
+        return "input-not-a-dataset"
     for address in addresses:
         if address not in held_inputs:
             return "input-not-held"

@@ -346,7 +346,8 @@ could not outwait.
 session's port, the staging refusals below, `execute_assessment_run` and
 `execute_production_run` refuse before their intent a spec that is not frozen
 (`no-frozen-spec`), malformed production inputs (`malformed-inputs`), an input that is
-an acquisition (`acquisition-not-a-run`) or is not held (`input-not-held`), a
+an acquisition (`acquisition-not-a-run`), does not spell a `dataset:` address
+(`input-not-a-dataset`), or is not held (`input-not-held`), a
 boundary policy they do not support (`boundary-policy-unsupported`; a run session
 refuses it earlier as `policy-unconfined`), a confined policy on a host without
 the confinement substrate (`confinement-unavailable`), and an explicit

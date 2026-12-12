@@ -422,6 +422,14 @@ def _acquisition_spec():
     )
 
 
+def _non_dataset_spec():
+    return freeze(
+        spec_draft(input_roles=(SpecInput(role="observes", dataset="proposition:p", mode="observation"),)),
+        held_rules=spec_rules(),
+        **freeze_context(),
+    )
+
+
 def _transforms(dataset: str) -> tuple[RecipeInput, ...]:
     return (RecipeInput(role="transforms", dataset=dataset, content="sha256:" + "0" * 64),)
 
@@ -450,6 +458,11 @@ PRE_INTENT_REFUSALS = [
         lambda w, port, staging: run_assessment(w, port=port, spec=_acquisition_spec(), **staging),
     ),
     (
+        "assessment-non-dataset-input",
+        "input-not-a-dataset",
+        lambda w, port, staging: run_assessment(w, port=port, spec=_non_dataset_spec(), **staging),
+    ),
+    (
         "assessment-unheld-input",
         "input-not-held",
         lambda w, port, staging: _assessment(
@@ -466,6 +479,11 @@ PRE_INTENT_REFUSALS = [
         "production-acquisition",
         "acquisition-not-a-run",
         lambda w, port, staging: run_production(w, port=port, inputs=_transforms("accession:GSE00001"), **staging),
+    ),
+    (
+        "production-non-dataset-input",
+        "input-not-a-dataset",
+        lambda w, port, staging: run_production(w, port=port, inputs=_transforms("proposition:p"), **staging),
     ),
     (
         "production-unheld-input",
