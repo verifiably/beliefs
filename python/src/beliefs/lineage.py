@@ -62,6 +62,7 @@ __all__ = [
     "Certification",
     "LineageResolution",
     "LineageSnapshot",
+    "PairWalk",
     "Producer",
     "Route",
     "absences",
@@ -72,6 +73,7 @@ __all__ = [
     "resolve_ancestor",
     "retire",
     "snapshot_projection",
+    "walk_pair",
 ]
 
 BASIS_TAGS = ("conflict", "single")
@@ -400,12 +402,28 @@ def _walk_all(snapshot: LineageSnapshot, roots: tuple[str, ...]) -> tuple[frozen
     return closure, tuple(findings)
 
 
-def certify(snapshot: LineageSnapshot, roots_a: tuple[str, ...], roots_b: tuple[str, ...]) -> Certification:
+@sealed
+@final
+@dataclass(frozen=True)
+class PairWalk:
+    """One pair's certification and the two inspected sets it was decided
+    over: each side's roots and the ancestors its walk reached through
+    effective (unretired) routes, stopping where the walk stops — at a
+    conflict tag, a missing link or a cycle."""
+
+    certification: Certification
+    inspected_a: frozenset[str]
+    inspected_b: frozenset[str]
+
+
+def walk_pair(snapshot: LineageSnapshot, roots_a: tuple[str, ...], roots_b: tuple[str, ...]) -> PairWalk:
     """The certification procedure over the supplied snapshot: walk each side's
     roots, and decide in order — conflict (tag alone), then
     incomplete/cycle, then single-basis divergence, folded together per
     dataset by `_closure`; findings are deduplicated order-stably. Only
-    complete, undiverged, disjoint closures certify `independent`."""
+    complete, undiverged, disjoint closures certify `independent`. The two
+    inspected sets travel with the answer so a reader of further evidence
+    about these datasets sees exactly what the ancestry test saw."""
     closure_a, findings_a = _walk_all(snapshot, roots_a)
     closure_b, findings_b = _walk_all(snapshot, roots_b)
     findings = tuple(dict.fromkeys(findings_a + findings_b))  # dedupe, keep first-seen order
@@ -413,10 +431,17 @@ def certify(snapshot: LineageSnapshot, roots_a: tuple[str, ...], roots_b: tuple[
     if not roots_a or not roots_b:
         findings += ("no-roots",)
     if findings:
-        return Certification(state="not-certified", findings=findings, absent=absent)
-    if closure_a & closure_b:
-        return Certification(state="shared-source", findings=(), absent=absent)
-    return Certification(state="independent", findings=(), absent=absent)
+        certification = Certification(state="not-certified", findings=findings, absent=absent)
+    elif closure_a & closure_b:
+        certification = Certification(state="shared-source", findings=(), absent=absent)
+    else:
+        certification = Certification(state="independent", findings=(), absent=absent)
+    return PairWalk(certification=certification, inspected_a=closure_a, inspected_b=closure_b)
+
+
+def certify(snapshot: LineageSnapshot, roots_a: tuple[str, ...], roots_b: tuple[str, ...]) -> Certification:
+    """The ancestry test alone: `walk_pair`'s certification."""
+    return walk_pair(snapshot, roots_a, roots_b).certification
 
 
 def _absent_references(
