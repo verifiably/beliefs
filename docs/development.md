@@ -479,6 +479,33 @@ of it and resolve any such finding. A change to the provider registry table or a
 registry's syntax is another such reader release, with acceptance and refusal vectors and a consumer round trip. Keep an older
 reader and its corpus to reproduce old reads.
 
+### Relation endpoint enforcement
+
+The write boundary and corpus audit enforce relation endpoint signatures from
+the existing base v6 contract. All compiled pins stay the same. Older route
+retractions carry a `retracts` edge to the dataset, and older node retractions
+with a successor carry a `succeeded-by` edge. The new reader flags those shapes
+and standing can fail. Older readers also reject the new route shape and the new
+node shape with a successor, even when their pins match. Use a science version
+that reads a route retraction's dataset from its facet.
+
+1. Finish every pending publish with the kernel that opened it. Use
+   `pending_publishes` to list unfinished publishes and `resume_publish` to
+   complete them. Run the candidate kernel's read-only `corpus_check` before
+   adopting it. Resolve every `relation-*` and `assessment-edge-mismatch`
+   finding and every `retraction-target-invalid` finding with detail `shape`.
+   For an affected retraction shape, keep the corpus with its older kernel or
+   recreate it under separate authority.
+2. Before the first write with the candidate, back up irreplaceable data and
+   keep older readers and writers off the shared world. In a disposable world,
+   write a route retraction and a node retraction with a successor using the
+   candidate. Verify that each installation sharing the format can reopen
+   both records, audit the corpus and compute standing. Enable shared writes
+   only after every installation passes.
+3. After a changed write, rollback requires a reader that accepts the new
+   shapes or a separately authorized restore of a consistent backup.
+   Reverting the binary alone can leave the world unreadable.
+
 ## Adding a record kind
 
 World kinds are declared by the base contract, so a new kind is a new base
@@ -491,7 +518,9 @@ the base the runtime ships, so existing corpora must be recreated under the new 
    `python/src/beliefs/contracts/science/CONTRACT.yaml` byte-identical.
 2. Add its minting family to `KIND_ACTS` in `permit.py`; decide whether it is a
    coreference endpoint and an eligible retraction target. Retraction eligibility
-   must agree with the contract's `retracts` signature.
+   must agree with the contract's `retracts` signature. Exercise the shared
+   relation signature check for the new kind's emitted relations at the write
+   boundary and in `corpus_check`.
 3. Add a content-addressed builder in `stored.py` and a canonical, profile-free
    reader. Register whole-record readers in `_WHOLE_READERS` for `corpus_check`
    and `_refuse_facet_shapes` for ordinary and staging doors. Keep profile and
