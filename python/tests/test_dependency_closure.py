@@ -312,7 +312,7 @@ def test_each_normative_kind_is_gathered_and_attempted_when_missing(tmp_path, ki
 def test_production_graph_uses_calibration_and_model_roots_and_standing(tmp_path, monkeypatch):
     from fixtures_cut4 import raw_write
 
-    from beliefs import belief
+    from beliefs import overlap
     from beliefs.belief import Belief
     from beliefs.evaluation import evaluate_over
 
@@ -343,13 +343,13 @@ def test_production_graph_uses_calibration_and_model_roots_and_standing(tmp_path
     ):
         raw_write(tmp_path, record)
     certifications, graphs = [], []
-    actual_certify = belief.certify
+    actual_walk = overlap.walk_pair
 
-    def certify(snapshot, left, right):
+    def walk_pair(snapshot, left, right):
         certifications.append((left, right))
-        return actual_certify(snapshot, left, right)
+        return actual_walk(snapshot, left, right)
 
-    monkeypatch.setattr(belief, "certify", certify)
+    monkeypatch.setattr(overlap, "walk_pair", walk_pair)
     from beliefs.policy import BELIEF_V1
 
     def aggregate(problem):

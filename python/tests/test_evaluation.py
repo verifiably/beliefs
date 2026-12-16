@@ -480,7 +480,7 @@ def test_every_read_through_the_resolver_is_inside_the_declared_closure(corpus_f
             corpus_fixture.proposition,
             profile=(over_kwargs(corpus_fixture.gather_kwargs))["profile"],
         ),
-        observations={},
+        observations=corpus_fixture.availability.observations,
         **over_kwargs(corpus_fixture.gather_kwargs),
     )
     assert set(inputs.read_trace) <= inputs.declared_refs()
@@ -785,6 +785,7 @@ def test_the_closure_fields_are_build_closure_s_keywords_in_order():
         "consulted",
         "binding",
         "observed_facets",
+        "overlap",
     ]
     assert required == expected
     assert [f.name for f in dataclasses.fields(EvaluationInputs) if f.name in required] == expected

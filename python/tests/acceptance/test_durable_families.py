@@ -266,7 +266,7 @@ def _mint_assessment_pair(writer: CorpusWriter):
 
 
 def test_scope_supersession_preserves_predecessor_evidence(durable_writer):
-    from test_belief import scenario
+    from test_belief import EMPTY, scenario
 
     from beliefs.claim import Qualifier, Referent, build_claim
 
@@ -354,6 +354,7 @@ def test_scope_supersession_preserves_predecessor_evidence(durable_writer):
             assessments=(value,),
             runs={value.run: run_value(view, run.id)},
             source_assertions=(),
+            overlap=EMPTY,
             verifications=(stored.verification_value(view.get(verification.id)),),
         )
         availability = replace(
@@ -510,7 +511,7 @@ def test_import_consumes_a_forced_cycle_verdict(durable_writer, monkeypatch):
 
 
 def test_retraction_subtraction_is_direction_free(durable_writer):
-    from test_belief import scenario
+    from test_belief import EMPTY, scenario
 
     support_node, refute_node = _mint_assessment_pair(durable_writer)
     kwargs = scenario()
@@ -538,7 +539,9 @@ def test_retraction_subtraction_is_direction_free(durable_writer):
         return evaluate(
             **{
                 **kwargs,
-                "records": replace(records, assessments=assessments),
+                "records": replace(
+                    records, assessments=assessments, overlap=records.overlap if len(assessments) == 2 else EMPTY
+                ),
                 "context": context,
             }
         )
@@ -587,7 +590,7 @@ def test_retraction_chain_restores_admission_with_distinct_digests(durable_write
 
 
 def test_verification_retractions_recompute_admission_and_belief(durable_writer):
-    from test_belief import scenario
+    from test_belief import EMPTY, scenario
 
     kwargs = scenario()
     first_assessment, affected = kwargs["records"].assessments
@@ -625,7 +628,12 @@ def test_verification_retractions_recompute_admission_and_belief(durable_writer)
         )
 
     def current_belief():
-        return evaluate(**{**kwargs, "records": replace(kwargs["records"], verifications=current_values())})
+        values = current_values()
+        admitted = lifecycle_state(tuple(v for v in values if v.assessment == affected.identity())) == ADMITTED
+        records = replace(
+            kwargs["records"], verifications=values, overlap=kwargs["records"].overlap if admitted else EMPTY
+        )
+        return evaluate(**{**kwargs, "records": records})
 
     assert lifecycle_state((passing, failing)) == INVALIDATED
     invalidated = current_belief()

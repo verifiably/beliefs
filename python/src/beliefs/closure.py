@@ -26,11 +26,17 @@ a test that adds one as a member must fail.
 
 Run-input byte observations are not projected. Captured dependency eligibility
 is projected, including model-input heldness and recursive calibration state,
-so a changed dependency verdict changes this closure.
+so a changed dependency verdict changes this closure. Empirical heldness
+can also change which comparisons admission selects. Only matched rows
+and their scoped retractions enter the receipt. A search miss adds no field.
 
 `binding` is a plain `(rule identity, implementation identity)` pair, not
 `PolicyBinding` — that type belongs to the evaluator. This module digests
 the pair; the evaluator owns the type and passes `(binding.rule, binding.implementation)`.
+
+For example, two independent supports can give +2. Holding a third
+observation can select a comparison joining the first and third supports.
+The result is still +2, with a different receipt.
 """
 
 from __future__ import annotations
@@ -41,12 +47,15 @@ from types import MappingProxyType
 from typing import final
 
 from beliefs.dataset import dataset_address
+from beliefs.dataset_overlap import DATASET_OVERLAP_DOMAIN
 from beliefs.dependencies import dependencies_projection
 from beliefs.eligibility import Ineligible
+from beliefs.errors import MalformedRecord
 from beliefs.evidence import DependencyEvidence
 from beliefs.facet_read import FacetRead
 from beliefs.identity import v1
 from beliefs.lineage import LineageSnapshot, snapshot_projection
+from beliefs.overlap import CheckedRow, OverlapInputs, check_overlap_inputs
 from beliefs.record import AssessmentValue, RunValue
 from beliefs.sealed import sealed
 from beliefs.verification import Verification, active
@@ -59,6 +68,7 @@ __all__ = [
     "Closure",
     "RetractionEnumeration",
     "build_closure",
+    "checked_overlap",
 ]
 
 BELIEF_INPUT_DOMAIN = "science.belief-input.v2"
@@ -101,6 +111,20 @@ class Closure:
         return v1.digest(BELIEF_INPUT_DOMAIN, dict(self.projection))
 
 
+def checked_overlap(
+    inputs: OverlapInputs, searched: tuple[tuple[str, str], ...], retractions: RetractionEnumeration
+) -> tuple[CheckedRow, ...]:
+    """Derive withdrawal from the scoped resolutions, never from a supplied status."""
+    upheld: dict[str, bool] = {}
+    for ref, resolution in retractions.found:
+        if resolution not in RETRACTION_RESOLUTIONS or (
+            ref in upheld and upheld[ref] != (resolution == RETRACTION_UPHELD)
+        ):
+            raise MalformedRecord(f"malformed-overlap-input: invalid retraction resolution for {ref}")
+        upheld[ref] = resolution == RETRACTION_UPHELD
+    return check_overlap_inputs(inputs, searched=searched, upheld=upheld)
+
+
 def build_closure(
     *,
     proposition: str,
@@ -115,6 +139,7 @@ def build_closure(
     consulted: tuple[tuple[str, str], ...],
     binding: tuple[str, str],
     observed_facets: tuple[FacetRead, ...],
+    overlap: OverlapInputs,
     acceptance_statement: str | None = None,
 ) -> Closure:
     """Build the closure over one proposition's belief inputs (the projection table).
@@ -193,6 +218,14 @@ def build_closure(
         "consulted": [list(pair) for pair in consulted],
         "observed_facets": [row.projection() for row in observed_facets],
     }
+    if overlap.rows:
+        projection["overlap"] = {
+            "rule": DATASET_OVERLAP_DOMAIN,
+            "rows": [
+                [row.id, row.assertion.facet(), list(row.accepted_holders), list(row.retractions), row.status]
+                for row in checked_overlap(overlap, overlap.searched, retractions)
+            ],
+        }
     if acceptance_statement is not None:
         projection["acceptance_policy"] = acceptance_statement
     return Closure(projection=projection)

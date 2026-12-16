@@ -18,6 +18,7 @@ from beliefs.consulted import CorpusPins, consulted_contracts
 from beliefs.contract import domain
 from beliefs.dataset import DatasetDeclaration, ResourceDeclaration
 from beliefs.lineage import Basis, LineageSnapshot, Producer, Route
+from beliefs.overlap import OverlapInputs
 from beliefs.profile import compile_profile
 from beliefs.record import AssessmentValue, RunInput, RunValue
 from beliefs.verification import Verification
@@ -109,6 +110,7 @@ def closure_kwargs() -> dict:
         "consulted": consulted,
         "binding": ("science.belief.v1", "impl-1"),
         "observed_facets": (),
+        "overlap": OverlapInputs((), (), {}),
     }
 
 
@@ -281,6 +283,7 @@ def test_the_same_binding_resolves_identically_elsewhere():
         "consulted",
         "binding",
         "observed_facets",
+        "overlap",
         "acceptance_statement",
     }
     assert all(p.kind is inspect.Parameter.KEYWORD_ONLY for p in parameters.values())

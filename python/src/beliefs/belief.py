@@ -12,11 +12,9 @@ it and publish `Belief(0)` is a genuinely **balanced** directional set (one
 support, one independent refutation): the sum really is zero, computed, not
 defaulted.
 
-Heldness selects the *shape* of the answer — whether a held-eligible input is
-even available to weigh — never the answer's value, and it is not a member of
-the belief input closure: nothing about which datasets happened to be
-held here is digested, because two evaluators with different holdings must be
-able to agree on the digest of the belief they each *could* compute.
+Empirical byte observations stay outside the receipt. Heldness controls
+admission, which determines the comparisons searched. Selecting a new
+comparison can change the digest even if aggregation gives the same value.
 
 The evaluator stores nothing. Every field of every answer is derived, fresh,
 from the arguments of one call — there is no belief record, no "current
@@ -24,27 +22,32 @@ belief" selector, and no cache; the module namespace itself carries no
 mutable state for the same reason `verification.lifecycle_state` takes no
 memory of its own (a pure function of its argument, called again every time it
 is asked).
+
+For example, two independent supports can give +2. Holding a third
+observation can select a comparison joining the first and third supports.
+The result is still +2, with a different receipt.
 """
 
 from __future__ import annotations
 
-import itertools
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 from types import MappingProxyType
 from typing import final
 
 from beliefs import errors, stored
 from beliefs.admission import AdmissionRefused, Admitted, admit
 from beliefs.claim import Claim
-from beliefs.closure import RetractionEnumeration, build_closure
+from beliefs.closure import RetractionEnumeration, build_closure, checked_overlap
 from beliefs.consulted import CorpusPins, consulted_contracts
 from beliefs.dataset import ByteObservation, dataset_address
 from beliefs.errors import ContractDisagreement, MalformedRecord
 from beliefs.evidence import DependencyEvidence
 from beliefs.facet_read import FacetRead
 from beliefs.identity import v1
-from beliefs.lineage import LineageSnapshot, certify
+from beliefs.lineage import LineageSnapshot
+from beliefs.overlap import AssessmentPair, OverlapInputs, PairOverlap, assessment_pairs, decide, overlap_search
 from beliefs.policy import (
     AggregationInput,
     DirectionalInput,
@@ -146,7 +149,11 @@ class Belief:
     answer has no committed input set to digest."""
 
     policy_binding: PolicyBinding
+    overlap: tuple[PairOverlap, ...]
     acceptance: AcceptanceContext | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "overlap", tuple(self.overlap))
 
 
 @sealed
@@ -230,6 +237,7 @@ class Records:
     """Never read below: a source-assertion asserts, denies or
     hypothesizes, and moves no belief output byte."""
     verifications: tuple[Verification, ...]
+    overlap: OverlapInputs
     observed_facets: tuple[FacetRead, ...] = ()
 
     def __post_init__(self) -> None:
@@ -369,6 +377,43 @@ def evaluate_traced(
     return answer, admission
 
 
+def _directional(
+    matched: Sequence[AssessmentValue],
+    records: Records,
+    observations: Mapping[str, tuple[ByteObservation, ...]],
+    dependencies: DependencyEvidence,
+) -> tuple[tuple[AssessmentValue, ...], Reached, NoBelief | None]:
+    """Collapse already checked twins once, and report every eligible identity."""
+    distinct: dict[str, AssessmentValue] = {}
+    for value in matched:
+        distinct.setdefault(value.identity(), value)
+    eligible, unheld_only = admitted(
+        tuple(distinct.values()),
+        runs=records.runs,
+        observations=observations,
+        verifications=records.verifications,
+        dependencies=dependencies,
+    )
+    reached = Reached(frozenset(a.identity() for a in eligible))
+    directional = tuple(a for a in eligible if OUTCOME_SIGNS[a.outcome] != 0)
+    if directional:
+        return directional, reached, None
+    if any(OUTCOME_SIGNS[a.outcome] != 0 for a in unheld_only):
+        return (), reached, NoBelief("unavailable-input-unheld")
+    return (), reached, NoBelief("no-directional-outcome" if eligible else "no-eligible-assessment")
+
+
+def _search(
+    directional: tuple[AssessmentValue, ...],
+    snapshot: LineageSnapshot,
+    records: Records,
+    dependencies: DependencyEvidence,
+) -> tuple[tuple[AssessmentPair, ...], tuple[tuple[str, str], ...]]:
+    roots = {a.identity(): standing_roots(a, records.runs[a.run], dependencies) for a in directional}
+    pairs = assessment_pairs(snapshot, roots)
+    return pairs, overlap_search(pairs, standing=directional[0].standing)
+
+
 def _evaluate_traced(
     *,
     proposition: str,
@@ -380,6 +425,7 @@ def _evaluate_traced(
     retractions: RetractionEnumeration,
     binding: object,
     profile: ProfileSpec,
+    resolve: Callable[[tuple[tuple[str, str], ...]], tuple[OverlapInputs, RetractionEnumeration]] | None = None,
 ) -> tuple[Belief | NoBelief | Refused, Admission]:
     """The belief policy's evaluation order, exactly, top to bottom, and the
     admission the answer rests on — `not-reached` for every answer given
@@ -433,18 +479,20 @@ def _evaluate_traced(
     from beliefs.evidence import scope_evidence
 
     comparisons = scope_evidence(matched, dependencies, profile=profile)
+    consult = partial(
+        consulted_contracts,
+        claims=read_claims,
+        targets={a.identity(): (a.proposition, a.target) for a in matched},
+        profile=profile,
+        node_corpus=context.node_corpus,
+        pins=context.pins,
+        closure_nodes=closure_nodes,
+        facets_read={address: tuple(keys) for address, keys in ledger.items()},
+        scope_comparisons=comparisons,
+        scope_dependencies=dependencies,
+    )
     try:
-        consulted = consulted_contracts(
-            claims=read_claims,
-            targets={a.identity(): (a.proposition, a.target) for a in matched},
-            profile=profile,
-            node_corpus=context.node_corpus,
-            pins=context.pins,
-            closure_nodes=closure_nodes,
-            facets_read={address: tuple(keys) for address, keys in ledger.items()},
-            scope_comparisons=comparisons,
-            scope_dependencies=dependencies,
-        )
+        consulted = consult()
     except ContractDisagreement as exc:
         return Refused(f"consulted-contracts-disagree: {exc}"), NotReached()
     except errors.ContractMismatch as exc:
@@ -470,101 +518,34 @@ def _evaluate_traced(
             NotReached(),
         )
 
-    # 5. Collapse the record pool onto its identities, then gate what survives
-    # through admission. Partition eligible from "would be
-    # eligible, if only its input were held" (unheld_only) — the latter needs
-    # its own verification-state check, since `admit` never reaches that check
-    # for an input-not-held refusal. The gate is `admitted` above, called here
-    # exactly once: what the answer rests on and what the trace reports are one
-    # set by construction, never two derivations that could disagree.
-    #
-    # Two assessment records can carry one identity: the
-    # graph at step 7 is over the identity, not the record, so a genuine twin
-    # must contribute no second vertex and no self-edge — aggregating it twice
-    # would double-count identical evidence, which is exactly what
-    # `AggregationInput`'s distinctness check refuses. `identity()` alone does
-    # not make two records the same fact, though: it digests only
-    # `(spec, run, proposition)`, while `outcome` and the rest live in
-    # `facet_digest()`, an independent write-path parameter with no
-    # cross-check. So a shared identity is collapsed only when the kept
-    # record's facet also agrees — an identity-equal, facet-disagreeing pair is
-    # a corpus contradiction, refused loudly rather than silently resolved by
-    # file order. First occurrence in `matched`'s existing order is what a
-    # genuine twin collapses onto, keeping the belief *value* deterministic;
-    # `records.assessments` and the closure at step 9 still carry every record
-    # unfiltered.
-    #
-    # The collapse runs here, over the whole matched pool, and not over the
-    # directional records at step 7: `outcome` is the very parameter the guard
-    # cross-checks, so a pair disagreeing *across* the directional boundary —
-    # a `supported` record and an `inconclusive` twin — is precisely a
-    # contradiction, and a guard reading only the directional side would never
-    # see it. Admission is no filter for it either: heldness and verification
-    # state are supplied per call and move over time, and whether the corpus
-    # contradicts itself must not depend on which observations this caller
-    # happened to pass.
-    kept_by_identity: dict[str, AssessmentValue] = {}
-    distinct: list[AssessmentValue] = []
-    for a in matched:
-        identity = a.identity()
-        kept = kept_by_identity.get(identity)
-        if kept is None:
-            kept_by_identity[identity] = a
-            distinct.append(a)
-        elif kept.facet_digest() != a.facet_digest():
-            # Loud, and still an answer: `evaluate` is total over its three
-            # arms, exactly as the cross-corpus contract contradiction at
-            # step 2 is (`consulted-contracts-disagree`), which is no less
-            # severe.
-            return (
-                Refused(
-                    f"assessment-identity-contradicted: {identity!r} is claimed by disagreeing records "
-                    f"{kept!r} and {a!r}"
-                ),
-                NotReached(),
-            )
+    # 5–6. Admission and directional selection precede any overlap lookup.
+    directional, reached, early = _directional(matched, records, availability.observations, dependencies)
+    if early is not None:
+        return early, reached
 
-    eligible, unheld_only = admitted(
-        distinct,
-        runs=records.runs,
-        observations=availability.observations,
-        verifications=records.verifications,
-        dependencies=dependencies,
-    )
-    reached = Reached(frozenset(a.identity() for a in eligible))
-
-    # 6. Directional eligibility, and the absence precedence: a withheld directional input outranks plain absence of
-    # eligibility, which outranks an eligible set with nothing directional.
-    directional = [a for a in eligible if OUTCOME_SIGNS[a.outcome] != 0]
-    if not directional:
-        if unheld_only and any(OUTCOME_SIGNS[a.outcome] != 0 for a in unheld_only):
-            return NoBelief("unavailable-input-unheld"), reached
-        if not eligible:
-            return NoBelief("no-eligible-assessment"), reached
-        return NoBelief("no-directional-outcome"), reached
-
-    # 7. The dependency graph: directional vertices, an edge for every pair
-    # not certified independent — absence of an edge is a positive
-    # claim of independence, never the default. Step 5 already collapsed the
-    # pool onto its identities, so these records are distinct by identity and
-    # the graph carries no second vertex and no self-edge for a genuine twin.
-    graph_inputs = directional
+    # 7. First check evidence and attribution, then the expanded contract walk.
+    pairs, searched = _search(directional, context.snapshot, records, dependencies)
+    try:
+        overlap, retractions = (records.overlap, retractions) if resolve is None else resolve(searched)
+        rows = checked_overlap(overlap, searched, retractions)
+        if rows:
+            consulted = consult(overlap=overlap)
+    except ContractDisagreement as exc:
+        return Refused(f"consulted-contracts-disagree: {exc}"), reached
+    except errors.ContractMismatch as exc:
+        return Refused(str(exc)), reached
+    except MalformedRecord as exc:
+        if resolve is None:
+            raise
+        return Refused(f"malformed-input: {exc}"), reached
+    decision = decide(pairs, rows, standing=directional[0].standing)
     vertices = tuple(
         DirectionalInput(assessment=a.identity(), sign=OUTCOME_SIGNS[a.outcome], standing=a.standing)
-        for a in graph_inputs
+        for a in directional
     )
-    edges: list[tuple[str, str]] = []
-    for a, b in itertools.combinations(graph_inputs, 2):
-        certification = certify(
-            context.snapshot,
-            standing_roots(a, records.runs[a.run], dependencies),
-            standing_roots(b, records.runs[b.run], dependencies),
-        )
-        if certification.state != "independent":
-            edges.append((a.identity(), b.identity()))
 
     # 8. Aggregate, under the exact bound implementation.
-    problem = AggregationInput(vertices=vertices, edges=tuple(edges))
+    problem = AggregationInput(vertices=vertices, edges=decision.edges)
     value = implementation.aggregate(problem)
 
     # 9. The belief input closure, and the answer it accompanies.
@@ -581,9 +562,12 @@ def _evaluate_traced(
         consulted=consulted,
         binding=(binding.rule, binding.implementation),
         observed_facets=records.observed_facets,
+        overlap=overlap,
         acceptance_statement=None if context.acceptance is None else context.acceptance.statement,
     )
-    return Belief(value=value, belief_input_digest=closure.digest(), policy_binding=binding), reached
+    return Belief(
+        value=value, belief_input_digest=closure.digest(), policy_binding=binding, overlap=decision.pairs
+    ), reached
 
 
 def evaluate(

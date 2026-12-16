@@ -26,6 +26,7 @@ from beliefs.closure import RetractionEnumeration, build_closure
 from beliefs.errors import AddressMapConflict, RuleNonconformant
 from beliefs.identity import v1
 from beliefs.lineage import LineageSnapshot
+from beliefs.overlap import OverlapInputs
 from beliefs.world import derive, epoch, rules
 
 # --- building captures -------------------------------------------------------
@@ -351,6 +352,7 @@ def belief_digest(snapshot: derive.ProducerSnapshot) -> str:
         consulted=(),
         binding=(digest("1"), digest("2")),
         observed_facets=(),
+        overlap=OverlapInputs((), (), {}),
     ).digest()
 
 

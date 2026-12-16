@@ -25,8 +25,8 @@ def test_a_finding_class_outside_the_closed_set_is_refused(tmp_path, monkeypatch
 
 def test_answer_payload_distinguishes_beliefs_by_value_and_digest():
     binding = PolicyBinding(rule="science.belief.v1", implementation="impl-1")
-    one = answers.payload(Belief(1, "sha256:" + "a" * 64, binding))
-    other = answers.payload(Belief(99, "sha256:" + "b" * 64, binding))
+    one = answers.payload(Belief(1, "sha256:" + "a" * 64, binding, ()))
+    other = answers.payload(Belief(99, "sha256:" + "b" * 64, binding, ()))
     assert one != other and one["value"] == 1 and other["belief_input_digest"].endswith("b" * 64)
     assert answers.payload(NoBelief("no-eligible-assessment")) == {
         "kind": "NoBelief",
@@ -792,3 +792,16 @@ def test_reproduction_callers_forward_series_context(tmp_path, monkeypatch):
     monkeypatch.setattr(driver, "build_verification", verify)
     assert driver.main(series_evidence=supplied) == 0
     assert calls == ["execute", "replay", "verify"]
+
+
+def test_overlap_decisions_are_part_of_replay(tmp_path):
+    from overlap.records import captured
+
+    from beliefs.evaluation import evaluate_over
+
+    f = captured(tmp_path)
+    result = evaluate_over(f.view, f.proposition, **f.kwargs)
+    assert isinstance(result, Belief)
+    payload = answers.payload(result)
+    assert payload["overlap"][0]["witnesses"] == list(result.overlap[0].witnesses)
+    assert payload["overlap"][0]["state"] == "shared-source"

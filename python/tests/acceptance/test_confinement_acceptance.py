@@ -42,6 +42,7 @@ from beliefs.closure import RetractionEnumeration
 from beliefs.dataset import dataset_address
 from beliefs.identity import v1
 from beliefs.lineage import LineageSnapshot
+from beliefs.overlap import OverlapInputs
 from beliefs.policy import PolicyBinding
 from beliefs.recipe import CAPABILITIES, CONFINED_POLICY, MINIMAL_POLICY, NAMESPACES, RecipeInput
 from beliefs.record import AssessmentValue
@@ -217,6 +218,7 @@ def belief_over(minted: RunMinted, verification) -> Belief | NoBelief:
         assessments=(assessment,),
         runs={assessment.run: run_value},
         source_assertions=(),
+        overlap=OverlapInputs((), (), {}),
         verifications=(verification,) if verification is not None else (),
     )
     availability = Availability(

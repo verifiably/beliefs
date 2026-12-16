@@ -1873,6 +1873,51 @@ Model routes require the declared model procedure and each input digest held;
 calibrated models also require their calibration assessments eligible. A `supported` assessment counts `+1`, a `refuted` one `-1`, and an
 `inconclusive` one `0`.
 
+### Dataset comparisons and belief receipts
+
+A `dataset-overlap` assertion compares two exact dataset revisions at one
+unit. A shared measurement alone does not establish which participants
+overlap. Evidence applies to the whole datasets. No roster, publication or
+file digest supplies a comparison implicitly.
+
+A captured read asks the acceptance policy once per holder and assertion
+address. It first checks the ordinary closure's contract pins and the
+availability of the bound policy. After admission it searches across the
+datasets inspected on opposite sides of each directional assessment pair.
+An empirical ancestor can match. A model alone contributes no dataset
+pair. A calibrated model can match through its empirical calibration.
+An absent covered corpus gives `unavailable-corpus-absent`. A local run
+outside the corpus raises `InputOutsideCorpus` in `gather`.
+
+A broken route refuses each key needing a search. A malformed payload
+with a valid route refuses only matching keys. Selected comparisons,
+including withdrawn ones, require both exact declarations. The second
+contract walk adds all accepted assertion holders and all captured
+endpoint holders to the original set. A pure caller supplies
+`OverlapInputs(searched, rows, endpoint_holders)` explicitly, even on
+a miss. Inconsistent evidence raises `malformed-overlap-input` through
+`MalformedRecord`. Corpus evaluation reports a keyed `malformed-input`
+refusal. Late disagreements retain their contract refusal and admitted
+identities in `ClaimView.admissions`. No refusal carries a digest.
+
+Positive assertions add dependency edges. A conflict with disjoint
+evidence for the same unit and endpoints prevents certification.
+Neither disjoint evidence nor withdrawal cancels a lineage dependency.
+Only exact upheld retractions withdraw an assertion. Comparisons do
+not propagate from A–B and B–C to A–C. `Belief.overlap` explains every
+matched pair, including its original certification, effective state,
+witnesses, conflict flags and active or withdrawn rows.
+
+On a match, `science.belief-input.v2` adds an `overlap` member with rule
+`science.dataset-overlap.v1` and rows ordered by assertion id. Each row
+contains the id, facet, accepted holders, direct retraction ids and
+derived status. The retraction member covers counters and scoped history.
+A miss adds no member. Neither the search list nor endpoint holders enter
+these rows. Raw byte observations stay outside the projection, but
+empirical heldness can change the selected rows. Two independent supports
+give +2. Holding a third observation can select evidence joining the first
+and third supports, again giving +2 with a different digest.
+
 ## Encoding and parity
 
 `ts/` is a second implementation of `science.identity.v1`, `π_claim` and `I_claim`,

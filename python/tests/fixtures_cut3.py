@@ -21,6 +21,7 @@ from beliefs.dependencies import dependency_closure
 from beliefs.estimand import Control, MeasuredBinding, OutputSpec, RoleTermLevels, ValueReference, build_estimand
 from beliefs.lineage import LineageSnapshot
 from beliefs.measurement import Measure, Observable
+from beliefs.overlap import OverlapInputs
 from beliefs.procedure import Procedure
 from beliefs.profile import compile_profile, shipped_base_contract
 from beliefs.recipe import (
@@ -465,6 +466,7 @@ def closure_kwargs(assessments, runs):
         "consulted": (("science", "base-1"),),
         "binding": ("science.belief.v1", "impl-1"),
         "observed_facets": (),
+        "overlap": OverlapInputs((), (), {}),
     }
 
 

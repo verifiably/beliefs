@@ -12,6 +12,7 @@ from beliefs import stored
 from beliefs.belief import Belief, NotReached, Refused, evaluate
 from beliefs.evaluation import claim_view, evaluate_over, evaluate_over_traced, gather
 from beliefs.identity import v1
+from beliefs.overlap import OverlapInputs
 from beliefs.target import target_projection
 
 
@@ -126,7 +127,7 @@ def test_identity_contradiction_across_standing_precedes_run_reads(tmp_path, mon
                 **ordinary,
                 "proposition": fixture.proposition,
                 "key": key,
-                "records": Records({}, (first, twin), NoRunReads(), (), ()),
+                "records": Records({}, (first, twin), NoRunReads(), (), (), OverlapInputs((), (), {})),
             }
         )
         assert isinstance(answer, Refused) and answer.reason.startswith("assessment-identity-contradicted")

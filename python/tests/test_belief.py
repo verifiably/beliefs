@@ -47,6 +47,7 @@ from beliefs.errors import MalformedRecord
 from beliefs.estimand import RoleTermLevels, ValueReference
 from beliefs.evidence import DependencyEvidence
 from beliefs.lineage import LineageSnapshot
+from beliefs.overlap import OverlapInputs
 from beliefs.policy import BELIEF_V1, BELIEF_V1_FIXTURES, BELIEF_V1_RULE, PolicyBinding, PolicyImplementation
 from beliefs.profile import ProfileSpec, compile_profile
 from beliefs.projection import claim_identity
@@ -107,6 +108,8 @@ def _address(dataset: DatasetDeclaration) -> str:
 
 
 ADDRESS_A, ADDRESS_B = _address(DATASET_A), _address(DATASET_B)
+EMPTY = OverlapInputs((), (), {})
+AB_MISS = OverlapInputs(((min(ADDRESS_A, ADDRESS_B), max(ADDRESS_A, ADDRESS_B)),), (), {})
 
 
 def _held(*datasets: DatasetDeclaration) -> dict[str, tuple[ByteObservation, ...]]:
@@ -151,6 +154,7 @@ def _fifty_inconclusive_records() -> Records:
         assessments=assessments,
         runs=runs,
         source_assertions=(),
+        overlap=EMPTY,
         verifications=verifications,
     )
 
@@ -179,6 +183,7 @@ def scenario(**overrides: object) -> _Scenario:
         assessments=(a1, a2),
         runs=runs,
         source_assertions=(),
+        overlap=AB_MISS,
         verifications=verifications,
     )
     availability = Availability(
@@ -242,7 +247,7 @@ class TestTheBindingIsExact:
     def test_the_exact_binding_computes(self):
         result = evaluate(**scenario())
         assert isinstance(result, Belief)
-        assert result == Belief(2, result.belief_input_digest, scenario()["binding"])
+        assert result == Belief(2, result.belief_input_digest, scenario()["binding"], ())
 
 
 class TestFixtureFailureRefuses:
@@ -459,7 +464,7 @@ class TestUnholdingPrecedence:
     def test_partial_unholding_recomputes_from_the_survivors(self):
         kwargs = scenario()
         availability = replace(kwargs["availability"], observations=_held(DATASET_A))  # drop DATASET_B
-        result = evaluate(**scenario(availability=availability))
+        result = evaluate(**scenario(records=replace(kwargs["records"], overlap=EMPTY), availability=availability))
         assert isinstance(result, Belief)
         assert result.value == 1
 
@@ -469,7 +474,7 @@ class TestUnholdingPrecedence:
         records = replace(kwargs["records"], assessments=(a1, replace(a2, outcome="refuted")))
         balanced = evaluate(**scenario(records=records))
         availability = replace(kwargs["availability"], observations=_held(DATASET_A))  # unhold the refuter's input
-        raised = evaluate(**scenario(records=records, availability=availability))
+        raised = evaluate(**scenario(records=replace(records, overlap=EMPTY), availability=availability))
         assert isinstance(balanced, Belief) and balanced.value == 0
         assert isinstance(raised, Belief) and raised.value == 1
 
@@ -503,7 +508,7 @@ class TestFailingVerificationForcesADifferentAnswer:
         kwargs = scenario()
         _a1, a2 = kwargs["records"].assessments
         failing = Verification(ref="v-fail", assessment=a2.identity(), scope="clean-environment", verdict="failed")
-        records = replace(kwargs["records"], verifications=(*kwargs["records"].verifications, failing))
+        records = replace(kwargs["records"], overlap=EMPTY, verifications=(*kwargs["records"].verifications, failing))
         mutated = evaluate(**scenario(records=records))
         assert isinstance(baseline, Belief) and baseline.value == 2
         assert isinstance(mutated, Belief) and mutated.value == 1
@@ -514,7 +519,9 @@ class TestFailingVerificationForcesADifferentAnswer:
         a1, a2 = kwargs["records"].assessments
         failing = Verification(ref="v-fail", assessment=a2.identity(), scope="clean-environment", verdict="failed")
         sibling = Verification(ref="v-sibling", assessment=a1.identity(), scope="clean-environment", verdict="passed")
-        records = replace(kwargs["records"], verifications=(*kwargs["records"].verifications, failing, sibling))
+        records = replace(
+            kwargs["records"], overlap=EMPTY, verifications=(*kwargs["records"].verifications, failing, sibling)
+        )
         result = evaluate(**scenario(records=records))
         assert isinstance(result, Belief)
         assert result.value == 1  # a2 stays invalidated; a1's unrelated sibling verification changes nothing
@@ -525,7 +532,7 @@ class TestFailingVerificationForcesADifferentAnswer:
         kwargs = scenario()
         _a1, a2 = kwargs["records"].assessments
         failing = Verification(ref="v-fail", assessment=a2.identity(), scope="clean-environment", verdict="failed")
-        records = replace(kwargs["records"], verifications=(*kwargs["records"].verifications, failing))
+        records = replace(kwargs["records"], overlap=EMPTY, verifications=(*kwargs["records"].verifications, failing))
         invalidated = evaluate(**scenario(records=records))
         restored = evaluate(**scenario())  # the failure record simply never supplied again
         assert isinstance(invalidated, Belief) and invalidated.value != original.value
@@ -669,6 +676,7 @@ class TestTheEstimandWalk:
             assessments=(a1, a2),
             runs=runs,
             source_assertions=(),
+            overlap=AB_MISS,
             verifications=verifications,
         )
         availability = Availability(
@@ -793,6 +801,7 @@ def test_admission_is_not_reached_when_the_answer_precedes_the_gate():
         assessments=(*base["records"].assessments, twin),
         runs=base["records"].runs,
         source_assertions=(),
+        overlap=AB_MISS,
         verifications=base["records"].verifications,
     )
     answer, admission = evaluate_traced(**scenario(records=records))
@@ -812,7 +821,9 @@ def test_the_admitted_set_is_not_the_digest_keyed_set():
         implementations=kwargs["availability"].implementations,
         fixtures=kwargs["availability"].fixtures,
     )
-    _answer, admission = evaluate_traced(**scenario(availability=held_only_a))
+    _answer, admission = evaluate_traced(
+        **scenario(records=replace(kwargs["records"], overlap=EMPTY), availability=held_only_a)
+    )
     assert isinstance(admission, Reached) and admission.admitted == {a1.identity()}
     assert {a.identity() for a in kwargs["records"].assessments} == {
         a1.identity(),

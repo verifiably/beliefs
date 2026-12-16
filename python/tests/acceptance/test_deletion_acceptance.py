@@ -150,6 +150,7 @@ from beliefs.holdings.receipt import derive_holdings
 from beliefs.holdings.records import Absent, Found, StoreLocator
 from beliefs.holdings.reduce import holdings_rule_bundle
 from beliefs.lineage import Certification, LineageSnapshot, certify
+from beliefs.overlap import OverlapInputs
 from beliefs.policy import BELIEF_V1, BELIEF_V1_FIXTURES, BELIEF_V1_RULE, PolicyBinding
 from beliefs.projection import claim_identity, project_claim
 from beliefs.record import AssessmentValue, RunInput, RunValue
@@ -450,6 +451,7 @@ def _r5_records() -> Records:
         assessments=(assessment,),
         runs={"run-a": run},
         source_assertions=(),
+        overlap=OverlapInputs((), (), {}),
         verifications=(verification,),
     )
 
@@ -1030,13 +1032,23 @@ def test_containment_over_a_durable_corpus(durable_writer):
     read that never crosses `gather` is still invisible here."""
     fixture = _fixture(_adopted(durable_writer), PROPOSITION_REF)
 
+    from dataclasses import replace
+
+    from overlap.records import witness
+
+    durable_writer.add(stored.dataset_overlap_node(witness(), title="Shared measurement"))
+    fixture = replace(
+        fixture,
+        view=durable_writer.read_view,
+        context=replace(fixture.context, pins={**fixture.context.pins, durable_writer.corpus_id: pins_for(PROFILE)}),
+    )
     honest = gather(
         fixture.view,
         fixture.proposition,
         key=only_assessed_key(
             fixture.view, fixture.proposition, profile=(over_kwargs(fixture.gather_kwargs))["profile"]
         ),
-        observations={},
+        observations=fixture.availability.observations,
         **over_kwargs(fixture.gather_kwargs),
     )
     assert set(honest.read_trace) <= honest.declared_refs()
@@ -1046,6 +1058,7 @@ def test_containment_over_a_durable_corpus(durable_writer):
         "run",
         "verification",
         "dataset",
+        "dataset-overlap",
         "procedure",
     }
     answer = evaluate(
@@ -1074,7 +1087,7 @@ def test_containment_over_a_durable_corpus(durable_writer):
             key=only_assessed_key(
                 fixture.view, fixture.proposition, profile=(over_kwargs(fixture.gather_kwargs))["profile"]
             ),
-            observations={},
+            observations=fixture.availability.observations,
             **over_kwargs(fixture.gather_kwargs),
         )
 

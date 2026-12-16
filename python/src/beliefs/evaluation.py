@@ -1,8 +1,10 @@
 """The instrumented resolver — the only corpus-backed belief evaluation path.
 
-`gather` is **the** resolver: every value a belief evaluation obtains from a
-corpus comes through it, and it appends to `read_trace` at the moment each
-value is handed out. It filters at read time — matched assessments first,
+Direct gathering and evaluation share a capture and a resolver. Empirical
+heldness determines admission and hence which comparisons enter a receipt,
+although the byte observations themselves stay outside it. Index lookups
+hand out no values. The resolver traces each selected assertion and dataset
+in `read_trace`. It filters at read time — matched assessments first,
 then exactly what they reach — because `belief.Records` is an unfiltered
 pool by contract, and a resolver that read the pool would record reads the
 digest legitimately omits. `declared_refs` mirrors `build_closure`'s
@@ -29,6 +31,10 @@ declaration. Tracing one would record a read the digest cannot move for,
 which is the mirror of the failure `declared_refs`' exclusions prevent.
 `test_a_reads_input_declaration_crosses_gather_untraced` pins both halves:
 the untraced hand-out, and the digest that does not move with it.
+
+For example, two independent supports can give +2. Holding a third
+observation can select a comparison joining the first and third supports.
+The result is still +2, with a different receipt.
 """
 
 from __future__ import annotations
@@ -36,6 +42,7 @@ from __future__ import annotations
 import itertools
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
+from functools import partial
 from types import MappingProxyType
 from typing import TYPE_CHECKING, TypeAlias, cast, final
 
@@ -54,11 +61,20 @@ from beliefs.belief import (
     Records,
     Refused,
     SuppliedContext,
-    evaluate_traced,
+    _directional,
+    _evaluate_traced,
+    _search,
     standing_roots,
 )
 from beliefs.claim import Claim
-from beliefs.closure import RETRACTION_OVERTURNED, RETRACTION_UPHELD, Closure, RetractionEnumeration, build_closure
+from beliefs.closure import (
+    RETRACTION_OVERTURNED,
+    RETRACTION_UPHELD,
+    Closure,
+    RetractionEnumeration,
+    build_closure,
+    checked_overlap,
+)
 from beliefs.comparability import ComparabilitySnapshot
 from beliefs.consulted import CorpusPins, consulted_contracts
 from beliefs.corpus import ReadView, _absence_of, retraction_standing, run_value
@@ -142,6 +158,7 @@ READ_KINDS = (
     "run",
     "verification",
     "dataset",
+    "dataset-overlap",
     "retraction",
     "contract",
     "producer-snapshot",
@@ -171,6 +188,7 @@ class EvaluationInputs:
     consulted: tuple[tuple[str, str], ...]
     binding: tuple[str, str]
     observed_facets: tuple[FacetRead, ...]
+    overlap: OverlapInputs
     claim: Claim | None
     read_trace: tuple[ReadRef, ...]
     node_corpus: Mapping[str, tuple[str, ...]]
@@ -194,6 +212,7 @@ class EvaluationInputs:
             consulted=self.consulted,
             binding=self.binding,
             observed_facets=self.observed_facets,
+            overlap=self.overlap,
             acceptance_statement=None if self.acceptance is None else self.acceptance.statement,
         )
 
@@ -228,6 +247,9 @@ class EvaluationInputs:
             for entry in run.inputs:
                 if entry.role == stored.OBSERVES and (address := dataset_address(entry.dataset)) is not None:
                     refs.add(("dataset", address))
+        for row in self.overlap.rows:
+            refs.add(("dataset-overlap", row.id))
+            refs.update(("dataset", cast(str, row.facet[side])) for side in ("left", "right"))
         refs.update(("retraction", ref) for ref, _ in self.retractions.found)
         refs.update(("contract", identity) for _, identity in self.consulted)
         refs.add(("producer-snapshot", self.producer_snapshot_identity))
@@ -241,6 +263,7 @@ class EvaluationInputs:
             source_assertions=(),
             verifications=self.verifications,
             observed_facets=self.observed_facets,
+            overlap=self.overlap,
         )
 
 
@@ -293,6 +316,7 @@ def _absent_inputs(
     content is the absence, which `evaluate_over_traced` answers as
     `unavailable-corpus-absent`."""
     return EvaluationInputs(
+        overlap=OverlapInputs((), (), {}),
         proposition=proposition,
         key="",
         dependencies=DependencyEvidence(ClosureEligibility({}, ()), {}, {}, {}),
@@ -706,7 +730,7 @@ def gather(
     """Resolve exactly one key from a single captured claim discovery."""
     selection = _AcceptanceSelection(acceptance)
     discovery = _discover(view, proposition, context=context, binding=binding, profile=profile, selection=selection)
-    return _gather(
+    ordinary = _gather(
         discovery,
         proposition,
         key=key,
@@ -717,6 +741,37 @@ def gather(
         selection=selection,
         observations=observations,
     )
+    inputs = ordinary.inputs
+    if inputs.absent:
+        return inputs
+    records = inputs.records()
+    directional, _, early = _directional(inputs.assessments, records, observations, inputs.dependencies)
+    if early is not None:
+        return inputs
+    _, searched = _search(directional, inputs.snapshot, records, inputs.dependencies)
+    completed = ordinary.complete(discovery, searched)
+    rows = checked_overlap(completed.overlap, searched, completed.retractions)
+    if rows:
+        assert ordinary.consult is not None
+        return replace(completed, consulted=ordinary.consult(overlap=completed.overlap))
+    return completed
+
+
+@dataclass(frozen=True)
+class _Gathered:
+    """The ordinary closure and its exact scope before a key reaches admission."""
+
+    inputs: EvaluationInputs
+    scope: set[str]
+    consult: partial[tuple[tuple[str, str], ...]] | None
+
+    def complete(self, discovery: _Discovery, searched: tuple[tuple[str, str], ...]) -> EvaluationInputs:
+        overlap, history, trace = _resolve_overlap(discovery, searched, self.scope)
+        previous = {ref for ref, _ in self.inputs.retractions.found}
+        added = tuple(("retraction", ref) for ref, _ in history.found if ref not in previous)
+        return replace(
+            self.inputs, overlap=overlap, retractions=history, read_trace=self.inputs.read_trace + trace + added
+        )
 
 
 def _gather(
@@ -730,7 +785,7 @@ def _gather(
     binding: PolicyBinding,
     selection: _AcceptanceSelection,
     observations: Mapping[str, tuple[ByteObservation, ...]],
-) -> EvaluationInputs:
+) -> _Gathered:
     from beliefs.world.view import WorldReadView
 
     view = discovery.view
@@ -738,10 +793,14 @@ def _gather(
     enumeration = discovery.enumeration
     subtracted, retired = discovery.subtracted, discovery.retired
     if discovery.absent:
-        return replace(
-            _absent_inputs(proposition, context, enumeration, discovery.absent, (), binding, world),
-            key=key,
-            acceptance=selection.report,
+        return _Gathered(
+            replace(
+                _absent_inputs(proposition, context, enumeration, discovery.absent, (), binding, world),
+                key=key,
+                acceptance=selection.report,
+            ),
+            set(),
+            None,
         )
     counts = None if selection.policy is None else selection.counts
     matched = tuple(a for a in discovery.assessments if a.key() == key)
@@ -857,7 +916,8 @@ def _gather(
     visited.update(dependencies.closure.reads)
     verification_ids.update(reader.verification_ids)
     # --- the closure's enumeration: this proposition's inputs, transitively
-    scoped = _retractions_in_scope(discovery, visited | verification_ids | set(snapshot.bases))
+    scope = visited | verification_ids | set(snapshot.bases)
+    scoped = _retractions_in_scope(discovery, scope)
     trace.extend(("retraction", ref) for ref, _recorded in scoped.found)
     selection.finish()
 
@@ -881,7 +941,8 @@ def _gather(
     node_corpus = (
         {node: tuple(sorted(corpora)) for node, corpora in attribution.items()} if world else context.node_corpus
     )
-    consulted = consulted_contracts(
+    consult = partial(
+        consulted_contracts,
         claims={proposition: claim} if claim is not None else {},
         targets={a.identity(): (a.proposition, a.target) for a in matched},
         profile=profile,
@@ -892,24 +953,29 @@ def _gather(
         scope_comparisons=reader.scope.comparisons,
         scope_dependencies=dependencies,
     )
-    return EvaluationInputs(
-        proposition=proposition,
-        key=key,
-        dependencies=dependencies,
-        assessments=tuple(matched),
-        runs=runs,
-        verifications=tuple(verifications),
-        snapshot=snapshot,
-        producer_snapshot_identity=context.producer_snapshot_identity,
-        retractions=scoped,
-        consulted=consulted,
-        binding=(binding.rule, binding.implementation),
-        claim=claim,
-        read_trace=tuple(trace),
-        observed_facets=rows,
-        absent=tuple(sorted(set(absent))),
-        node_corpus=MappingProxyType(dict(node_corpus)),
-        acceptance=selection.report,
+    return _Gathered(
+        EvaluationInputs(
+            overlap=OverlapInputs((), (), {}),
+            proposition=proposition,
+            key=key,
+            dependencies=dependencies,
+            assessments=tuple(matched),
+            runs=runs,
+            verifications=tuple(verifications),
+            snapshot=snapshot,
+            producer_snapshot_identity=context.producer_snapshot_identity,
+            retractions=scoped,
+            consulted=consult(),
+            binding=(binding.rule, binding.implementation),
+            claim=claim,
+            read_trace=tuple(trace),
+            observed_facets=rows,
+            absent=tuple(sorted(set(absent))),
+            node_corpus=MappingProxyType(dict(node_corpus)),
+            acceptance=selection.report,
+        ),
+        scope,
+        consult,
     )
 
 
@@ -1351,9 +1417,13 @@ class ClaimView:
     beliefs: Mapping[str, Belief | NoBelief | Refused]
     pairs: tuple[PairVerdict, ...]
     claim_answer: NoBelief | Refused | None
+    admissions: Mapping[str, Admission]
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "beliefs", MappingProxyType(dict(self.beliefs)))
+        if self.admissions.keys() != self.beliefs.keys():
+            raise MalformedRecord("claim admissions must cover exactly the evaluated keys")
+        object.__setattr__(self, "admissions", MappingProxyType(dict(self.admissions)))
 
 
 _EvaluationTrace: TypeAlias = tuple[Belief | NoBelief | Refused, Admission, EvaluationInputs | None]
@@ -1365,6 +1435,41 @@ class _ClaimEvaluation:
     traces: Mapping[str, _EvaluationTrace]
     claim_trace: _EvaluationTrace | None
     acceptance: AcceptanceContext | None
+
+
+def _evaluate_key(
+    ordinary: _Gathered,
+    discovery: _Discovery,
+    context: SuppliedContext,
+    availability: Availability,
+    binding: PolicyBinding,
+    profile: ProfileSpec,
+) -> _EvaluationTrace:
+    inputs = ordinary.inputs
+    selected_context = replace(
+        context, node_corpus=inputs.node_corpus, snapshot=inputs.snapshot, acceptance=inputs.acceptance
+    )
+    completed = inputs
+
+    def resolve(searched: tuple[tuple[str, str], ...]) -> tuple[OverlapInputs, RetractionEnumeration]:
+        nonlocal completed
+        completed = ordinary.complete(discovery, searched)
+        return completed.overlap, completed.retractions
+
+    answer, admission = _evaluate_traced(
+        proposition=inputs.proposition,
+        key=inputs.key,
+        dependencies=inputs.dependencies,
+        records=inputs.records(),
+        availability=availability,
+        context=selected_context,
+        retractions=inputs.retractions,
+        binding=binding,
+        profile=profile,
+        resolve=resolve,
+    )
+    # Agreement can add holders but cannot change a consulted namespace identity.
+    return replace(answer, acceptance=inputs.acceptance), admission, completed if isinstance(answer, Belief) else inputs
 
 
 def _evaluate_claim(
@@ -1384,7 +1489,7 @@ def _evaluate_claim(
     def failure(answer: NoBelief | Refused) -> _ClaimEvaluation:
         answer = replace(answer, acceptance=selection.report)
         return _ClaimEvaluation(
-            ClaimView(proposition, snapshot_identity, {}, (), answer),
+            ClaimView(proposition, snapshot_identity, {}, (), answer, {}),
             {},
             (answer, NotReached(), None),
             selection.report,
@@ -1399,7 +1504,7 @@ def _evaluate_claim(
         traces: dict[str, _EvaluationTrace] = {}
         for key in keys or [""]:
             try:
-                inputs = _gather(
+                ordinary = _gather(
                     discovery,
                     proposition,
                     key=key,
@@ -1416,31 +1521,18 @@ def _evaluate_claim(
             except _InputRefused as exc:
                 traces[key] = Refused(str(exc), acceptance=selection.report), NotReached(), None
                 continue
+            inputs = ordinary.inputs
             if inputs.absent:
                 corpora = ", ".join(sorted({id for _, id in inputs.absent}))
                 return failure(
                     NoBelief("unavailable-corpus-absent", detail=f"inputs recorded in absent corpora: {corpora}")
                 )
-            selected_context = replace(
-                context, node_corpus=inputs.node_corpus, snapshot=inputs.snapshot, acceptance=inputs.acceptance
-            )
-            answer, admission = evaluate_traced(
-                proposition=proposition,
-                key=key,
-                dependencies=inputs.dependencies,
-                records=inputs.records(),
-                availability=availability,
-                context=selected_context,
-                retractions=inputs.retractions,
-                binding=binding,
-                profile=profile,
-            )
-            traces[key] = answer, admission, inputs
+            traces[key] = _evaluate_key(ordinary, discovery, context, availability, binding, profile)
         if not keys:
             answer, admission, inputs = traces[""]
             assert isinstance(answer, (NoBelief, Refused))
             return _ClaimEvaluation(
-                ClaimView(proposition, snapshot_identity, {}, (), answer),
+                ClaimView(proposition, snapshot_identity, {}, (), answer, {}),
                 {},
                 (answer, admission, inputs),
                 selection.report,
@@ -1502,7 +1594,14 @@ def _evaluate_claim(
                 conversion = combined = TargetUnknown(refusal, snapshot_identity)
             pairs.append(PairVerdict(left, right, conversion, combined, evidence))
         return _ClaimEvaluation(
-            ClaimView(proposition, snapshot_identity, {key: traces[key][0] for key in keys}, tuple(pairs), None),
+            ClaimView(
+                proposition,
+                snapshot_identity,
+                {key: traces[key][0] for key in keys},
+                tuple(pairs),
+                None,
+                {key: traces[key][1] for key in keys},
+            ),
             MappingProxyType(traces),
             None,
             selection.report,

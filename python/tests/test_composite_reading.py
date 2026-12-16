@@ -456,3 +456,50 @@ def test_multiple_assessed_keys_refuse_member_identification(corpus):
     assert isinstance(row.belief, Refused) and row.belief.reason == "multiple-assessed-propositions: use claim_view"
     assert row.identification == NotReached()
     assert row.projection()["identification"] == "not-reached"
+
+
+def test_late_overlap_refusal_preserves_composite_identification(corpus):
+    from fixtures_cut4 import raw_write, reopen
+    from overlap.records import witness
+    from test_evaluation import EMPIRICAL, _resources
+
+    w, address, _, _ = corpus
+    minted = w.add(stored.composite_node(_build(w, ["proposition:ab"]), title="g"))
+    first = next(
+        stored.assessment_value(n, profile=w.profile) for n in w.read_view.iter_stored() if n.kind == "assessment"
+    )
+    other = stored.dataset_node(title="Other", resources=_resources("b"), empirical_observation=EMPIRICAL)
+    run = stored.run_node("second", title="Second", spec="spec-2", observes=[other.id])
+    node = stored.assessment_node(
+        "second",
+        title="Second",
+        spec=run.facets["run"]["spec"],
+        run=run.id,
+        proposition="proposition:ab",
+        outcome="supported",
+        interpretation_rule=first.interpretation_rule,
+        target=first.target,
+    )
+    value = stored.assessment_value(node, profile=w.profile)
+    comparison = stored.dataset_overlap_node(witness(), title="Comparison")
+    comparison.relations.pop()
+    for record in (
+        other,
+        run,
+        node,
+        stored.verification_node(
+            "second",
+            title="Second",
+            assessment=value.identity(),
+            assessment_ref=node.id,
+            scope="clean-environment",
+            verdict="passed",
+        ),
+        comparison,
+    ):
+        raw_write(w.root, record)
+    kw = _inputs(w, address)
+    kw["availability"] = replace(kw["availability"], observations=_observations("a", "b"))
+    row = read_composite(reopen(w.root), minted.id, **kw).rows[0]
+    assert isinstance(row.belief, Refused) and row.belief.reason.startswith("malformed-input:")
+    assert row.identification == ("biology/randomized",)

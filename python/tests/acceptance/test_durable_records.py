@@ -34,6 +34,7 @@ from beliefs.closure import RetractionEnumeration, build_closure
 from beliefs.corpus import corpus_check, lineage_snapshot, run_value
 from beliefs.dataset import ByteObservation, dataset_address
 from beliefs.lineage import LineageSnapshot
+from beliefs.overlap import OverlapInputs
 from beliefs.replay import byte_tolerance_rule
 from beliefs.spec import freeze
 from beliefs.verify import build_verification
@@ -98,6 +99,7 @@ def belief_digest(view, proposition: str = PROPOSITION) -> str:
         consulted=(("science", "base-1"),),
         binding=("science.belief.v1", "impl-1"),
         observed_facets=(),
+        overlap=OverlapInputs((), (), {}),
     ).digest()
 
 
