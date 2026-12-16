@@ -299,7 +299,6 @@ def _require_input_version(value: object) -> str | None:
     return value
 
 
-_V1_RETRACTION_KEYS = frozenset({"target", "resolution"})
 _V2_RETRACTION_KEYS = frozenset({"target", "resolution", "arm"})
 
 

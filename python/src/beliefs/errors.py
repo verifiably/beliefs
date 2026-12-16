@@ -1006,10 +1006,6 @@ class ContrastRefused(EstimandError):
     levels, a continuous increment that is not a finite `Decimal > 0`."""
 
 
-class MeasureRefused(EstimandError):
-    """A scale outside the grammar's closed set."""
-
-
 class ReferenceRefused(EstimandError):
     """A reference that is not a finite `Decimal`, or `≤ 0` under `multiplicative`."""
 
@@ -1026,20 +1022,10 @@ class UncertaintyRefused(EstimandError):
     as a finding, never an assessment."""
 
 
-class EstimandSortMismatch(EstimandError):
-    """A referent whose sort the profile does not declare, or two levels of one
-    contrast of different sorts — a term with no position to occupy."""
-
-
 class EstimandNotAdmitted(EstimandError):
     """An estimand no estimand declaration of the claim's admitting set admits in
     full (R12), or one checked against a claim whose identity or operator it does
     not carry. Fields are never combined across declarations."""
-
-
-class EstimandFragmentRefused(EstimandError):
-    """Anything richer than the inhabited fragment:
-    refused with the fragment named, never flattened."""
 
 
 class TagCollision(ContractError):
@@ -1245,12 +1231,6 @@ class MixedShapes(RecordError):
     """
 
 
-class UnreferencedSuccessor(RecordError):
-    """Reserved for the revise path's internal guard; the boundary-facing
-    verdict is the ``SuccessorRefused`` value (it is an outcome over value
-    state, not an exception)."""
-
-
 class MalformedClosure(RecordError):
     """A closure that cannot be completed — a missing member, an unknown- or
     attested-valued component, a bare lockfile digest as environment identity,
@@ -1401,10 +1381,6 @@ class RecordAlreadyMinted(WriteRefused):
     Refused **before plan construction**, so ordinary add and create-shaped
     family members cannot accidentally select `ReplaceOp`. Display-only
     replacement is explicit through `revise`; no public family deletes."""
-
-
-class SupersedeTargetMissing(WriteRefused):
-    """The named predecessor does not resolve in this corpus."""
 
 
 class SupersedeIdentityUnchanged(WriteRefused):
