@@ -60,7 +60,7 @@ def test_the_resolver_refusal_vocabulary_is_closed_and_tips_are_canonical():
         CoordinationRefused("divergent-view", ("bad",))
 
 
-def test_the_world_inventory_is_exactly_the_twenty_one_banked_kinds():
+def test_the_world_inventory_is_exactly_the_banked_kinds():
     assert stored.WORLD_KINDS == (
         "proposition",
         "source-assertion",
@@ -69,6 +69,7 @@ def test_the_world_inventory_is_exactly_the_twenty_one_banked_kinds():
         "run",
         "verification",
         "dataset",
+        "dataset-overlap",
         "source",
         "holdings-observation",
         "retraction",

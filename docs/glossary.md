@@ -110,6 +110,10 @@ the beliefs documents use, each linking the document that specifies or explains 
   that pins its contracts. ([records](records.md#corpus))
 - <a id="dataset"></a>**Dataset** — A record that declares resources by digest. Its id
   is its content address. ([records](records.md#datasets-sources-and-holdings))
+- <a id="dataset-overlap"></a>**Dataset overlap** — An attributed comparison of
+  two whole dataset revisions at the file, measurement, sample or participant
+  level. An accepted match can link directional assessments for one key.
+  ([records](records.md#dataset-comparisons-and-belief-receipts))
 - <a id="dataset-production-run"></a>**Dataset-production run** — A run that makes a
   dataset. It records lineage and never yields an assessment.
   ([guide](guide.md#runs-and-reproducibility))

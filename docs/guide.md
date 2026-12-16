@@ -96,6 +96,21 @@ of one another, so two analyses of the same data count once; contrary independen
 assessments pull the count toward zero but never past it. "No evidence" is its own
 answer (`NoBelief`), never a zero. See [records.md](records.md#beliefs).
 
+### When two studies share measurements
+
+Two distinct datasets can contain some of the same observations. For
+example, the [array comparison fixture](../python/tests/fixtures/array-comparison.json)
+represents two whole series of 559 and 1,038 arrays. The measurement audit
+matched 541 arrays even though the series have no GSM identifiers in common.
+This comparison establishes neither sample identity nor a patient count.
+
+With separate complete roots and no recorded link, two admitted supports for
+one key give +2. An accepted shared-measurement assertion keeps both supports
+and links them, giving +1. Opposite outcomes still give 0. The effect can run
+the other way too. With one support and two refutations, linking just the
+refutations changes −1 to 0. Inspect [the receipt and explanation](records.md#dataset-comparisons-and-belief-receipts)
+to see which judgments affected a result.
+
 ## Runs and reproducibility
 
 Measurement records describe what was measured and how: a procedure's complete

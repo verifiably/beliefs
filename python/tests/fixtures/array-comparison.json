@@ -1,0 +1,21 @@
+{
+  "method": "identity-group-intersection/v1",
+  "span": "GSE24080 and GSE31161, both complete series",
+  "manifest_sha256": "fbba401af2a6335466bd986e1e748cb94719b2a5361bfbe0f0806ef4109e98e2",
+  "basis": "Intersect measurement identity groups from processed values matched after accounting for a log2 offset. Intersect GSM identifiers separately.",
+  "synthetic_datasets": {
+    "GSE24080": {
+      "address": "dataset:sha256:6c72a5fcba33ca22516525a84d25acf4cbe54cbf1e491a2b07519ea7c2f6a281",
+      "arrays": 559,
+      "unique": 18
+    },
+    "GSE31161": {
+      "address": "dataset:sha256:0b509b160c5183e57f6320cf0ab00404a1de7caa3aecc98d98fdce93f7725041",
+      "arrays": 1038,
+      "unique": 497
+    }
+  },
+  "shared_arrays": 541,
+  "shared_gsm_ids": 0,
+  "limit": "No sample or participant linkage inferred."
+}

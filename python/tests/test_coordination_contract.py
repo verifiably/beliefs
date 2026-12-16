@@ -1,8 +1,10 @@
 import copy
+from pathlib import Path
 
 import pytest
 from coordination_fixtures import COORDINATION_DOCUMENT, coordination_contract
 
+from beliefs.contract.base import load_base_contract
 from beliefs.contract.coordination import (
     CoordinationContract,
     load_coordination_contract,
@@ -184,6 +186,12 @@ HISTORICAL = {
 }
 """Content and compiled-profile identities computed at beliefs 6d993df, before v4."""
 
+COMPILED_V7 = {
+    1: "60b0794d25d6db5a38e0f92e8a730a3bd5d404553f3da3872d3e255a0b9f945d",
+    2: "61b830710ae768fd1a8d7faf2923e21a2ab0f7e488be1ae516ba8ab80c50fb5b",
+    3: "61b830710ae768fd1a8d7faf2923e21a2ab0f7e488be1ae516ba8ab80c50fb5b",
+}
+
 
 def _v4_document():
     from importlib import resources
@@ -213,7 +221,10 @@ def _v3_document():
 def test_historical_contract_and_profile_identities_are_unchanged(version):
     contract = shipped_coordination(version)
     profile = compile_profile(shipped_base_contract(), [], coordination=contract)
-    assert (contract.content_identity, profile.compiled_identity) == HISTORICAL[version]
+    predecessor = load_base_contract(Path(__file__).parent / "fixtures" / "science-v6.yaml")
+    historical = compile_profile(predecessor, [], coordination=contract)
+    assert (contract.content_identity, historical.compiled_identity) == HISTORICAL[version]
+    assert profile.compiled_identity == COMPILED_V7[version]
     assert contract.shared_view_kinds == ()
     assert profile.coordination_shared_view_kinds == frozenset()
     assert "shared_view_kinds" not in contract.schema_projection()
@@ -237,7 +248,7 @@ def test_v4_succeeds_v3_and_shares_exactly_the_four_view_kinds():
     assert v4.schema_projection()["shared_view_kinds"] == list(SHARED)
     profile = compile_profile(shipped_base_contract(), [], coordination=v4)
     assert profile.coordination_shared_view_kinds == frozenset(SHARED)
-    assert profile.compiled_identity != HISTORICAL[3][1]
+    assert profile.compiled_identity != COMPILED_V7[3]
 
 
 def test_v4_compiled_identity_is_its_projection_digest():

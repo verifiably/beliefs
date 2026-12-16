@@ -458,6 +458,16 @@ original v1 bytes in that archive; loading alone never changes a corpus pin.
   directions: an uninventoried caller and an inventoried function that no longer
   calls a primitive both fail, and the failure message names them.
 
+## Reproducing dataset comparisons
+
+Science base v7 changes the contract identity and compiled pins. Recreate
+disposable corpora under v7 and keep earlier readers with the corpora they
+can replay. Run `just test-one tests/overlap/test_worked_case.py` to check
+the aggregate fixture, admission, scoring, withdrawal and relocation. The
+test uses synthetic dataset addresses and verifies the report's exact bytes.
+It needs no external data or roster. Run the Science consumer checks with
+the same kernel revision, including inside isolated Python subprocesses.
+
 ## Reader changes that keep the base
 
 The `provider` source scheme (`aeacab8`) and an exposure event's UTC-day

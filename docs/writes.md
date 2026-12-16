@@ -245,6 +245,30 @@ combining edges or deleting a copy. Moving a comparison can change what
 a reader sees. To withdraw it, retract its exact node and semantic digest.
 A corrected judgment is a separate assertion.
 
+Build a comparison with `beliefs.dataset_overlap.dataset_overlap` and pass
+it to `stored.dataset_overlap_node`. The builder sorts the two addresses
+and adjusts the direction of inclusion. Stored facets must already be
+canonical. Include both declarations when publishing.
+
+| Unit | Basis | Evidence the issuer checks |
+|---|---|---|
+| File | `byte-identity` | Matching digests for the data files themselves |
+| Measurement | `measurement-match` | A versioned observation comparison with ambiguity checks |
+| Sample | `sample-map` | A release-specific map or common authoritative sample ids |
+| Participant | `participant-map` | A reviewed crosswalk with a documented identity basis |
+
+`shared` needs one match. `left-in-right` and `right-in-left` require complete
+coverage of the contained side and allow equality. `disjoint` requires
+coverage of both sides and a method that can exclude a match. Use
+`unknown` with basis `unresolved` for an unresolved comparison.
+
+Supply an evidence `locator`, exact `sha256`, supporting `span` and versioned
+`method`. The document must map the addresses to the examined releases and
+pin supporting manifests. Keep individual identifiers and crosswalks private.
+The kernel checks the reference without fetching the document. Readers
+accept all holders by default. Apply an acceptance policy to limit whose
+comparisons can affect a belief.
+
 Every world or prose write through `add`, `supersede`, `retract`,
 `attest_coreference`, `import_bundle`, acquisition, a `move`'s destination
 preflight or `relocation.consolidate` also checks each edge of the record

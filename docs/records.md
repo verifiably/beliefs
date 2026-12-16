@@ -1768,7 +1768,7 @@ an assessed-proposition `key`, explicit `DependencyEvidence` and an exact
 `PolicyBinding` (a rule identity and an implementation identity). They evaluate
 only that pair and return one of three answers:
 
-- `Belief(value, belief_input_digest, policy_binding)`, whose value is an
+- `Belief(value, belief_input_digest, policy_binding, overlap, acceptance=None)`, whose value is an
   integer; the shipped policy is `science.belief.v1`;
 - `NoBelief(reason)`, where the reason is one of `unavailable-policy-unheld`,
   `unavailable-fixtures-unheld`, `unavailable-input-unheld`,
@@ -1857,9 +1857,9 @@ empty evaluation, one key forwards its exact trace, and several keys refuse with
 `multiple-assessed-propositions: use claim_view` and admission `NotReached`.
 Composite member identification uses this same trace.
 
-`gather` requires a key and supplied observations. It reads only the selected
-assessments' runs and datasets, plus their frozen dependencies, including
-calibrations under other keys or claims. Attempted missing dependency references
+`gather` requires a key and supplied observations. It reads the selected
+assessments' runs and datasets, relevant dataset comparisons and frozen
+dependencies, including calibrations under other keys or claims. Attempted missing dependency references
 are declared. The `science.belief-input.v2` closure includes the key, sorted frozen
 dependencies, assessment facet digests, eligibility states, recursive calibration
 runs and verifications, and relevant retractions. Discovery refuses contradictory
@@ -1898,7 +1898,10 @@ endpoint holders to the original set. A pure caller supplies
 a miss. Inconsistent evidence raises `malformed-overlap-input` through
 `MalformedRecord`. Corpus evaluation reports a keyed `malformed-input`
 refusal. Late disagreements retain their contract refusal and admitted
-identities in `ClaimView.admissions`. No refusal carries a digest.
+identities in `ClaimView.admissions`. This map has exactly the evaluated keys.
+`NotReached` means admission never ran. `Reached` records the admitted ids,
+including inconclusive assessments. Only directional assessments contribute
+vertices. No refusal carries a digest.
 
 Positive assertions add dependency edges. A conflict with disjoint
 evidence for the same unit and endpoints prevents certification.
