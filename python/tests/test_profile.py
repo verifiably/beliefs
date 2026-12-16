@@ -75,9 +75,10 @@ def test_no_coordination_contract_preserves_the_compiled_identity(base_contract)
     and when assumptions-register moved to science.assumptions-register.v2,
     when estimand v3 and the explicit time-role coupling entered the projection,
     when estimand v4 established the event-series generation,
-    and when base v6 added the scope grammar and the scope-relation table."""
+    when base v6 added the scope grammar and the scope-relation table,
+    and when base v7 added dataset comparisons."""
     before = compile_profile(base_contract, [])
-    assert before.compiled_identity == "9820eb4c99f0d168e5c3b030c8bf1e423052813fcaa9af611c44f4dc571d31d1"
+    assert before.compiled_identity == "0e338c92524f53861f3f527fb22735292fa6d2e590d96cbd5afd5593ae059860"
     assert compile_profile(base_contract, [], coordination=None).compiled_identity == before.compiled_identity
     assert before.coordination_kinds == {}
 

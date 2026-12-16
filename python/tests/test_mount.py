@@ -146,12 +146,12 @@ def test_current_source_adoption_preserves_shipped_and_mm30_mounts(tmp_path):
         content_identity="5d3f0b25bc6173e9321de2f3d020ff0e110fa00b1eebf2d5c5a3b2666a734c2d"
     ).contract
     for name, domains, expected, available in (
-        ("general", [general], "079d647a1c35ec55807e253f81b35bf9d8b52bd7bdc679956e3f88047797b8fd", ()),
-        ("biology", [general, biological], "32c64533508623adfb4019f553bd4d91565ce676dbb6fa12dba4018bf5feee4e", ()),
+        ("general", [general], "276eedab4abf94ed9cfb17764135f4630aba6e75ee44ac0ea90ae68a28ba2971", ()),
+        ("biology", [general, biological], "de515e01b0db558b108208d01e47b5ecca9d8c8b968e40a3cec65dfe9c0c81ba", ()),
         (
             "mm30",
             [general, biological, mm30],
-            "080fd67b17a99384bf0e0ad5638aaa09b4902d71d885e9ec22ed5e9d47c2eb8b",
+            "69e0ec99b2ae3c13f66fedd50d9cbf566b23ef43cc2224f85ce74c7cbccc8b26",
             (mm30,),
         ),
     ):

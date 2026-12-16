@@ -7,7 +7,7 @@
   "domain_contracts": [
     "fixtures/contracts/testing.yaml"
   ],
-  "profile_compiled_identity": "c5f70f916ba50a935ca8cbcbc1883ca3e1752f9ee115e1db4c36306584fed438",
+  "profile_compiled_identity": "52001d58ba6f1d95924d9662b8beb9858aaa9e60c0c5baf07cfc0b931b9d31dc",
   "vector": [
     {
       "name": "affects-positive-causal",

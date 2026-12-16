@@ -99,7 +99,7 @@ describe("scope relation declarations", () => {
   });
 
   it("reads the base's closed scope grammar and refuses earlier generations", () => {
-    expect(base.version).toBe(6);
+    expect(base.version).toBe(7);
     expect(base.scopeGrammar).toEqual({ version: 1, relations: ["equal", "narrower"] });
     const withTag = baseText.replace("relations: [equal, narrower]", "relations: [equal, narrower, within]");
     expect(errorName(() => parseBaseContract(withTag, "wider"))).toBe("MalformedContract");

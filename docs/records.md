@@ -3,7 +3,7 @@
 Type: data model; document types 1. This document describes the records a beliefs
 corpus holds: their fields, how each is identified, the invariants the write boundary
 and the readers enforce, and what decoding rejects. The code accepts one identity
-encoding, `science.identity.v1`. The shipped base contract is version 6, with
+encoding, `science.identity.v1`. The shipped base contract is version 7, with
 claim grammar 2, estimand grammar 4, and measurement, composite and scope grammar 1. The other
 reference documents are [contracts.md](contracts.md), which covers the contracts
 that declare kinds, facets and vocabulary, and [writes.md](writes.md), which covers
@@ -36,7 +36,7 @@ to an equal node, and one that does not is refused.
 
 ## Record kinds
 
-The Science base contract (`contracts/science/CONTRACT.yaml`) declares twenty-one
+The Science base contract (`contracts/science/CONTRACT.yaml`) declares twenty-two
 world kinds and three prose kinds. A world kind is either governed, meaning the
 contract names an identity domain for it, or ungoverned (only
 `instrument-certification`). A kind's required facet is present on every record of
@@ -53,6 +53,7 @@ measurement kinds each require their own covered facet.
 | `run` | `run` (optional `run-closure`) | `add`, run routes |
 | `verification` | `verification` | `add` |
 | `dataset` | `dataset` (optional `empirical-observation`, `lineage-basis`) | `add`, `revise`, acquisition |
+| `dataset-overlap` | `dataset-overlap` | `add`, display-only `revise` |
 | `source` | `source` (optional `identifier-correction`) | `add`, `correct_identifier` |
 | `holdings-observation` | `holdings-observation` | holdings acts only |
 | `retraction` | `retraction` | `retract` only |
@@ -73,7 +74,7 @@ resolved or called: the code checks each facet where it is used. At the write
 boundary, `add` checks that a record's kind and facets are in the compiled profile,
 checks every schema-shaped facet (`empirical-observation` and domain facets)
 against its fields, and decodes the `display`, `source-assertion`, `analysis-spec`,
-`verification`, `dataset`, `source`, `composite`, `run-closure`, `exposure-event`,
+`verification`, `dataset`, `dataset-overlap`, `source`, `composite`, `run-closure`, `exposure-event`,
 `reservation-assignment`, `assumptions-register`, `procedure`, `referent-mapping`,
 `proxy-model` and `classification-rule` facets. `retract` and
 `attest_coreference` decode their own records, and import decodes act reports. A
@@ -145,6 +146,7 @@ each predicate's signature:
 
 | Predicate | From | To |
 |---|---|---|
+| `compares-dataset` | dataset-overlap | dataset |
 | `assesses` | assessment | proposition |
 | `observes`, `reads`, `transforms`, `produces` | run | dataset |
 | `produced_by` | assessment | run |
@@ -155,7 +157,7 @@ each predicate's signature:
 | `composes` | composite | proposition |
 | `grounded-in` | retraction | retraction, verification, source |
 | `supersedes` | proposition, composite, reservation-assignment | a record of the same kind |
-| `retracts` | retraction | assessment, retraction, verification, procedure, referent-mapping, proxy-model, classification-rule, assumptions-register |
+| `retracts` | retraction | assessment, retraction, verification, procedure, referent-mapping, proxy-model, classification-rule, assumptions-register, dataset-overlap |
 | `succeeded-by` | retraction | retraction |
 | `anchored_in` | source-assertion | source |
 | `exposes` | exposure-event | dataset, source |
@@ -176,13 +178,15 @@ current assessment's edges to match the exact `assesses` and `produced_by` pair
 its facet names (`SignatureRefused`, `assessment-edge-mismatch`), and
 additionally enforces these resolving-target and family checks:
 
+- a dataset comparison owns two `compares-dataset` edges matching the facet
+  exactly. Each target must resolve directly to its pinned dataset declaration.
 - an `assesses` target must resolve in the corpus and be a proposition;
 - a `supersedes` edge to a record of another kind is refused;
 - each `composes` target must be a proposition, with one edge per member;
 - a `verifies` target must be an assessment (when the verification carries a
   report and an assessment);
 - a `retracts` node target must be an assessment, retraction, verification, procedure,
-  referent mapping, proxy model, classification rule or assumptions register (only
+  referent mapping, proxy model, classification rule, assumptions register or dataset comparison (only
   the `node` arm emits a `retracts` edge; `route` and `snapshot` arms carry their
   targets in the facet, and no arm emits `succeeded-by`);
 - a source assertion carries one `anchored_in` edge from itself to its `source`,

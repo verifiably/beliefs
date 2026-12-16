@@ -15,7 +15,7 @@ def parse(document):
 
 
 class TestTheShippedDeclarations:
-    def test_the_twenty_one_world_kinds_and_three_prose_kinds_are_declared(self, base_contract):
+    def test_the_twenty_two_world_kinds_and_three_prose_kinds_are_declared(self, base_contract):
         assert {n for n, k in base_contract.kinds.items() if k.role == "prose"} == {
             "interpretation",
             "discussion",
@@ -29,6 +29,7 @@ class TestTheShippedDeclarations:
             "run",
             "verification",
             "dataset",
+            "dataset-overlap",
             "source",
             "holdings-observation",
             "retraction",
@@ -104,6 +105,7 @@ class TestTheShippedDeclarations:
         lifecycle = {name for name, decl in base_contract.relations.items() if decl.group == "lifecycle"}
         assert world == {
             "assesses",
+            "compares-dataset",
             "observes",
             "reads",
             "transforms",
@@ -135,6 +137,7 @@ class TestTheShippedDeclarations:
             "proxy-model",
             "classification-rule",
             "assumptions-register",
+            "dataset-overlap",
         )
 
     def test_empirical_observation_is_the_one_schema_shaped_facet(self, base_contract):

@@ -252,8 +252,9 @@ ELIGIBLE_RETRACTION_TARGET_KINDS = (
     "proxy-model",
     "classification-rule",
     "assumptions-register",
+    "dataset-overlap",
 )
-APPEND_ONLY_KINDS: tuple[str, ...] = ("exposure-event", "reservation-assignment")
+APPEND_ONLY_KINDS: tuple[str, ...] = ("exposure-event", "reservation-assignment", "dataset-overlap")
 """The world kinds minted once and never mutated in place: `delete` refuses them
 (`_refuse_excluded_kind`) and `revise` admits prose changes only. Unlike
 `EXCLUDED_MUTATION_KINDS` this does not bar `move` or `consolidate`."""
@@ -2306,6 +2307,7 @@ ELIGIBILITY_CODES = frozenset({"eligibility-unmet", "eligibility-unresolved", "s
 
 _WHOLE_READERS: Mapping[str, tuple[str, Callable[[Node], object]]] = MappingProxyType(
     {
+        "dataset-overlap": ("dataset-overlap", stored.dataset_overlap_value),
         "source-assertion": (stored.SOURCE_ASSERTION_FACET, stored.source_assertion_value),
         "exposure-event": (stored.EXPOSURE_EVENT_FACET, stored.exposure_event_value),
         "reservation-assignment": (stored.RESERVATION_ASSIGNMENT_FACET, stored.reservation_assignment_value),
@@ -4402,7 +4404,7 @@ class CorpusWriter:
             self._refuse_family_kinds(node)
             if current.kind != node.kind or node.kind not in PROSE_REVISABLE_KINDS:
                 raise ReviseKindImmutable(
-                    "revise operates on propositions, datasets, exposure events and reservation assignments only"
+                    f"{node.id}: revise accepts only datasets and the prose of {PROSE_REVISABLE_KINDS}"
                 )
             self._refuse_invalid(node)
             if not all(isinstance(relation, Relation) for relation in node.relations):
@@ -4424,6 +4426,8 @@ class CorpusWriter:
                 fields["facets"].pop(stored.DISPLAY_FACET, None)
             if candidate_fields != current_fields:
                 raise ReviseOutsideAllowlist(f"{node.id}: revision changes a field outside display prose")
+            if node.kind == "dataset-overlap":
+                self._refuse_facets(node, provenance=True)
             self._refuse_rendering(node)
             return self._corpus.add(node)
 
@@ -5155,7 +5159,9 @@ class CorpusWriter:
             if facet is not None:
                 validate_payload(facet, payload, where=node.id)
         # Decode at the boundary; `MalformedRecord` propagates, as `_refuse_verification` lets its decode's.
-        if node.kind == "exposure-event":
+        if node.kind == "dataset-overlap":
+            stored.dataset_overlap_value(node)
+        elif node.kind == "exposure-event":
             stored.exposure_event_value(node)
         elif node.kind == "reservation-assignment":
             stored.reservation_assignment_value(node)
@@ -5202,7 +5208,15 @@ class CorpusWriter:
                 reason = validity_refusal(judged, node, self._profile, reports=local)
                 if reason is not None:
                     raise FacetPayloadRefused(f"{node.id}: {reason}")
-            if node.kind == "exposure-event":
+            if node.kind == "dataset-overlap":
+                comparison = stored.dataset_overlap_value(node)
+                if not provenance and comparison.recorded_by != self._authority.actor:
+                    raise ActorMismatch(f"{node.id}: comparison recorder differs from the bound actor")
+                for address in (comparison.left, comparison.right):
+                    if not judged.holds(address):
+                        raise MalformedRecord(f"{node.id}: missing comparison endpoint {address}")
+                    stored.check_overlap_endpoint(address, judged.get(address))
+            elif node.kind == "exposure-event":
                 self._refuse_exposure_event(node, view=reading, provenance=provenance)
             elif node.kind == "reservation-assignment":
                 self._refuse_reservation_assignment(node, view=reading, provenance=provenance)

@@ -63,6 +63,7 @@ from beliefs import source as source_basis_projection
 from beliefs.assessment_payload import CurvePoint, Uncertainty, payload_from_projection
 from beliefs.classification_rule import ClassificationRule, rule_identity, rule_projection
 from beliefs.dataset import DatasetDeclaration, dataset_address, declaration_from_facet
+from beliefs.dataset_overlap import DatasetOverlap, dataset_overlap_from_facet
 from beliefs.dependencies import FrozenAssessmentDependency, HeldRecords
 from beliefs.errors import (
     BasisMissing,
@@ -166,6 +167,7 @@ __all__ = [
     "assessment_reference",
     "assessment_value",
     "assumptions_register_node",
+    "check_overlap_endpoint",
     "classification_rule_node",
     "composite_node",
     "composite_value",
@@ -173,6 +175,8 @@ __all__ = [
     "coreference_attestation_value",
     "dataset_address_of",
     "dataset_declaration",
+    "dataset_overlap_node",
+    "dataset_overlap_value",
     "display_facet_malformed",
     "display_statement",
     "exposure_event_node",
@@ -1281,6 +1285,42 @@ def source_node(*, title: str, identifiers: Mapping[str, object]) -> Node:
             "and no title-and-year fallback exists"
         )
     return _node("source", address.partition(":")[2], title, {SOURCE_FACET: {"identifiers": canonical}}, ())
+
+
+def dataset_overlap_node(value: DatasetOverlap, *, title: str, body: str = "") -> Node:
+    """Mint the two comparison edges in canonical facet order."""
+    if type(value) is not DatasetOverlap:
+        raise MalformedRecord("dataset_overlap_node requires a DatasetOverlap")
+    edges = [Relation(source=value.id, predicate="compares-dataset", target=ref) for ref in (value.left, value.right)]
+    return _node("dataset-overlap", value.identity(), title, {"dataset-overlap": value.facet()}, edges, body=body)
+
+
+def dataset_overlap_value(node: Node) -> DatasetOverlap:
+    """Read a complete comparison without resolving either dataset."""
+    facet = _facet(node, "dataset-overlap")
+    if node.kind != "dataset-overlap" or facet is None or display_facet_malformed(node):
+        raise MalformedRecord(f"{node.id}: malformed dataset-overlap record")
+    try:
+        value = dataset_overlap_from_facet(facet)
+    except MalformedRecord as caught:
+        raise MalformedRecord(f"{node.id}: {caught}") from caught
+    if value.id != node.id:
+        raise MalformedRecord(f"{node.id}: expected dataset-overlap address {value.id}")
+    if node.facets.get(SEMANTIC_IDENTITY_FACET) != {"digest": recompute_semantic_hash(node)}:
+        raise MalformedRecord(f"{node.id}: invalid dataset-overlap stamp")
+    if (
+        len(node.relations) != 2
+        or any(edge.source != node.id or edge.predicate != "compares-dataset" for edge in node.relations)
+        or {edge.target for edge in node.relations} != {value.left, value.right}
+    ):
+        raise MalformedRecord(f"{node.id}: compares-dataset edges disagree with the comparison")
+    return value
+
+
+def check_overlap_endpoint(address: str, node: Node) -> None:
+    """Require the exact dataset revision, including its pinned declaration."""
+    if node.kind != "dataset" or node.id != address or dataset_address_of(node) != address:
+        raise MalformedRecord(f"{address}: invalid comparison endpoint {node.id}")
 
 
 def dataset_node(

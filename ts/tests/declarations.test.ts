@@ -25,11 +25,19 @@ describe("document load refuses duplicate keys", () => {
 
 describe("the base contract's declarations", () => {
   const base = parseBaseContract(SHIPPED, "contracts/science/CONTRACT.yaml");
-  it("declares twenty-one world kinds and three prose kinds", () => {
-    expect(Object.values(base.kinds).filter((kind) => kind.role === "world")).toHaveLength(21);
+  it("declares twenty-two world kinds and three prose kinds", () => {
+    expect(Object.values(base.kinds).filter((kind) => kind.role === "world")).toHaveLength(22);
     expect(Object.values(base.kinds).filter((kind) => kind.role === "prose")).toHaveLength(3);
     expect(base.kinds["instrument-certification"].domain).toBeNull();
     expect(base.kinds["coreference-attestation"].domain).toBe("science.coreference-attestation.v1");
+  });
+  it("binds overlap comparisons to whole datasets", () => {
+    expect(base.kinds["dataset-overlap"].domain).toBe("science.dataset-overlap.v1");
+    expect(base.relations["compares-dataset"]).toMatchObject({
+      group: "world",
+      sources: ["dataset-overlap"],
+      targets: ["dataset"],
+    });
   });
   it("declares the composite grammar and the same-kind rule on supersedes", () => {
     expect(base.compositeGrammar).toEqual({ version: 1, shapes: ["dag"] });
@@ -99,6 +107,7 @@ describe("the base contract's declarations", () => {
       "proxy-model",
       "classification-rule",
       "assumptions-register",
+      "dataset-overlap",
     ]);
   });
   it("matches Python's semantic-domain, description, and null-facet refusals", () => {
@@ -184,7 +193,7 @@ describe("the base contract's declarations", () => {
   });
   it("declares the v2 claim grammar's closed sets", () => {
     const grammar = base.claimGrammar;
-    expect(base.version).toBe(6);
+    expect(base.version).toBe(7);
     expect(grammar.version).toBe(2);
     expect(grammar.forms).toEqual(["polar", "null"]);
     expect(grammar.roleCategories).toEqual(["set", "temporal", "class", "pattern"]);

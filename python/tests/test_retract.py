@@ -327,6 +327,7 @@ def test_retraction_target_kind_tuple_is_exact():
         "proxy-model",
         "classification-rule",
         "assumptions-register",
+        "dataset-overlap",
     )
 
 

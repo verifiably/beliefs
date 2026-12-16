@@ -96,7 +96,7 @@ def test_scope_relation_schema_and_identity(base_contract):
     assert endpoint_contract(base_contract).scope_relations == {}
 
     # The base owns the closed relation vocabulary, and the profile projects it.
-    assert base_contract.version == 6
+    assert base_contract.version == 7
     assert base_contract.scope_grammar.version == 1
     assert base_contract.scope_grammar.relations == ("equal", "narrower")
     bare = compile_profile(base_contract, [endpoint_contract(base_contract)])

@@ -94,7 +94,7 @@ def test_source_adoption_preserves_the_phf19_genesis_and_current_pin():
     assert len(selected.register.entries) == 6
     peers = [shipped_domain_contract(ns) for ns in ("general", "biology")]
     original = compile_profile(vocabulary.base(), [*peers, selected.contract])
-    assert original.compiled_identity == "080fd67b17a99384bf0e0ad5638aaa09b4902d71d885e9ec22ed5e9d47c2eb8b"
+    assert original.compiled_identity == "69e0ec99b2ae3c13f66fedd50d9cbf566b23ef43cc2224f85ce74c7cbccc8b26"
 
     current = vocabulary.revision()
     assert current.contract.content_identity == head["contract_identity"]

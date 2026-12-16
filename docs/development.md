@@ -463,8 +463,8 @@ original v1 bytes in that archive; loading alone never changes a corpus pin.
 The `provider` source scheme (`aeacab8`) and an exposure event's UTC-day
 `observed_at` (`e80fea3`) are additive changes to two Python readers,
 `stored.external_identifiers` and `stored.exposure_event_value`. The base contract
-document and its digest domains are unchanged, so base v6 and every compiled pin
-stay where they were and every existing address keeps its value
+document and its digest domains were unchanged by those edits, so base v6 and every compiled pin
+stayed where they were and every existing address kept its value
 (`test_source_address.py` and `test_reservation.py` pin vectors computed before the
 change). The cost is that a pin cannot tell a reader that admits the new values from
 one that does not. The release unit is therefore this reader together with the science
@@ -481,8 +481,8 @@ reader and its corpus to reproduce old reads.
 
 ### Relation endpoint enforcement
 
-The write boundary and corpus audit enforce relation endpoint signatures from
-the existing base v6 contract. All compiled pins stay the same. Older route
+The write boundary and corpus audit began enforcing relation endpoint signatures
+under base v6. Enforcement itself left all compiled pins unchanged. Older route
 retractions carry a `retracts` edge to the dataset, and older node retractions
 with a successor carry a `succeeded-by` edge. The new reader flags those shapes
 and standing can fail. Every import into a corpus that holds one is also
@@ -534,7 +534,7 @@ the base the runtime ships, so existing corpora must be recreated under the new 
 5. Update [records.md](records.md#record-kinds), write-door documentation and the
    glossary with the behavior the code now admits. For the four measurement kinds,
    these steps cover the builders, readers, profile checks, staging guard and the
-   eight eligible retraction targets; they add no write primitive or caller.
+   nine eligible retraction targets; they add no write primitive or caller.
 
 View and coordination kinds come from the coordination contract instead: add a
 successor version under `python/src/beliefs/contracts/coordination/v<n>/`

@@ -10,7 +10,7 @@
 # change, because the identities *are* the bytes.
 
 contract: science
-version: 6
+version: 7
 
 # Candidate time-role coupling; external vocabulary admission is separate.
 time_roles:
@@ -139,6 +139,11 @@ kinds:
       empirical-observation: { required: false, covered: true }
       lineage-basis: { required: false, covered: true }
       display: { required: false, covered: false }
+  dataset-overlap:
+    domain: science.dataset-overlap.v1
+    facets:
+      dataset-overlap: { required: true, covered: true }
+      display: { required: false, covered: false }
   source:
     domain: science.source.v1
     facets:
@@ -179,6 +184,7 @@ kinds:
 
 relations:
   assesses: { group: world, sources: [assessment], targets: [proposition] }
+  compares-dataset: { group: world, sources: [dataset-overlap], targets: [dataset] }
   observes: { group: world, sources: [run], targets: [dataset] }
   reads: { group: world, sources: [run], targets: [dataset] }
   transforms: { group: world, sources: [run], targets: [dataset] }
@@ -199,7 +205,7 @@ relations:
   reports: { group: world, sources: [reservation-assignment], targets: [run] }
   applies: { group: world, sources: [reservation-assignment], targets: [reservation-assignment] }
   supersedes: { group: lifecycle, sources: [proposition, composite, reservation-assignment], targets: [proposition, composite, reservation-assignment], same_kind: true }
-  retracts: { group: lifecycle, sources: [retraction], targets: [assessment, retraction, verification, procedure, referent-mapping, proxy-model, classification-rule, assumptions-register] }
+  retracts: { group: lifecycle, sources: [retraction], targets: [assessment, retraction, verification, procedure, referent-mapping, proxy-model, classification-rule, assumptions-register, dataset-overlap] }
   succeeded-by: { group: lifecycle, sources: [retraction], targets: [retraction] }
   anchored_in: { group: lifecycle, sources: [source-assertion], targets: [source] }
 
@@ -210,8 +216,9 @@ facets:
   assessment: { shape: reader, reader: stored.assessment_value }
   analysis-spec: { shape: reader, reader: stored.analysis_spec_value }
   run: { shape: reader, reader: stored.run_spec }
-  run-closure: { shape: reader, reader: runrecord.projection_of }
+  run-closure: { shape: reader, reader: runrecord.decode_run_closure }
   verification: { shape: reader, reader: verify.decode_verification }
+  dataset-overlap: { shape: reader, reader: stored.dataset_overlap_value }
   dataset: { shape: reader, reader: stored.dataset_declaration }
   lineage-basis: { shape: reader, reader: stored.lineage_basis }
   source: { shape: reader, reader: stored.external_identifiers }
@@ -230,7 +237,7 @@ facets:
   classification-rule: { shape: reader, reader: classification_rule.rule_from_stored }
   empirical-observation:
     shape: schema
-    description: The declared acquisition boundary (design §6). `locator` names the most upstream form outside the held boundary; `attested_by` is bound to the writer's actor at mint; `retrieval` is the boundary-minted acquisition report when one exists.
+    description: The declared acquisition boundary. `locator` names the most upstream form outside the held boundary; `attested_by` is bound to the writer's actor at mint; `retrieval` is the boundary-minted acquisition report when one exists.
     fields:
       locator: { type: locator, required: true, schemes: [accession, url, instrument] }
       attested_by: { type: actor, required: true }

@@ -12,8 +12,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 CANONICAL = REPO_ROOT / "contracts" / "science" / "CONTRACT.yaml"
 PACKAGED = REPO_ROOT / "python" / "src" / "beliefs" / "contracts" / "science" / "CONTRACT.yaml"
 
-KNOWN_DANGLING = {"runrecord.projection_of"}  # beliefs-af903c
-
 
 def _resolves(dotted: str) -> bool:
     """Import the longest importable module prefix and walk remaining dotted attributes without calling them."""
@@ -50,7 +48,8 @@ def test_every_reader_label_names_an_attribute(path: Path) -> None:
     unresolved = {label for label in readers if not _resolves("beliefs." + label)}
     resolved = readers - unresolved
     assert {"stored.source_assertion_value", "corpus.CorpusWriter._validated_retraction"} <= resolved
-    assert unresolved == KNOWN_DANGLING
+    assert not unresolved
+    assert {"stored.dataset_overlap_value", "runrecord.decode_run_closure"} <= resolved
 
 
 def test_resolver_rejects_missing_module_and_missing_attribute() -> None:

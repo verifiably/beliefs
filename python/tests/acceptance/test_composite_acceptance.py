@@ -271,8 +271,8 @@ def test_grammar_kind_and_relations(corpora):
     assert kind.facets["composite"].required and kind.facets["composite"].covered
     assert not kind.facets["display"].covered
     # The base includes the four measurement kinds and assumptions register.
-    assert len([k for k in base.kinds.values() if k.role == "world"]) == 21
-    assert {"procedure", "classification-rule", "assumptions-register"} <= set(base.kinds)
+    assert len([k for k in base.kinds.values() if k.role == "world"]) == 22
+    assert {"procedure", "classification-rule", "assumptions-register", "dataset-overlap"} <= set(base.kinds)
     composes = base.relations["composes"]
     assert (composes.group, composes.sources, composes.targets, composes.same_kind) == (
         "world",

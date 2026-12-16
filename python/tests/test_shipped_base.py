@@ -29,7 +29,7 @@ def test_stored_tables_are_views_over_the_shipped_base():
     )
 
 
-def test_membership_is_exactly_what_it_was_before_this_slice():
+def test_v7_membership():
     assert stored.WORLD_KINDS == (
         "proposition",
         "source-assertion",
@@ -38,6 +38,7 @@ def test_membership_is_exactly_what_it_was_before_this_slice():
         "run",
         "verification",
         "dataset",
+        "dataset-overlap",
         "source",
         "holdings-observation",
         "retraction",
@@ -56,6 +57,7 @@ def test_membership_is_exactly_what_it_was_before_this_slice():
     assert stored.PROSE_KINDS == ("interpretation", "discussion", "story")
     assert stored.WORLD_RELATIONS == (
         "assesses",
+        "compares-dataset",
         "observes",
         "reads",
         "transforms",
@@ -135,6 +137,14 @@ def test_previous_base_generation_refused_by_name():
 
 
 def test_base_cutover_refuses_v5_corpus(tmp_path):
+    _refuse_predecessor(tmp_path, 5, "08f0b96b11a9bb54eb20a52fb90a8cc647cedfc78375a64f2c0039ea4b9df52b")
+
+
+def test_base_cutover_refuses_v6_corpus(tmp_path):
+    _refuse_predecessor(tmp_path, 6, "5423b2ed43eb2abaae7a15c6cfb84c9d15af3380e041bc8a00f780d3f270a945")
+
+
+def _refuse_predecessor(tmp_path, version, expected):
     from pathlib import Path
 
     import pytest
@@ -146,11 +156,13 @@ def test_base_cutover_refuses_v5_corpus(tmp_path):
     from beliefs.mount import compile_mount_profile
     from beliefs.profile import shipped_domain_contract
 
-    document = parse_document((Path(__file__).parent / "fixtures/science-v5.yaml").read_text(), source="<original v5>")
+    document = parse_document(
+        (Path(__file__).parent / f"fixtures/science-v{version}.yaml").read_text(), source="<original>"
+    )
     old_identity = v1.digest("science.contract.v1", document)
-    assert old_identity == "08f0b96b11a9bb54eb20a52fb90a8cc647cedfc78375a64f2c0039ea4b9df52b"
+    assert old_identity == expected
     assert shipped_base_contract().content_identity != old_identity
-    node = stored.proposition_node("historical", title="Untouched v5 claim", claim={"operator": "affects"})
+    node = stored.proposition_node("historical", title=f"Untouched v{version} claim", claim={"operator": "affects"})
     view = seed(tmp_path, node, science_contract="science:" + old_identity)
     before = {p.relative_to(tmp_path): p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
     assert [n.id for n in view.iter_stored()] == [node.id]

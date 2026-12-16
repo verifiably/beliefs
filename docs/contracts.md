@@ -8,7 +8,7 @@ relation templates, instantiations, bridges, estimand declarations, measurement
 vocabulary and admissions, duration conventions and namespaced facets. The
 coordination contract declares view and coordination kinds. A compiled profile
 combines a base contract, a set of domain contracts and optionally a coordination
-contract. The shipped base is version 6, with claim grammar 2, estimand grammar 4, and
+contract. The shipped base is version 7, with claim grammar 2, estimand grammar 4, and
 measurement, composite and scope grammars 1. Domain contract versions are positive
 integers in a genesis or successor lineage. The code supports coordination
 contract versions 1 to 4 and corpus manifest version 2. The records these
@@ -73,7 +73,7 @@ The base contract has exactly these fields: `contract` (always `science`),
 `composite_grammar`, `scope_grammar`, `time_roles`, `kinds`, `relations` and `facets`. The
 Python and TypeScript parsers require a positive integer for the base and composite versions.
 Claim grammar requires version 2; estimand grammar requires version 4; measurement and scope
-grammars require version 1. The shipped base is version 6. A base document without
+grammars require version 1. The shipped base is version 7. A base document without
 `scope_grammar`, such as the version 4 and version 5 documents, is refused for that missing
 field rather than read as an implicit upgrade.
 
@@ -162,16 +162,23 @@ field rather than read as an implicit upgrade.
   seconds uses identity or one explicitly licensed exact multiplicative
   conversion; affine and approximate conversions refuse.
 
+Base v7 adds the governed `dataset-overlap` kind, its two `compares-dataset`
+edges and its eligibility for node retraction. It also names
+`runrecord.decode_run_closure` as the closure reader and removes the design
+citation from the observation description. Every document edit affects the
+base identity. The new declarations also change the compiled profile.
+The claim projection and its identity domain stay fixed.
+
 A writer requires the identity of the shipped base contract. A corpus pinned to an
-earlier base refuses validated reads under the shipped one: base-v5 corpora refuse under
-v6, as base-v3 corpora did under v4. There is no compatibility reader or in-place
+earlier base refuses validated reads under the shipped one: base-v6 corpora refuse under
+v7, as base-v5 corpora did under v6. There is no compatibility reader or in-place
 migration tool; changing a manifest pin does not recreate a corpus's records.
 
 ## Kernel commitments (Layer 0 register)
 
 The kernel separates field vocabulary from structural grammar, with an explicit
 coupling to external time-role names at the series and lag boundaries.
-This register describes shipped base version 6 and its operations: claim grammar 2,
+This register describes shipped base version 7 and its operations: claim grammar 2,
 estimand grammar 4, measurement, composite and scope grammars 1. It records
 what those choices preserve, what they leave unestablished, and the identity cost
 of changing them. Update it when the corresponding behavior changes.
@@ -245,7 +252,7 @@ integer), `lineage`, `sorts` and `dimensions`. It may add `description`,
 `identification_classes`, `designs`, `selection_mechanisms`, `measurements`, `aspects`,
 `scope_relations` and `facets`. Any other top-level field is refused, `kinds` and `relations`
 included, and so are the v1 fields `operators` and `edges`: a v1 document cannot parse under
-base v6. Its namespace may be neither `science` nor `coordination`. Each table is
+base v7. Its namespace may be neither `science` nor `coordination`. Each table is
 its own namespace, so a sort and a dimension, or an instantiation and a bridge, may
 share a local name; a bridge may not share a name with a template, since both are
 operators.

@@ -32,7 +32,7 @@ class TestTheShippedContract:
         assert request.node.get_closest_marker("xdist_group") is None
         contract = base.load_base_contract(base_contract_path)
         assert contract.name == "science"
-        assert contract.version == 6
+        assert contract.version == 7
 
     def test_it_declares_the_closed_sets_7_1_names(self, base_contract_path):
         grammar = base.load_base_contract(base_contract_path).claim_grammar
@@ -600,8 +600,21 @@ def test_series_grammar_cutover(base_contract):
     from beliefs.dependencies import ASSESSMENT_FACET_DOMAIN
     from beliefs.record import ASSESSMENT_DOMAIN
 
-    assert base_contract.version == 6
+    assert base_contract.version == 7
     assert base_contract.estimand_grammar.version == 4
     assert base.ESTIMAND_GRAMMAR == "science.estimand.v4"
     assert ASSESSMENT_DOMAIN == "science.assessment.v2"
     assert ASSESSMENT_FACET_DOMAIN == "science.assessment-facet.v2"
+
+
+def test_overlap_contract(base_contract, document):
+    kind = base_contract.kinds["dataset-overlap"]
+    assert kind.role == "world"
+    assert kind.domain == "science.dataset-overlap.v1"
+    assert dict(kind.facets) == {
+        "dataset-overlap": base.FacetUse(required=True, covered=True),
+        "display": base.FacetUse(required=False, covered=False),
+    }
+    compares = base_contract.relations["compares-dataset"]
+    assert (compares.group, compares.sources, compares.targets) == ("world", ("dataset-overlap",), ("dataset",))
+    assert "design §6" not in document["facets"]["empirical-observation"]["description"]

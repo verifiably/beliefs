@@ -66,6 +66,7 @@ KIND_ACTS: Mapping[str, frozenset[str]] = MappingProxyType(
         "run": frozenset({"run", "corpus-write"}),
         "verification": _CORPUS_WRITE,
         "dataset": _CORPUS_WRITE,
+        "dataset-overlap": _CORPUS_WRITE,
         "source": _CORPUS_WRITE,
         "holdings-observation": frozenset({"holdings"}),
         "retraction": _CORPUS_WRITE,
