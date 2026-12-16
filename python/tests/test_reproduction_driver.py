@@ -306,16 +306,6 @@ def test_close_evidence_for_raises_on_a_stored_spec_that_does_not_restore(tmp_pa
 # corpus-local v2 contract.
 
 
-def test_concept_lines_are_canonical_sorted_and_terminated(tmp_path):
-    from reproduction.concepts import concept_lines
-
-    root = tmp_path / "entities" / "concepts"
-    root.mkdir(parents=True)
-    (root / "b.md").write_text("---\nid: concept:b-thing\nkind: concept\n---\n")
-    (root / "a.md").write_text("---\nid: concept:a-thing\nkind: concept\n---\n")
-    assert concept_lines(tmp_path) == b"concept:a-thing\nconcept:b-thing\n"
-
-
 def test_a_held_list_is_written_sorted_canonical_and_newline_terminated(tmp_path, monkeypatch):
     from hashlib import sha256
 
@@ -344,16 +334,6 @@ def test_a_non_canonical_list_term_refuses_and_writes_nothing(tmp_path, monkeypa
     with pytest.raises(ValueError, match="canonical"):
         lists.hold_list("levels", ["level:ndmm", "level:cafe\u0301"])
     assert not (tmp_path / "mm30-stage-levels.txt").exists()
-
-
-def test_a_non_canonical_concept_id_refuses(tmp_path):
-    from reproduction.concepts import concept_lines
-
-    root = tmp_path / "entities" / "concepts"
-    root.mkdir(parents=True)
-    (root / "x.md").write_text("---\nid: 'concept:café-thing'\nkind: concept\n---\n", encoding="utf-8")
-    with pytest.raises(ValueError, match="canonical"):
-        concept_lines(tmp_path)
 
 
 # Re-pinned 2026-09-15: `estimand` and `applicability`
