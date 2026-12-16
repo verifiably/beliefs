@@ -37,7 +37,7 @@ from beliefs.errors import (
 )
 from beliefs.intents.publish import Destination
 from beliefs.permit import Authority
-from beliefs.profile import ProfileSpec
+from beliefs.profile import ProfileSpec, shipped_base
 from beliefs.publication import (
     _HEX32,
     BINDING_KIND,
@@ -79,6 +79,7 @@ from beliefs.publish_request import (
     require_usable,
     staging_world_id_for,
 )
+from beliefs.relation_signature import assessment_edges_mismatch, relation_faults
 from beliefs.report import (
     Entry,
     ExportCollision,
@@ -460,6 +461,16 @@ def publication_preview(
         raise PublicationRefused("empty-selection")
     if missing := closure_missing(read, selection.selected):
         raise PublicationRefused("closure-incomplete", refs=missing)
+    base = shipped_base()
+    faulty = tuple(
+        sorted(
+            address
+            for address in selection.selected
+            if relation_faults(node := read.get(address), base) or assessment_edges_mismatch(node)
+        )
+    )
+    if faulty:
+        raise PublicationRefused("signature-refused", refs=faulty)
     pins = derive_pins(
         {corpus_id: read.captured_manifest(corpus_id).profile for corpus_id in selection.contributing},
         own_pins,

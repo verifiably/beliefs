@@ -350,3 +350,122 @@ def test_cycle_validator_returns_the_offending_edges():
         ("retraction:a", "retraction:b"),
         ("retraction:b", "retraction:a"),
     )
+
+
+def test_retract_round_trip_both_changed_shapes_reopen_clean_with_standing(tmp_path):
+    from profiles import BASE, WITH_BIOLOGY, pins_for
+
+    from beliefs import corpus
+    from beliefs.relation_signature import relation_faults
+
+    # 1. Node retraction with successor on a disposable corpus.
+    node_writer = CorpusWriter(tmp_path / "node_corpus", Recorder, authority=FULL, profile=WITH_BIOLOGY)
+    node_writer.adopt_manifest(profile=pins_for(WITH_BIOLOGY))
+    target = mint_eligible_assessment(node_writer)
+    node_ret = stored.retraction_node(
+        title="node with successor",
+        target=stored.NodeTarget(target.id, target.id, content_identity(target)),
+        reason="defective-code",
+        rationale="replaced",
+        grounds=("verification:v1",),
+        actor=ACTOR,
+        event_token="rt-node-succ",
+        successor="assessment:a2",
+    )
+    admitted_node = node_writer.retract(node_ret)
+    reopened_node_view = corpus.ReadView.opened_at(node_writer.root)
+    loaded_node = reopened_node_view.get(admitted_node.id)
+    assert [(r.source, r.predicate, r.target) for r in loaded_node.relations] == [
+        (loaded_node.id, stored.RETRACTS, target.id),
+        (loaded_node.id, stored.GROUNDED_IN, "verification:v1"),
+    ]
+    assert loaded_node.facets[stored.RETRACTION_FACET]["successor"] == "assessment:a2"
+    assert relation_faults(loaded_node, WITH_BIOLOGY) == ()
+    assert [f for f in corpus.corpus_check(reopened_node_view, WITH_BIOLOGY) if f.ref == loaded_node.id] == []
+    assert corpus.standing_in_local_view(reopened_node_view, target.id) is False
+
+    # 2. Route retraction on a disposable corpus.
+    route_writer = CorpusWriter(tmp_path / "route_corpus", Recorder, authority=FULL, profile=BASE)
+    route_writer.adopt_manifest(profile=pins_for(BASE))
+    dataset = route_writer.add(
+        stored.dataset_node(
+            title="derived",
+            resources=PINNED,
+            basis={"tag": "single", "routes": [{"identity": "route:one"}]},
+        )
+    )
+    route_ret = stored.retraction_node(
+        title="route retraction",
+        target=stored.RouteTarget(dataset.id, dataset.id, content_identity(dataset), "route:one"),
+        reason="wrong-route",
+        rationale="wrong route",
+        grounds=("verification:v1",),
+        actor=ACTOR,
+        event_token="rt-route",
+    )
+    admitted_route = route_writer.retract(route_ret)
+    reopened_route_view = corpus.ReadView.opened_at(route_writer.root)
+    loaded_route = reopened_route_view.get(admitted_route.id)
+    assert [(r.source, r.predicate, r.target) for r in loaded_route.relations] == [
+        (loaded_route.id, stored.GROUNDED_IN, "verification:v1"),
+    ]
+    assert loaded_route.facets[stored.RETRACTION_FACET]["target"]["dataset"] == dataset.id
+    assert relation_faults(loaded_route, BASE) == ()
+    assert [f for f in corpus.corpus_check(reopened_route_view, BASE) if f.ref == loaded_route.id] == []
+    assert corpus.standing_in_local_view(reopened_route_view, dataset.id) is True
+
+
+def test_deleting_or_moving_dataset_named_by_route_retraction_reports_unresolved_target(tmp_path):
+    from profiles import BASE
+    from test_relocation import MOVE_FIELDS, _writer
+
+    from beliefs import corpus, relocation
+
+    def _seed_route(root):
+        w = _writer(root)
+        ds = w.add(
+            stored.dataset_node(
+                title="derived",
+                resources=PINNED,
+                basis={"tag": "single", "routes": [{"identity": "route:one"}]},
+            )
+        )
+        ret = w.retract(
+            stored.retraction_node(
+                title="route retraction",
+                target=stored.RouteTarget(ds.id, ds.id, content_identity(ds), "route:one"),
+                reason="wrong-route",
+                rationale="bad route",
+                grounds=("verification:v1",),
+                actor=ACTOR,
+                event_token="rf2",
+            )
+        )
+        return w, ds, ret
+
+    # Delete case: dataset deletes cleanly; route retraction remains and audits as target-invalid (detail="target").
+    del_writer, del_ds, del_ret = _seed_route(tmp_path / "delete_case")
+    del_writer.delete(del_ds.id)
+    assert not del_writer.read_view.holds(del_ds.id)
+    assert del_writer.read_view.holds(del_ret.id)
+    del_findings = [
+        f
+        for f in corpus.corpus_check(corpus.ReadView.opened_at(del_writer.root), BASE)
+        if f.ref == del_ret.id and f.code == "retraction-target-invalid"
+    ]
+    assert [(f.code, f.detail) for f in del_findings] == [("retraction-target-invalid", "target")]
+
+    # Move case: dataset moves to destination cleanly; source retraction audits as target-invalid (detail="target").
+    src_writer, move_ds, move_ret = _seed_route(tmp_path / "move_src")
+    dst_writer = _writer(tmp_path / "move_dst")
+    moved_node, _, _ = relocation.move(src_writer, dst_writer, move_ds.id, **MOVE_FIELDS)
+    assert moved_node.id == move_ds.id
+    assert not src_writer.read_view.holds(move_ds.id)
+    assert dst_writer.read_view.holds(move_ds.id)
+    assert src_writer.read_view.holds(move_ret.id)
+    move_findings = [
+        f
+        for f in corpus.corpus_check(corpus.ReadView.opened_at(src_writer.root), BASE)
+        if f.ref == move_ret.id and f.code == "retraction-target-invalid"
+    ]
+    assert [(f.code, f.detail) for f in move_findings] == [("retraction-target-invalid", "target")]

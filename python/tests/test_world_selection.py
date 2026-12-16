@@ -32,16 +32,12 @@ def query(*clauses: list[dict]) -> ViewQuery:
 
 
 def topic_nodes():
-    """ALPHA: d_a (carrying a `produces` relation whose declared source is
-    BETA's r_b — the world inbound index files edges from held records only,
-    so the edge that must survive BETA's absence lives on d_a), r_a (produces
-    d_b), the project and topic records. BETA: d_b, r_b, p_b (claim binding
-    GENE and PHENO)."""
+    """ALPHA: d_a, r_a (produces d_b), the project and topic records.
+    BETA: d_b, r_b (produces d_a), p_b (claim binding GENE and PHENO)."""
     d_a = stored.dataset_node(title="d-a", resources=pinned("d-a"))
     d_b = stored.dataset_node(title="d-b", resources=pinned("d-b"))
     r_a = stored.run_node("r-a", title="r-a", spec="s", produces=[d_b.id])
-    r_b = stored.run_node("r-b", title="r-b", spec="s", produces=[])
-    d_a.relations.append(Relation(source=r_b.id, predicate="produces", target=d_a.id))
+    r_b = stored.run_node("r-b", title="r-b", spec="s", produces=[d_a.id])
     p_b = stored.proposition_node("p-b", title="p-b", claim=CLAIM_FACET)
     project = raw_coordination_node("project", PROJECT, "4" * 32)
     return (d_a, r_a, project), (d_b, r_b, p_b)
@@ -136,8 +132,15 @@ class TestClosure:
         assert caught.value.reason == "address-not-present" and caught.value.refs == (dataset_ref("d-b"),)
 
     def test_an_absent_inbound_source_is_reported_not_present_and_not_dropped(self, tmp_path):
+        # Raw target-carried edge on d_a so the inbound step still resolves in ALPHA
+        # after BETA goes absent (the world inbound index files held records only).
+        raw_d_a = stored.dataset_node(title="d-a", resources=pinned("d-a"))
+        raw_d_a.relations.append(Relation(source="run:r-b", predicate="produces", target=raw_d_a.id))
         world, roots, published, topic = topic_world(
-            tmp_path, [{"closure": {"anchor": dataset_ref("d-a"), "predicates": ["produces"], "direction": "in"}}]
+            tmp_path,
+            [{"closure": {"anchor": dataset_ref("d-a"), "predicates": ["produces"], "direction": "in"}}],
+            without=(raw_d_a.id,),
+            alpha_extra=(raw_d_a,),
         )
         assert evaluate_topic(world, roots, published, topic).selected == ("run:r-b",)
         make_absent(roots, BETA)

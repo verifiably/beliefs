@@ -287,7 +287,7 @@ def test_retired_anchor_over_a_cycle_selects_what_the_live_anchor_selects_durabl
     one.relations.append(Relation(source=one.id, predicate="cites", target=two.id))
     two.relations.append(Relation(source=two.id, predicate="cites", target=one.id))
     one.deprecated_ids = ["dataset:cyc-a-old"]
-    world, _roots, published, _a, _b = topic(alpha_extra=(one, two))
+    world, _roots, published, _a, _b = topic(alpha_raw=(one, two))
     view = open_world_view(world, published)
     clause = lambda anchor: query([{"closure": {"anchor": anchor, "predicates": ["cites"], "direction": "out"}}])
     assert (
@@ -302,12 +302,20 @@ def test_dangling_and_absent_inbound_steps_are_reported_not_dropped_durably(topi
     dangling.relations.append(Relation(source=dangling.id, predicate="cites", target="dataset:never"))
     selection, _ = result(
         topic(
-            [{"closure": {"anchor": dangling.id, "predicates": ["cites"], "direction": "out"}}], alpha_extra=(dangling,)
+            [{"closure": {"anchor": dangling.id, "predicates": ["cites"], "direction": "out"}}], alpha_raw=(dangling,)
         )
     )
     assert selection.unresolved == (Unresolved(dangling.id, "cites", "dataset:never", "unknown", None),)
+    # Raw target-carried edge on d_a so the inbound step still resolves in ALPHA
+    # after BETA goes absent (the world inbound index files held records only).
+    raw_d_a = next(n for n in topic_nodes()[0] if n.id == dataset_ref("d-a")).model_copy(deep=True)
+    raw_d_a.relations.append(Relation(source="run:r-b", predicate="produces", target=raw_d_a.id))
     selection, (world, roots, published, a, b) = result(
-        topic([{"closure": {"anchor": dataset_ref("d-a"), "predicates": ["produces"], "direction": "in"}}])
+        topic(
+            [{"closure": {"anchor": dataset_ref("d-a"), "predicates": ["produces"], "direction": "in"}}],
+            without=(raw_d_a.id,),
+            alpha_raw=(raw_d_a,),
+        )
     )
     assert selection.selected == ("run:r-b",)
     absent(roots, b)

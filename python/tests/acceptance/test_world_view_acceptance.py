@@ -123,14 +123,6 @@ def durable_world(work_directory):
 @pytest.fixture()
 def chain(durable_world):
     d0, r1, d1, r2, d2 = chain_nodes()
-    # A real relation chain as well as the lineage facet chain; one dangling edge.
-    d2.relations.extend(
-        [
-            Relation(source=d2.id, predicate="cites", target=d1.id),
-            Relation(source=d2.id, predicate="cites", target="dataset:unknown"),
-        ]
-    )
-    d1.relations.append(Relation(source=d1.id, predicate="cites", target=d0.id))
     return durable_world((d0, r2, d2), (r1, d1))
 
 
@@ -159,18 +151,32 @@ def test_the_world_closure_is_complete_and_the_local_one_truncates_durably(chain
     }
 
 
-def test_the_relation_and_lineage_chains_cross_the_edge_durably(chain):
-    world, roots, published, a, b = chain
+def test_the_relation_and_lineage_chains_cross_the_edge_durably(durable_world):
+    d0, r1, d1, r2, d2 = chain_nodes()
+    # A declared relation chain crossing the corpus boundary alongside the dataset lineage chain; one dangling edge.
+    p0 = stored.proposition_node("p0", title="p0", claim={"operator": "affects"})
+    p1 = stored.proposition_node("p1", title="p1", claim={"operator": "affects"})
+    p1.relations.append(Relation(source=p1.id, predicate=stored.SUPERSEDES, target=p0.id))
+    p2 = stored.proposition_node("p2", title="p2", claim={"operator": "affects"})
+    p2.relations.extend(
+        [
+            Relation(source=p2.id, predicate=stored.SUPERSEDES, target=p1.id),
+            Relation(source=p2.id, predicate=stored.SUPERSEDES, target="proposition:unknown"),
+        ]
+    )
+    world, roots, published, a, b = durable_world((d0, r2, d2, p0, p2), (r1, d1, p1))
     view = open_world_view(world, published)
-    relation = closure(dataset_ref("d2"), RelationAdjacency(view, "cites", "outbound"))
-    assert set(relation.reached) == {dataset_ref("d1"), dataset_ref("d0")}
+    relation = closure("proposition:p2", RelationAdjacency(view, stored.SUPERSEDES, "outbound"))
+    assert set(relation.reached) == {"proposition:p1", "proposition:p0"}
     assert len(relation.unresolved) == 1
-    assert set(closure(dataset_ref("d0"), RelationAdjacency(view, "cites", "inbound")).reached) == {
-        dataset_ref("d1"),
-        dataset_ref("d2"),
+    assert set(closure("proposition:p0", RelationAdjacency(view, stored.SUPERSEDES, "inbound")).reached) == {
+        "proposition:p1",
+        "proposition:p2",
     }
     assert set(closure(dataset_ref("d2"), LineageAdjacency(view)).reached) == {dataset_ref("d1"), dataset_ref("d0")}
-    assert not closure(dataset_ref("d2"), RelationAdjacency(ReadView.opened_at(roots[a]), "cites", "outbound")).reached
+    assert not closure(
+        "proposition:p2", RelationAdjacency(ReadView.opened_at(roots[a]), stored.SUPERSEDES, "outbound")
+    ).reached
     late = stored.run_node("late", title="late", spec="s", produces=[dataset_ref("d2")])
     raw_write(roots[a], late)
     foreign = ReadView.opened_at(roots[b]).get(dataset_ref("d1"))

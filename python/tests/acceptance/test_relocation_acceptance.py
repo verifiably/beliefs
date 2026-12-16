@@ -425,10 +425,7 @@ def test_consolidates_one_address_without_asserting_identity(durable_factory, tm
         tmp_path / "w16-keep-production",
         text="keep input",
         deprecated_ids=("dataset:old-a",),
-        relations=(
-            ("derived-from", inputs["a"].id, {}),
-            ("shared", "dataset:shared", {"side": "keep"}),
-        ),
+        relations=(),
     )
     other, other_basis = _produce_single_basis(
         other_producer,
@@ -436,10 +433,7 @@ def test_consolidates_one_address_without_asserting_identity(durable_factory, tm
         tmp_path / "w16-other-production",
         text="other input",
         deprecated_ids=("dataset:old-b",),
-        relations=(
-            ("derived-from", inputs["z"].id, {}),
-            ("shared", "dataset:shared", {"side": "other"}),
-        ),
+        relations=(),
     )
     assert keep.id == other.id
     assert keep_basis.tag == other_basis.tag == "single"
@@ -474,13 +468,7 @@ def test_consolidates_one_address_without_asserting_identity(durable_factory, tm
     assert survivor.id == keep.id
     assert survivor.deprecated_ids == ["dataset:old-a", "dataset:old-b"]
     assert keep.id not in survivor.deprecated_ids
-    assert {(r.predicate, r.target) for r in survivor.relations} == {
-        ("derived-from", inputs["a"].id),
-        ("derived-from", inputs["z"].id),
-        ("shared", "dataset:shared"),
-    }
-    shared = [r for r in survivor.relations if r.predicate == "shared"]
-    assert len(shared) == 1 and shared[0].attrs == {"side": "keep"}
+    assert survivor.relations == []
     assert survivor.facets[stored.LINEAGE_BASIS_FACET]["tag"] == "conflict"
     assert survivor.facets[stored.LINEAGE_BASIS_FACET]["routes"] == sorted(
         survivor.facets[stored.LINEAGE_BASIS_FACET]["routes"],
@@ -488,6 +476,49 @@ def test_consolidates_one_address_without_asserting_identity(durable_factory, tm
     )
     assert len(survivor.facets[stored.LINEAGE_BASIS_FACET]["routes"]) == 2
     assert yaml.safe_load(after.members["coreference-map.yaml"]) == _COREFERENCE_BALANCE
+    # Exercise relation union, duplicate triples, and kept attributes durably on prose replicas.
+    prose_keep = keep_writer.add(
+        Node(
+            id="discussion:w16-prose",
+            kind="discussion",
+            title="keep prose",
+            relations=[
+                Relation(source="discussion:w16-prose", predicate="notes", target=inputs["a"].id),
+                Relation(
+                    source="discussion:w16-prose",
+                    predicate="shared",
+                    target="dataset:shared",
+                    attrs={"side": "keep"},
+                ),
+            ],
+        )
+    )
+    prose_other = other_writer.add(
+        Node(
+            id="discussion:w16-prose",
+            kind="discussion",
+            title="other prose",
+            relations=[
+                Relation(source="discussion:w16-prose", predicate="notes", target=inputs["z"].id),
+                Relation(
+                    source="discussion:w16-prose",
+                    predicate="shared",
+                    target="dataset:shared",
+                    attrs={"side": "other"},
+                ),
+            ],
+        )
+    )
+    prose_survivor, _, _ = relocation.consolidate(
+        (keep_writer, prose_keep.id), (other_writer, prose_other.id), **CONSOLIDATE_FIELDS
+    )
+    assert {(r.predicate, r.target) for r in prose_survivor.relations} == {
+        ("notes", inputs["a"].id),
+        ("notes", inputs["z"].id),
+        ("shared", "dataset:shared"),
+    }
+    prose_shared = [r for r in prose_survivor.relations if r.predicate == "shared"]
+    assert len(prose_shared) == 1 and prose_shared[0].attrs == {"side": "keep"}
     assert before.members["coreference-map.yaml"] == after.members["coreference-map.yaml"]
     assert keep_writer.read_view.get(inbound.id) == inbound_before
     assert not other_writer.read_view.holds(other.id)

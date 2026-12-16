@@ -237,6 +237,25 @@ citation view with `SourceAssertionReplicasDisagree` (a subclass of
 `RelocationRefused`), and keeps the survivor's `recorded_by` and `anchored_in`
 edge while uniting `deprecated_ids`.
 
+Every world or prose write through `add`, `supersede`, `retract`,
+`attest_coreference`, `import_bundle`, acquisition, a `move`'s destination
+preflight or `relocation.consolidate` also checks each edge of the record
+against the compiled profile's relation signatures, after the family checks and
+before governed-stamp, lossless rendering and collision checks. Every edge must
+carry a declared predicate, be owned by the record (`source` equal to its `id`
+or one of its `deprecated_ids`), and match the predicate's declared source kind,
+target spelled kind and `same_kind` rule (`RelationSignatureRefused`, a subclass
+of `SignatureRefused`, with `reason` in `undeclared-predicate`, `unowned-edge`,
+`source-kind` or `target-kind`). On a prose record, an edge with an undeclared
+predicate is permitted and not checked further, its ownership included. A
+current assessment's edges must also equal the exact `assesses` and
+`produced_by` pair its facet names (`SignatureRefused` naming
+`assessment-edge-mismatch`). Coordination records lie outside this check, and
+`revise`, `correct_identifier` and publication staging do not run it. On
+`import_bundle`, a per-member `RelationSignatureRefused` or `SignatureRefused`
+writes the failure act report and surfaces wrapped in `ImportRefused` with
+`member` naming the record and `__cause__` holding the inner refusal.
+
 A kind with its own door is refused through `add`. Holdings observations, act
 reports and publication records have no ordinary door at all. `revise` operates
 only on propositions, datasets, exposure events and reservation assignments,
@@ -346,7 +365,8 @@ could not outwait.
 session's port, the staging refusals below, `execute_assessment_run` and
 `execute_production_run` refuse before their intent a spec that is not frozen
 (`no-frozen-spec`), malformed production inputs (`malformed-inputs`), an input that is
-an acquisition (`acquisition-not-a-run`) or is not held (`input-not-held`), a
+an acquisition (`acquisition-not-a-run`), does not spell a `dataset:` address
+(`input-not-a-dataset`), or is not held (`input-not-held`), a
 boundary policy they do not support (`boundary-policy-unsupported`; a run session
 refuses it earlier as `policy-unconfined`), a confined policy on a host without
 the confinement substrate (`confinement-unavailable`), and an explicit
@@ -745,8 +765,10 @@ the function's signature for its optional arguments. It runs these steps:
 1. Require the publish, `corpus-write`, `lifecycle` and `registry` families.
 2. Resolve the view and evaluate it at the current [epoch](glossary.md#epoch).
    The publish is refused if the selection is incomplete (`selection-incomplete`),
-   if it is empty (`empty-selection`), or if a selected record depends on one left
-   out (`closure-incomplete`). Closure follows world relations, a selected
+   if it is empty (`empty-selection`), if a selected record depends on one left
+   out (`closure-incomplete`), or if any selected record breaks a relation
+   signature or assessment edge mirror (`signature-refused`, naming every
+   offending address). Closure follows world relations, a selected
    reservation assignment's `supersedes` edge (so a published successor carries
    its predecessor chain; other kinds' `supersedes` edges stay outside it), and
    a selected source assertion's `anchored_in` target and `bears_on.proposition`
@@ -783,7 +805,11 @@ main ones are:
   [records.md](records.md#source-assertions) and
   [records.md](records.md#write-rules)): the record, import or relocation fails
   a check;
-- `SignatureRefused`: a relation breaks an enforced signature;
+- `SignatureRefused`: a relation breaks an enforced signature (including
+  `assessment-edge-mismatch` and earlier family or resolving-target signature
+  refusals); its subclass `RelationSignatureRefused` carries `reason` in
+  `undeclared-predicate`, `unowned-edge`, `source-kind` or `target-kind`
+  alongside the offending triple and record id;
 - `SessionRefused`: a session cannot open; its subclass `ChainClaimed` names a
   write root or store root another session on this host holds;
 - `PublicationRefused`: a publish is refused before its intent, and the exception

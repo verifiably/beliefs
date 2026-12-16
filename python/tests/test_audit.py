@@ -967,7 +967,7 @@ class TestAnEvaluatorOutsideTheClosedSet:
                 "v",
                 title="v",
                 assessment="a" * 64,
-                assessment_ref=run.id,
+                assessment_ref="assessment:a",
                 scope="clean-environment",
                 verdict="passed",
                 derivation=(run.id, run.id),
@@ -1026,7 +1026,7 @@ class TestAnUnreadableNeighbourLeavesTheRecordUnchecked:
                 "v",
                 title="v",
                 assessment="a" * 64,
-                assessment_ref=run.id,
+                assessment_ref="assessment:a",
                 scope="clean-environment",
                 verdict="passed",
                 derivation=(run.id, run.id),
@@ -1373,9 +1373,12 @@ def test_pre_grammar_records_audit_under_their_own_codes(writer):
     )
     raw_write(writer.root, stored.stamp_semantic_identity(spec_node))
     raw_write(writer.root, stored.stamp_semantic_identity(assessment_node))
-    codes = {f.ref: f.code for f in audit_corpus(reopen(writer.root), evidence=NO_EVIDENCE, profile=TESTING_PROFILE)}
-    assert codes[spec_node.id] == "spec-pre-grammar" and codes[assessment_node.id] == "assessment-pre-grammar"
-    assert "derivation-malformed" not in codes.values()
+    findings = audit_corpus(reopen(writer.root), evidence=NO_EVIDENCE, profile=TESTING_PROFILE)
+    spec_codes = {f.code for f in findings if f.ref == spec_node.id}
+    assessment_codes = {f.code for f in findings if f.ref == assessment_node.id}
+    assert spec_codes == {"spec-pre-grammar"}
+    assert assessment_codes == {"assessment-edge-mismatch", "assessment-pre-grammar"}
+    assert "derivation-malformed" not in {f.code for f in findings}
 
 
 def test_the_inconsistent_stored_pair_decodes_cleanly_refuses_at_import_and_contradicts_on_operator_alone(

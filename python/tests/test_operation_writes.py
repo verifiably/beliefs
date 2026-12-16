@@ -153,7 +153,7 @@ def test_retract_and_supersede_commit_through_their_ordinary_bodies(tmp_path):
     target = mint_eligible_assessment(writer)
     p9 = writer.add(proposition("p9"))
     port.calls.clear()
-    writer.operations.retract(retraction(target, "proposition:p1", ACTOR))
+    writer.operations.retract(retraction(target, "verification:v1", ACTOR))
     writer.operations.supersede(proposition("p2", "inhibits"), of=p9.id)
     assert primitive_calls(port) == ["preflight", "append_intent", "execute_fulfilling"] * 2
 
@@ -181,14 +181,14 @@ def test_a_permit_refusal_appends_nothing(tmp_path, authority):
         ),
         (
             "add-retraction",
-            lambda w: (w.add, w.operations.add, retraction(mint_eligible_assessment(w), "proposition:x", ACTOR)),
+            lambda w: (w.add, w.operations.add, retraction(mint_eligible_assessment(w), "verification:v1", ACTOR)),
         ),
         (
             "retract-foreign-actor",
             lambda w: (
                 w.retract,
                 w.operations.retract,
-                retraction(mint_eligible_assessment(w), "proposition:x", "someone-else"),
+                retraction(mint_eligible_assessment(w), "verification:v1", "someone-else"),
             ),
         ),
     ],
@@ -370,9 +370,9 @@ def test_a_retraction_naming_another_actor_is_actor_mismatch_with_nothing_append
     target = mint_eligible_assessment(writer)
     port.calls.clear()
     with pytest.raises(ActorMismatch):
-        writer.operations.retract(retraction(target, "proposition:p1", "someone-else"))
+        writer.operations.retract(retraction(target, "verification:v1", "someone-else"))
     assert port.calls == []
-    assert writer.operations.retract(retraction(target, "proposition:p1", ACTOR)).record is not None
+    assert writer.operations.retract(retraction(target, "verification:v1", ACTOR)).record is not None
 
 
 # --- forgery is refused before the intent ------------------
