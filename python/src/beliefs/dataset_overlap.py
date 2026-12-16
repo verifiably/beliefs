@@ -97,6 +97,10 @@ def _text(value: object, where: str) -> str:
         raise _refuse(f"{where}: {value!r} is not a string")
     if not value:
         raise _refuse(f"{where}: the empty string is not allowed")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as caught:
+        raise _refuse(f"{where}: text contains an unpaired surrogate") from caught
     if unicodedata.normalize("NFC", value) != value:
         raise _refuse(f"{where}: {value!r} is not NFC")
     return value

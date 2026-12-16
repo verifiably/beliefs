@@ -340,6 +340,27 @@ def inputs(**changes: Any) -> OverlapInputs:
 
 
 class TestStep7aChecks:
+    @pytest.mark.parametrize("upheld", [False, True])
+    def test_direct_retraction_has_a_single_target(self, upheld):
+        first = row(SHARED_AB, retractions=("r1",))
+        second = assertion(A, B, span="other")
+        resolutions = {"r1": upheld, "r2": True}
+
+        def check(ref):
+            rows = sorted((first, row(second, retractions=(ref,))), key=lambda r: r.id)
+            supplied = inputs(rows=tuple(rows), endpoint_holders={A: ("c1",), B: ("c1",)})
+            return {r.id: r.status for r in check_overlap_inputs(supplied, searched=SEARCH, upheld=resolutions)}
+
+        assert check("r2") == {first.id: "withdrawn" if upheld else "active", second.id: "withdrawn"}
+        with pytest.raises(MalformedRecord, match="^malformed-overlap-input: .*direct retraction r1"):
+            check("r1")
+
+    def test_surrogate_in_a_comparison_is_a_malformed_input(self):
+        facet = {**SHARED_AB.facet(), "evidence": {**EVIDENCE, "span": "\ud800"}}
+        broken = OverlapRow(SHARED_AB.id, facet, ("c1",), ())
+        with pytest.raises(MalformedRecord, match="^malformed-overlap-input: .*evidence.span"):
+            check_overlap_inputs(inputs(rows=(broken,)), searched=SEARCH, upheld={})
+
     def test_well_formed_evidence_checks_and_derives_status(self):
         rows = check_overlap_inputs(inputs(), searched=SEARCH, upheld={})
         assert [(r.id, r.status) for r in rows] == sorted([(SHARED_AB.id, "active"), (UNKNOWN_AC.id, "active")])

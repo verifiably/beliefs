@@ -238,7 +238,7 @@ def check_overlap_inputs(
     The supplied search must equal `searched` exactly. Rows are sorted by id
     without repeats; each facet decodes as a stored facet, recomputes its id
     and matches a searched pair; holders and direct retraction ids are sorted
-    and distinct, holders non-empty; every direct retraction has a resolution
+    and distinct, holders non-empty; every direct retraction targets one row and has a resolution
     in `upheld`, and a row is withdrawn iff any of them is upheld. The holder
     map names exactly the selected rows' endpoints. A pure read can check
     only this consistency: it cannot see a witness or holder the caller left
@@ -251,6 +251,7 @@ def check_overlap_inputs(
     if type(inputs.rows) is not tuple:
         raise _bad("rows", f"{inputs.rows!r} is not a tuple")
     checked: list[CheckedRow] = []
+    targets: dict[str, str] = {}
     previous: str | None = None
     for row in inputs.rows:
         if not isinstance(row, OverlapRow):  # pyright: ignore[reportUnnecessaryIsInstance]
@@ -271,6 +272,9 @@ def check_overlap_inputs(
         holders = _ids(row.accepted_holders, f"{row.id} accepted_holders", nonempty=True)
         retractions = _ids(row.retractions, f"{row.id} retractions", nonempty=False)
         for retraction in retractions:
+            if retraction in targets:
+                raise _bad(row.id, f"direct retraction {retraction} already targets {targets[retraction]}")
+            targets[retraction] = row.id
             resolution = upheld.get(retraction)
             if type(resolution) is not bool:
                 raise _bad(row.id, f"direct retraction {retraction} has no resolution")

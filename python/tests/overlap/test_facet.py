@@ -252,6 +252,11 @@ class TestIdentity:
 
 
 class TestJson:
+    def test_unpaired_surrogate_is_refused_before_identity(self):
+        data = json.dumps(facet(evidence={**EVIDENCE, "span": "\ud800"})).encode()
+        with pytest.raises(MalformedRecord, match="evidence.span"):
+            dataset_overlap_from_json(data)
+
     def test_a_well_formed_object_reads(self):
         assert dataset_overlap_from_json(json.dumps(facet()).encode("utf-8")) == built()
 
