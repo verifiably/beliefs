@@ -176,3 +176,86 @@ def test_undeclared_late_read_is_detectable(tmp_path, monkeypatch):
     monkeypatch.setattr(evaluation, "_resolve_overlap", extra)
     inputs = gathered(f)
     assert set(inputs.read_trace) - inputs.declared_refs() == {("dataset-overlap", "extra")}
+
+
+def test_only_third_dataset_heldness_changes_the_world_receipt(tmp_path):
+    from profiles import pins_for
+    from test_belief import ADDRESS_A, DATASET_C, PROFILE, _address
+    from test_evaluation import PROPOSITION_REF, _fixture, _observations
+    from test_world_build import ALPHA, BETA, GAMMA
+    from test_world_receipts import corpora, hold_shipped, publish, world_over
+
+    from beliefs.belief import Refused
+    from beliefs.errors import ContractDisagreement
+    from beliefs.world.view import open_world_view
+
+    f = _fixture(tmp_path / "seed", PROPOSITION_REF)
+    a = f.assessments[0]
+    run = stored.run_node("third", title="Third run", spec="spec-c", observes=[_address(DATASET_C)])
+    third = stored.assessment_node(
+        "third",
+        title="Third",
+        spec="spec-c",
+        run=run.id,
+        proposition=f.proposition,
+        outcome="supported",
+        interpretation_rule=a.interpretation_rule,
+        target=a.target,
+    )
+    value = stored.assessment_value(third, profile=PROFILE)
+    verification = stored.verification_node(
+        "third",
+        title="Third verification",
+        assessment=value.identity(),
+        assessment_ref=third.id,
+        scope="clean-environment",
+        verdict="passed",
+    )
+    node = stored.dataset_overlap_node(witness(ADDRESS_A, _address(DATASET_C)), title="A and C")
+    withdrawal = retracts(node, "withdraw")
+    counter = retracts(withdrawal, "counter")
+    records = tuple(f.view.iter_stored())
+    roots = corpora(
+        tmp_path,
+        {
+            ALPHA: (*(n for n in records if n.kind != "dataset"), run, third, verification),
+            BETA: tuple(n for n in records if n.kind == "dataset"),
+            GAMMA: (node, withdrawal, counter),
+        },
+    )
+    world = world_over(tmp_path, roots)
+    view = open_world_view(world, publish(world, tuple(roots), hold_shipped(world)))
+    pin = pins_for(PROFILE)
+    context = replace(
+        f.context,
+        producer_snapshot_identity=view.producer_snapshot_identity(),
+        pins=dict.fromkeys(roots, pin),
+        node_corpus={},
+    )
+    bad = replace(context, pins={**context.pins, GAMMA: replace(pin, science_contract="other")})
+    digests = set()
+    for held in (False, True):
+        observations = _observations("a", "b", "c") if held else _observations("a", "b")
+        for supplied in (context, bad):
+            cut = replace(
+                f, view=view, availability=replace(f.availability, observations=observations), context=supplied
+            )
+            answer = evaluation.evaluate_over(view, cut.proposition, **cut.kwargs)
+            if held and supplied is bad:
+                assert isinstance(answer, Refused) and answer.reason.startswith("consulted-contracts-disagree")
+                with pytest.raises(ContractDisagreement):
+                    gathered(cut)
+                continue
+            inputs = gathered(cut)
+            assert isinstance(answer, Belief) and answer.value == 2
+            assert inputs.closure().digest() == answer.belief_input_digest
+            assert {ref for ref, _ in inputs.retractions.found} == ({withdrawal.id, counter.id} if held else set())
+            if held:
+                (pair,) = answer.overlap
+                assert pair.witnesses == (node.id,) and pair.rows[0].row.accepted_holders == (GAMMA,)
+                assert "overlap" in inputs.closure().projection
+                assert answer.belief_input_digest not in digests
+            else:
+                assert not answer.overlap and "overlap" not in inputs.closure().projection
+            digests.add(answer.belief_input_digest)
+    assert len(digests) == 2
