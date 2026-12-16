@@ -105,6 +105,7 @@ __all__ = [
     "check_assessment",
     "check_assignment_chains",
     "check_composite",
+    "check_dataset_overlap",
     "check_exposure_event",
     "check_lineage_basis",
     "check_reservation_assignment",
@@ -133,6 +134,7 @@ real contradiction behind an unrelated finding."""
 
 WORLD_AUDIT_CODES = frozenset(
     {
+        "dataset-overlap-endpoint",
         "epoch-malformed",
         "receipt-malformed",
         "receipt-refuted",
@@ -461,6 +463,36 @@ def _assessment_disagreements(stored_value: AssessmentValue, derived: Assessment
     if stored_value.spec != derived.spec:
         disagreements.append("spec")
     return sorted(disagreements)
+
+
+def check_dataset_overlap(
+    view: ReadView | WorldReadView, node: Node, *, malformed: Container[str] = ()
+) -> DerivationOutcome:
+    """Check both exact dataset declarations. A missing carrier cannot refute a citation."""
+    value = stored.dataset_overlap_value(node)
+    unavailable = []
+    for address in (value.left, value.right):
+        if not view.holds(address):
+            absent = _absence_of(view, address)
+            if absent is None:
+                return _contradicted(node, "dataset-overlap-endpoint", f"{address} does not resolve")
+            unavailable.append(f"{address} has no carrier in {absent}")
+            continue
+        if address in malformed:
+            unavailable.append(f"{address} is malformed here")
+            continue
+        try:
+            endpoint = view.get(address)
+        except _UNREADABLE_NEIGHBOUR as refused:
+            unavailable.append(f"{address} is unreadable here: {refused}")
+            continue
+        try:
+            stored.check_overlap_endpoint(address, endpoint)
+        except MalformedRecord as refused:
+            return _contradicted(node, "dataset-overlap-endpoint", str(refused))
+    if unavailable:
+        return _unchecked("; ".join(unavailable))
+    return DerivationOutcome(checked=True, reason="", contradiction=None)
 
 
 def check_lineage_basis(view: ReadView | WorldReadView, node: Node) -> DerivationOutcome:
@@ -881,6 +913,8 @@ def audit_corpus(view: ReadView, *, evidence: DerivationEvidence, profile: Profi
                 outcome = check_assessment(view, node, evidence=evidence, profile=profile)
             elif node.kind == "dataset":
                 outcome = check_lineage_basis(view, node)
+            elif node.kind == "dataset-overlap":
+                outcome = check_dataset_overlap(view, node, malformed=malformed)
             elif node.kind == "analysis-spec":
                 outcome = check_spec_target(view, node, profile=profile)
             elif node.kind == "composite":
@@ -933,7 +967,7 @@ def audit_corpus(view: ReadView, *, evidence: DerivationEvidence, profile: Profi
 
 
 def _recompute(
-    view: WorldReadView, node: Node, evidence: DerivationEvidence, profile: ProfileSpec
+    view: WorldReadView, node: Node, evidence: DerivationEvidence, profile: ProfileSpec, malformed: Container[str]
 ) -> DerivationOutcome | None:
     if node.kind == "verification":
         return check_verification(view, node, evidence=evidence, profile=profile)
@@ -941,6 +975,8 @@ def _recompute(
         return check_assessment(view, node, evidence=evidence, profile=profile)
     if node.kind == "dataset":
         return check_lineage_basis(view, node)
+    if node.kind == "dataset-overlap":
+        return check_dataset_overlap(view, node, malformed=malformed)
     if node.kind == "analysis-spec":
         check_analysis_spec(node, profile=profile)
         return check_spec_target(view, node, profile=profile)
@@ -1219,6 +1255,7 @@ def audit_world(
         second = _record_findings(captured, profile, scope, disagreeing, citations=reader)
         corpora[corpus_id].extend(f for f in second if f.code in ELIGIBILITY_CODES)
         corpora[corpus_id].extend(check_assignment_chains(captured, malformed=malformed.get(corpus_id, ())))
+    malformed_endpoints = {ref for holder, refs in malformed.items() for ref in refs if view.corpus_of(ref) == holder}
     # A record held in several corpora is recomputed once and its findings are
     # filed under every captured holder whose audit is not excluded for it.
     for holders, node in view._mapped_holders():
@@ -1231,7 +1268,7 @@ def audit_world(
             cross = check_supersedes_kinds(view, node, profile=profile)
             if cross is not None:
                 found.append(cross)
-            outcome = _recompute(view, node, evidence, profile)
+            outcome = _recompute(view, node, evidence, profile, malformed_endpoints)
         except CorpusDamaged as unreachable:
             found.append(
                 Finding(

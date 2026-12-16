@@ -237,6 +237,14 @@ citation view with `SourceAssertionReplicasDisagree` (a subclass of
 `RelocationRefused`), and keeps the survivor's `recorded_by` and `anchored_in`
 edge while uniting `deprecated_ids`.
 
+A `dataset-overlap` assertion compares two exact, pinned datasets. Both
+addresses must resolve without redirection. The bound actor supplies
+`recorded_by` on add. Import and relocation preserve it. A move checks the
+destination's view. Consolidation checks each copy in its own view before
+combining edges or deleting a copy. Moving a comparison can change what
+a reader sees. To withdraw it, retract its exact node and semantic digest.
+A corrected judgment is a separate assertion.
+
 Every world or prose write through `add`, `supersede`, `retract`,
 `attest_coreference`, `import_bundle`, acquisition, a `move`'s destination
 preflight or `relocation.consolidate` also checks each edge of the record
@@ -258,13 +266,14 @@ writes the failure act report and surfaces wrapped in `ImportRefused` with
 
 A kind with its own door is refused through `add`. Holdings observations, act
 reports and publication records have no ordinary door at all. `revise` operates
-only on propositions, datasets, exposure events and reservation assignments,
+only on propositions, datasets, exposure events, reservation assignments
+and dataset overlap assertions (display changes only),
 refusing `source-assertion` and other immutable kinds with `ReviseKindImmutable`.
 `delete` removes one record's file and logs the removal in the root's log
 (available for `source-assertion`). It takes the lock, checks the pins and
 resolves its target first, then requires the permit on the target's kind, then
-refuses act reports, holdings observations, coordination kinds, exposure events
-and reservation assignments (`DeletionKindExcluded`).
+refuses act reports, holdings observations, coordination kinds, exposure events,
+reservation assignments and dataset overlap assertions (`DeletionKindExcluded`).
 
 ## Writer sessions
 
@@ -767,8 +776,11 @@ the function's signature for its optional arguments. It runs these steps:
    The publish is refused if the selection is incomplete (`selection-incomplete`),
    if it is empty (`empty-selection`), if a selected record depends on one left
    out (`closure-incomplete`), or if any selected record breaks a relation
-   signature or assessment edge mirror (`signature-refused`, naming every
-   offending address). Closure follows world relations, a selected
+   signature, assessment edge mirror or dataset comparison check
+   (`signature-refused`, naming every offending address). Preview verifies
+   the assertion and both endpoint declarations. Staging rechecks the
+   assertion itself in snapshot order. Closure follows world relations,
+   including both `compares-dataset` edges, a selected
    reservation assignment's `supersedes` edge (so a published successor carries
    its predecessor chain; other kinds' `supersedes` edges stay outside it), and
    a selected source assertion's `anchored_in` target and `bears_on.proposition`

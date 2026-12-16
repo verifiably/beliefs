@@ -428,6 +428,18 @@ class PublicationPreview:
     records: tuple[tuple[str, str], ...]  # (address, canonical text) in selection order
 
 
+def _invalid_comparison(read: WorldReadView, node: Node) -> bool:
+    if node.kind != "dataset-overlap":
+        return False
+    try:
+        value = stored.dataset_overlap_value(node)
+        for address in (value.left, value.right):
+            stored.check_overlap_endpoint(address, read.get(address))
+    except MalformedRecord:
+        return True
+    return False
+
+
 def publication_preview(
     world: World,
     resolver: CoordinationResolver,
@@ -466,7 +478,9 @@ def publication_preview(
         sorted(
             address
             for address in selection.selected
-            if relation_faults(node := read.get(address), base) or assessment_edges_mismatch(node)
+            if relation_faults(node := read.get(address), base)
+            or assessment_edges_mismatch(node)
+            or _invalid_comparison(read, node)
         )
     )
     if faulty:

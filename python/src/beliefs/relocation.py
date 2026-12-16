@@ -309,6 +309,10 @@ def consolidate(
                         f"{node.id}: the {position} replica in {writer.corpus_id} derives {address}; "
                         "consolidate judges both declarations before it discards one"
                     )
+        if keep_node.kind == "dataset-overlap":
+            # Reconciliation unions edges and stamps the result. It could hide a broken replica.
+            keep_writer._preflight_replace_locked(keep_node, provenance=True)
+            other_writer._preflight_replace_locked(other_node, provenance=True)
         if keep_node.kind == "source-assertion":
             _check_source_assertion_replicas(keep_node, keep_writer, other_node, other_writer)
         _refuse_contract_disagreement(other_node, other_writer, keep_writer)
