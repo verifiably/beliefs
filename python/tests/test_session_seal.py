@@ -13,10 +13,10 @@ from typing import Any
 
 import pytest
 from profiles import BASE
+from session_route_fixtures import STORE_ID, FakeSeam, TracingLock, _plan, _registered
 from test_operation_writes import proposition
 from test_run_session import CEILING
 from test_session_claim import _one_corpus, _store
-from test_session_routes import STORE_ID, FakeSeam, TracingLock, _plan, _registered
 from test_session_writer import DIGEST, PROPOSITIONS, make_session
 
 from beliefs.errors import (
@@ -451,7 +451,7 @@ def test_a_run_session_without_a_store_seals_with_store_none(certified_work):
 
 def test_an_acquisition_close_in_flight_drains_into_the_sealed_tip(certified_work, tmp_path, monkeypatch):
     from holdings_transport_fixtures import Scripted, scripted_seam
-    from test_session_routes import ACQUIRES, _acquisition_request
+    from session_route_fixtures import ACQUIRES, _acquisition_request
 
     from beliefs.permit import WritePermit
 

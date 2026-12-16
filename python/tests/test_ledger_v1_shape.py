@@ -10,9 +10,9 @@ import json
 from typing import Any
 
 import pytest
+from session_route_fixtures import BOTH, STORE_ID, FakeSeam
 from test_operation_writes import proposition
 from test_run_session import CEILING
-from test_session_routes import BOTH, STORE_ID, FakeSeam
 from test_session_seal import GENESIS_DIGEST, STUB_VIEW, WAIT
 from test_session_writer import DIGEST, make_session
 

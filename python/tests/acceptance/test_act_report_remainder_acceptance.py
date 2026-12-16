@@ -20,11 +20,11 @@ from authority import FULL
 from domain_facet_fixtures import PROPOSITION_REF, kwargs_for, over_kwargs, profile_with, seed
 from nodes.core.errors import ExecutionError
 from profiles import BASE, pins_for
+from session_route_fixtures import DIGEST, RECHECKS, _durable_session
 from test_audit_operation import stale_dataset
 from test_holdings_acquire import chain, registrations_of
 from test_operation_writes import proposition
 from test_permit_boundary import WRITE_ENTRY_POINTS, modules, parsed, primitive_callers, relative
-from test_session_routes import DIGEST, RECHECKS, _durable_session
 from test_url_retrieval_acceptance import intents, observer, reduce, registrations, world_over
 from test_world_log_codecs import Chain, ChainOutcome, state_at
 

@@ -30,7 +30,7 @@ from session_doors_fixture import (
     recipient_session,
     successor_session,
 )
-from test_session_routes import TracingLock
+from session_route_fixtures import TracingLock
 from test_session_writer import DIGEST, make_session
 
 from beliefs import stored

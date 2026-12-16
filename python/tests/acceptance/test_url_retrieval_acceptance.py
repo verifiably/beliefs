@@ -36,12 +36,12 @@ from holdings_transport_fixtures import PUBLIC, LocalTlsServer, Scripted, Served
 from nodes.core.errors import ExecutionError
 from nodes.core.frontmatter import node_to_markdown
 from profiles import BASE, pins_for
+from session_route_fixtures import ACQUIRES, ACQUIRES_AND_ADDS, _acquisition_request, _durable_session
 from test_deletion_acceptance import _audit_log
 from test_holdings_acquire import BOUNDS, A, B, digest, ok, registrations_of, request, resource
 from test_holdings_boundary import _intents, context
 from test_holdings_transport import SIGNED_HOP, TOKEN_HOST_HOP
 from test_operation_writes import proposition
-from test_session_routes import ACQUIRES, ACQUIRES_AND_ADDS, _acquisition_request, _durable_session
 from test_session_writer import DIGEST, make_session
 from test_world_log_codecs import Chain, ChainOutcome, state_at
 

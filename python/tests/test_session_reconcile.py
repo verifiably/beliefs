@@ -466,7 +466,7 @@ def test_reconcile_sessions_reads_the_given_store_roots(certified_work):
     """A real store act verifies against the store chain read from the given
     root; a fabricated one is unverified only when that root is read; and the
     constructor reads its own store root."""
-    from test_session_routes import RECHECKS, _durable_session
+    from session_route_fixtures import RECHECKS, _durable_session
     from test_session_writer import DIGEST
 
     from beliefs.holdings.boundary import write
@@ -528,7 +528,7 @@ def test_a_store_write_between_the_chain_and_ledger_reads_is_not_unverified(cert
     import dataclasses
     import threading
 
-    from test_session_routes import RECHECKS, _durable_session
+    from session_route_fixtures import RECHECKS, _durable_session
     from test_session_writer import DIGEST
 
     import beliefs.session as session_module
