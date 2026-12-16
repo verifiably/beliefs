@@ -33,6 +33,7 @@ from beliefs.target import AssessedTarget, target_terms
 
 if TYPE_CHECKING:
     from beliefs.evidence import DependencyEvidence
+    from beliefs.overlap import OverlapInputs
     from beliefs.restriction import ScopeComparison
 
 __all__ = [
@@ -154,6 +155,31 @@ def _scope_contracts(
     return read
 
 
+def _consulted_corpora(
+    closure_nodes: tuple[str, ...], node_corpus: Mapping[str, tuple[str, ...]], pins: Mapping[str, CorpusPins]
+) -> set[str]:
+    return {holder for node in closure_nodes for holder in node_corpus.get(node, ())} or set(pins)
+
+
+def _extend_attribution(
+    ordinary: Mapping[str, tuple[str, ...]], pins: Mapping[str, CorpusPins], overlap: OverlapInputs
+) -> dict[str, tuple[str, ...]]:
+    """Extend a private copy only after verifying the explicit endpoint bindings."""
+    extended = dict(ordinary)
+    endpoints = {row.facet[side] for row in overlap.rows for side in ("left", "right")}
+    if endpoints != set(overlap.endpoint_holders):
+        raise MalformedRecord("malformed-overlap-input: endpoint_holders disagree with selected rows")
+    bindings = {row.id: row.accepted_holders for row in overlap.rows}
+    bindings.update(overlap.endpoint_holders)
+    for ref, holders in bindings.items():
+        if not holders or extended.setdefault(ref, holders) != holders:
+            raise MalformedRecord(f"malformed-overlap-input: {ref} has missing or conflicting holders")
+        for holder in holders:
+            if holder not in pins:
+                raise MalformedRecord(f"malformed-overlap-input: {ref} has no pins for {holder}")
+    return extended
+
+
 def consulted_contracts(
     *,
     claims: Mapping[str, Claim],
@@ -166,6 +192,7 @@ def consulted_contracts(
     collectors: tuple[Collector, ...] = (claim_contracts, assessed_target_contracts),
     scope_comparisons: tuple[ScopeComparison, ...] = (),
     scope_dependencies: DependencyEvidence | None = None,
+    overlap: OverlapInputs | None = None,
 ) -> tuple[tuple[str, str], ...]:
     """The consulted set, as sorted ``(namespace, identity)`` pairs.
 
@@ -176,9 +203,12 @@ def consulted_contracts(
     admission judges. Every collector runs over every paired artefact. An
     `EstimandError` a collector raises (an estimand naming another claim, or one
     its claim does not admit) is a malformed walk input, `MalformedRecord`."""
-    corpora = sorted(
-        {corpus for node in closure_nodes if node in node_corpus for corpus in node_corpus[node]}
-    ) or sorted(pins)
+    selected = _consulted_corpora(closure_nodes, node_corpus, pins)
+    if overlap is not None:
+        extended = _extend_attribution(node_corpus, pins, overlap)
+        closure_nodes += tuple(row.id for row in overlap.rows) + tuple(overlap.endpoint_holders)
+        selected |= _consulted_corpora(closure_nodes, extended, pins)
+    corpora = sorted(selected)
     if not corpora:
         raise MalformedRecord("a derivation consults at least one corpus's pins")
     unpinned_corpora = sorted(set(corpora) - set(pins))

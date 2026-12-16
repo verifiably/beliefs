@@ -205,6 +205,7 @@ class TestAgreement:
             # comparisons and their evidence, never an ordering or priority input.
             "scope_comparisons",
             "scope_dependencies",
+            "overlap",  # Explicit assertion and endpoint holders, with no precedence.
         }
 
 

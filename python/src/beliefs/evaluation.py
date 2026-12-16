@@ -63,6 +63,7 @@ from beliefs.comparability import ComparabilitySnapshot
 from beliefs.consulted import CorpusPins, consulted_contracts
 from beliefs.corpus import ReadView, _absence_of, retraction_standing, run_value
 from beliefs.dataset import ByteObservation, dataset_address
+from beliefs.dataset_overlap import is_dataset_address
 from beliefs.decode import claim_from_stored
 from beliefs.dependencies import Record, read_record, series_dependency_closure
 from beliefs.eligibility import (
@@ -83,6 +84,7 @@ from beliefs.errors import (
     DependencyNotHeld,
     FacetPayloadRefused,
     FacetUndeclared,
+    IdentityError,
     InputOutsideCorpus,
     MalformedRecord,
     ProducerSnapshotMismatch,
@@ -91,12 +93,15 @@ from beliefs.errors import (
     RetractionUnreadable,
     ScienceError,
     ScopeDependencyIneligible,
+    SemanticHashMissing,
+    SemanticHashStale,
 )
 from beliefs.evidence import DependencyEvidence
 from beliefs.facet_read import FACET_READ_DOMAIN, FacetRead, read_observed_facets
 from beliefs.identity import v1
 from beliefs.lineage import LineageSnapshot, absences, retire
 from beliefs.measurement import Observable
+from beliefs.overlap import OverlapInputs, OverlapRow
 from beliefs.policy import PolicyBinding
 from beliefs.profile import ProfileSpec
 from beliefs.proxy_model import ProxyModel, proxy_from_stored
@@ -399,6 +404,55 @@ class _DiscoveryRefused(MalformedRecord):
     pass
 
 
+def _overlap_route(node: Node) -> tuple[str, str]:
+    """Only the envelope participates in routing. Payload checks belong to matching keys."""
+    targets = sorted(edge.target for edge in node.relations)
+    facet = node.facets.get("dataset-overlap")
+    if (
+        len(targets) != 2
+        or targets[0] == targets[1]
+        or not all(is_dataset_address(ref) for ref in targets)
+        or any(e.source != node.id or e.predicate != "compares-dataset" for e in node.relations)
+        or not isinstance(facet, Mapping)
+        or [facet.get("left"), facet.get("right")] != targets
+    ):
+        raise MalformedRecord(f"{node.id}: invalid comparison route")
+    return targets[0], targets[1]
+
+
+class _OverlapIndex:
+    """One lazy routing result per discovery, including a failure shared by searching keys."""
+
+    def __init__(self, copies: Iterable[tuple[str, Node]]) -> None:
+        self._copies = tuple(copies)
+        self._routes: dict[tuple[str, str], dict[str, list[tuple[str, Node]]]] | None = None
+        self._failure: str | None = None
+
+    def _index(self) -> dict[tuple[str, str], dict[str, list[tuple[str, Node]]]]:
+        routes: dict[tuple[str, str], dict[str, list[tuple[str, Node]]]] = {}
+        seen: dict[str, Node] = {}
+        for holder, node in self._copies:
+            pair = _overlap_route(node)
+            previous = seen.setdefault(node.id, node)
+            if stored.semantic_projection(previous) != stored.semantic_projection(node):
+                raise MalformedRecord(f"{node.id}: accepted comparison copies disagree")
+            routes.setdefault(pair, {}).setdefault(node.id, []).append((holder, node))
+        return routes
+
+    def matches(self, searched: tuple[tuple[str, str], ...]) -> dict[str, list[tuple[str, Node]]]:
+        if not searched:
+            return {}
+        if self._failure is not None:
+            raise MalformedRecord(self._failure)
+        if self._routes is None:
+            try:
+                self._routes = self._index()
+            except MalformedRecord as caught:
+                self._failure = str(caught)
+                raise
+        return {ref: copies for pair in searched for ref, copies in self._routes.get(pair, {}).items()}
+
+
 @dataclass(frozen=True)
 class _Discovery:
     view: ReadView | WorldReadView
@@ -416,6 +470,7 @@ class _Discovery:
     verification_targets: Mapping[str, str]
     world: bool
     local_corpus: str | None
+    overlap: _OverlapIndex
 
 
 def _discover(
@@ -442,7 +497,7 @@ def _discover(
         view = view.captured()
     world = isinstance(view, WorldReadView)
     counts = None if selection.policy is None else selection.counts
-    local_corpus = view.corpus_id if counts is not None and not world else None
+    local_corpus = None if world else view.corpus_id
     absent: list[tuple[str, str]] = []
     history: tuple[tuple[str, str], ...] = ()
     if world:
@@ -522,6 +577,7 @@ def _discover(
             {},
             world,
             local_corpus,
+            _OverlapIndex(()),
         )
     standing = retraction_standing(view, facets)
     if counts is not None and world:
@@ -608,6 +664,12 @@ def _discover(
             }:
                 for holder in holders:
                     counts(cast(str, holder), node.id)
+    copies = view._mapped_records() if world else ((view.corpus_id, node) for node in view.iter_stored())
+    overlap = _OverlapIndex(
+        (holder, node)
+        for holder, node in copies
+        if node.kind == "dataset-overlap" and selection.counts(holder, node.id)
+    )
     selection.finish()
     return _Discovery(
         view,
@@ -625,6 +687,7 @@ def _discover(
         verification_targets,
         world,
         local_corpus,
+        overlap,
     )
 
 
@@ -871,6 +934,46 @@ def _retractions_in_scope(discovery: _Discovery, scope: set[str]) -> RetractionE
         ),
         coverage=enumeration.coverage,
     )
+
+
+def _resolve_overlap(
+    discovery: _Discovery, searched: tuple[tuple[str, str], ...], scope: set[str]
+) -> tuple[OverlapInputs, RetractionEnumeration, tuple[ReadRef, ...]]:
+    """Complete one key from the frozen view, without another acceptance call."""
+    from beliefs.world.view import WorldReadView
+
+    view = discovery.view
+    matches = discovery.overlap.matches(searched)
+    direct: dict[str, list[str]] = {ref: [] for ref in matches}
+    for ref, facet in discovery.facets.items():
+        target = cast(Mapping[str, str], facet["target"])
+        if target["arm"] == "node" and target["resolved"] in direct:
+            direct[target["resolved"]].append(ref)
+    rows: list[OverlapRow] = []
+    endpoints: dict[str, tuple[str, ...]] = {}
+    trace: list[ReadRef] = []
+    for ref, copies in sorted(matches.items()):
+        value = stored.dataset_overlap_value(copies[0][1])
+        for _, node in copies[1:]:
+            stored.dataset_overlap_value(node)
+        holders = tuple(sorted({holder for holder, _ in copies}))
+        rows.append(OverlapRow(ref, value.facet(), holders, tuple(sorted(direct[ref]))))
+        trace.append(("dataset-overlap", ref))
+        for address in (value.left, value.right):
+            if address in endpoints:
+                continue
+            if not view.holds(address):
+                raise MalformedRecord(f"{ref}: missing comparison endpoint {address}")
+            try:
+                stored.check_overlap_endpoint(address, view.get(address))
+            except (MalformedRecord, IdentityError, SemanticHashMissing, SemanticHashStale) as caught:
+                raise MalformedRecord(f"{ref}: invalid endpoint {address}: {caught}") from caught
+            endpoints[address] = (
+                _captured_holders(view, address) if isinstance(view, WorldReadView) else (view.corpus_id,)
+            )
+            trace.append(("dataset", address))
+    history = _retractions_in_scope(discovery, scope | matches.keys())
+    return OverlapInputs(searched, tuple(rows), endpoints), history, tuple(trace)
 
 
 def _key_snapshot(snapshot: LineageSnapshot, roots: tuple[str, ...]) -> LineageSnapshot:
