@@ -218,45 +218,6 @@ def _stdlib_excluded(parts: tuple[str, ...]) -> bool:
     return "site-packages" in parts or _distribution_cache(parts)
 
 
-def tree_digest(root: Path, *, label: str) -> str:
-    """Fold a file tree under location-independent logical names."""
-    rows = []
-    for path in sorted(root.rglob("*")):
-        relative = path.relative_to(root)
-        if _stdlib_excluded(relative.parts) or not path.is_file():
-            continue
-        rows.append((f"{label}/{relative.as_posix()}", _file_digest(path)))
-    return _fold(rows)
-
-
-def distribution_digest(dist: importlib.metadata.Distribution) -> str:
-    """Fold all non-derived files enumerated by a distribution RECORD."""
-    name = dist.metadata["Name"]
-    record = dist.read_text("RECORD")
-    if not record:
-        raise MalformedClosure(f"distribution {name!r} has no readable RECORD — its inventory cannot be enumerated")
-    rows = []
-    for row in csv.reader(record.splitlines()):
-        if not row or not row[0]:
-            raise MalformedClosure(f"distribution {name!r} has a malformed RECORD entry")
-        entry = importlib.metadata.PackagePath(row[0])
-        if _distribution_cache(entry.parts):
-            continue
-        located = Path(str(dist.locate_file(entry)))
-        if not located.is_file():
-            raise MalformedClosure(f"distribution {name!r}: RECORD lists {entry} and no such file exists")
-        rows.append((entry.as_posix(), _file_digest(located)))
-    return _fold(rows)
-
-
-def _stdlib_digest() -> str:
-    labelled = {
-        ("stdlib", Path(sysconfig.get_path("stdlib")).resolve()),
-        ("platstdlib", Path(sysconfig.get_path("platstdlib")).resolve()),
-    }
-    return _fold([(label, tree_digest(root, label=label)) for label, root in sorted(labelled)])
-
-
 def _canonical_distribution_name(name: str) -> str:
     return _PEP_503_RUN.sub("-", name).lower()
 

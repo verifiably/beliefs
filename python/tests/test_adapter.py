@@ -2,11 +2,9 @@
 The import-resolution negative and the confinement checks live in
 acceptance/test_confinement_acceptance.py."""
 
-import importlib.metadata
 import inspect
 import json
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -22,12 +20,10 @@ from beliefs.adapter import (
     build_argv,
     capture_bundle,
     create_scratch_root,
-    distribution_digest,
     read_plan,
     read_realized_seeds,
     read_trace,
     run_engine,
-    tree_digest,
     validate_entrypoint,
 )
 from beliefs.errors import ClosureUnsupported, MalformedClosure, PlanUnavailable, SeedClaimMalformed, UnsafeInvocation
@@ -493,92 +489,8 @@ def test_a_dangling_seed_report_symlink_is_refused(tmp_path):
         read_realized_seeds(scratch)
 
 
-def make_fixture_distribution(root: Path) -> Path:
-    # A minimal purpose-built installed distribution: one module, one
-    # dist-info with METADATA and a RECORD listing both files.
-    root.mkdir(parents=True)
-    (root / "demo_fixture.py").write_text("VALUE = 1\n")
-    info = root / "demo_fixture-1.0.dist-info"
-    info.mkdir(parents=True)
-    (info / "METADATA").write_text("Metadata-Version: 2.1\nName: demo-fixture\nVersion: 1.0\n")
-    (info / "RECORD").write_text("demo_fixture.py,,\ndemo_fixture-1.0.dist-info/METADATA,,\n")
-    return info
-
-
-def test_a_byte_mutation_in_a_held_artifact_moves_the_environment_identity(tmp_path):
-    info = make_fixture_distribution(tmp_path / "site")
-    before = distribution_digest(importlib.metadata.Distribution.at(info))
-    (tmp_path / "site" / "demo_fixture.py").write_text("VALUE = 2\n")  # one mutated byte of content
-    after = distribution_digest(importlib.metadata.Distribution.at(info))
-    assert before != after  # the digest is over the artifact BYTES, not a name==version label
-
-
-def test_relocated_identical_bytes_yield_the_same_environment_digest(tmp_path):
-    info = make_fixture_distribution(tmp_path / "site-a")
-    shutil.copytree(tmp_path / "site-a", tmp_path / "elsewhere" / "site-b")
-    relocated = tmp_path / "elsewhere" / "site-b" / "demo_fixture-1.0.dist-info"
-    assert distribution_digest(importlib.metadata.Distribution.at(info)) == distribution_digest(
-        importlib.metadata.Distribution.at(relocated)
-    )
-    # …the same bytes reached via a different path are the same held content:
-    # RECORD-relative names carry no mount point
-
-
-def test_a_record_listed_site_packages_byte_moves_the_distribution_digest(tmp_path):
-    info = make_fixture_distribution(tmp_path / "site")
-    nested = tmp_path / "site" / "vendor" / "site-packages"
-    nested.mkdir(parents=True)
-    artifact = nested / "runtime.py"
-    artifact.write_text("VALUE = 1\n")
-    with (info / "RECORD").open("a") as record:
-        record.write("vendor/site-packages/runtime.py,,\n")
-    before = distribution_digest(importlib.metadata.Distribution.at(info))
-    artifact.write_text("VALUE = 2\n")
-    assert distribution_digest(importlib.metadata.Distribution.at(info)) != before
-
-
 def test_distribution_names_use_pep_503_canonicalization():
     assert _canonical_distribution_name("Demo__Fixture.Name---Extra") == "demo-fixture-name-extra"
-
-
-def make_fixture_stdlib(root: Path) -> Path:
-    # A small tree standing in for a stdlib root — the real stdlib is never
-    # touched; tree_digest is the fold capture_environment applies to it.
-    (root / "lib-dynload").mkdir(parents=True)
-    (root / "random.py").write_text("def seed(n): ...\n")
-    (root / "json").mkdir()
-    (root / "json" / "__init__.py").write_text("def loads(s): ...\n")
-    (root / "lib-dynload" / "fake_ext.so").write_bytes(b"\x7fELF-fixture-extension")
-    return root
-
-
-def test_a_stdlib_byte_mutation_moves_the_environment_identity(tmp_path):
-    original = make_fixture_stdlib(tmp_path / "stdlib-a")
-    shutil.copytree(original, tmp_path / "elsewhere" / "stdlib-b")
-    relocated = tmp_path / "elsewhere" / "stdlib-b"
-    baseline = tree_digest(original, label="stdlib")
-    assert baseline == tree_digest(relocated, label="stdlib")  # relocation-invariant
-    (relocated / "random.py").write_text("def seed(n): return 0\n")  # one mutated source file
-    assert tree_digest(relocated, label="stdlib") != baseline
-    (relocated / "random.py").write_text("def seed(n): ...\n")  # restore the source…
-    (relocated / "lib-dynload" / "fake_ext.so").write_bytes(b"\x7fELF-mutated")
-    assert tree_digest(relocated, label="stdlib") != baseline  # …native extensions move it too
-    # __pycache__ is a derived cache and never enters the fold:
-    (original / "__pycache__").mkdir()
-    (original / "__pycache__" / "random.cpython-311.pyc").write_bytes(b"varying bytes")
-    assert tree_digest(original, label="stdlib") == baseline
-
-
-def test_a_missing_record_listed_artifact_refuses_capture(tmp_path):
-    info = make_fixture_distribution(tmp_path / "site")
-    (tmp_path / "site" / "demo_fixture.py").unlink()  # RECORD still lists it
-    with pytest.raises(MalformedClosure):
-        distribution_digest(importlib.metadata.Distribution.at(info))
-    bare = tmp_path / "bare" / "demo_fixture-1.0.dist-info"
-    bare.mkdir(parents=True)
-    (bare / "METADATA").write_text("Metadata-Version: 2.1\nName: demo-fixture\nVersion: 1.0\n")
-    with pytest.raises(MalformedClosure):
-        distribution_digest(importlib.metadata.Distribution.at(bare))  # no RECORD: unenumerable inventory
 
 
 def test_the_definition_identity_covers_the_snakefile_and_the_family_streams():
