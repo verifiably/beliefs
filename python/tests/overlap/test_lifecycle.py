@@ -97,13 +97,15 @@ def test_closure_requires_both_endpoints():
         assert closure_missing(view, (node.id, *included)) == tuple(sorted({a.id, b.id} - set(included)))
 
 
-@pytest.mark.parametrize("fault", ["omitted", "edge", "endpoint", "address"])
+@pytest.mark.parametrize("fault", ["omitted", "edge", "endpoint", "address", "extra-facet"])
 def test_preview_and_publish_refuse_before_intent(tmp_path, monkeypatch, fault):
     s = wrapper_fixture(tmp_path, monkeypatch)
     node = stored.dataset_overlap_node(comparison(), title="Overlap")
     a, b = dataset("a"), dataset("b")
     if fault == "edge":
         node.relations.pop()
+    elif fault == "extra-facet":
+        node.facets["source"] = {"identifiers": []}
     elif fault == "endpoint":
         b = dataset("c").model_copy(update={"id": b.id})
     elif fault == "address":

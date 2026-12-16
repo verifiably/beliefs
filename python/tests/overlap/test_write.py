@@ -90,3 +90,38 @@ def test_import_resolves_overlay_and_preserves_issuer(tmp_path):
     node = stored.dataset_overlap_node(value, title="Imported")
     _import(writer, [node, dataset("b"), dataset("a")])
     assert stored.dataset_overlap_value(writer.read_view.get(node.id)) == value
+
+
+def test_whole_reader_leaves_namespaced_facets_to_the_profile():
+    node = stored.dataset_overlap_node(comparison(), title="Comparison")
+    node.facets["example/note"] = {"detail": "opaque"}
+    assert stored.dataset_overlap_value(node) == comparison()
+    node.facets["source"] = {"identifiers": []}
+    with pytest.raises(MalformedRecord, match="unexpected facet"):
+        stored.dataset_overlap_value(node)
+
+
+def test_extra_base_facet_refuses_only_matching_reads(tmp_path):
+    from dataclasses import replace
+
+    from fixtures_cut4 import reopen
+    from test_evaluation import OTHER_PROPOSITION_REF, _observations
+
+    from beliefs import evaluation
+    from beliefs.belief import Belief, Refused
+
+    from .records import captured, gathered, witness
+
+    f = captured(tmp_path)
+    node = f.view.get(witness().id)
+    node.facets["source"] = {"identifiers": []}
+    raw_write(tmp_path, node)
+    f = replace(
+        f, view=reopen(tmp_path), availability=replace(f.availability, observations=_observations("a", "b", "c"))
+    )
+    answer = evaluation.evaluate_over(f.view, f.proposition, **f.kwargs)
+    assert isinstance(answer, Refused) and answer.reason.startswith("malformed-input:")
+    with pytest.raises(MalformedRecord, match="unexpected facet"):
+        gathered(f)
+    other = evaluation.evaluate_over(f.view, OTHER_PROPOSITION_REF, **f.kwargs)
+    assert isinstance(other, Belief) and other.value == -1

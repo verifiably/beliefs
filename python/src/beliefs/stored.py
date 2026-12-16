@@ -1297,6 +1297,11 @@ def dataset_overlap_node(value: DatasetOverlap, *, title: str, body: str = "") -
 
 def dataset_overlap_value(node: Node) -> DatasetOverlap:
     """Read a complete comparison without resolving either dataset."""
+    # Domain facets are validated by the active profile. The base set is closed.
+    allowed = {"dataset-overlap", DISPLAY_FACET, SEMANTIC_IDENTITY_FACET}
+    for name in node.facets:
+        if "/" not in name and name not in allowed:
+            raise MalformedRecord(f"{node.id}: unexpected facet {name!r} on dataset-overlap")
     facet = _facet(node, "dataset-overlap")
     if node.kind != "dataset-overlap" or facet is None or display_facet_malformed(node):
         raise MalformedRecord(f"{node.id}: malformed dataset-overlap record")
