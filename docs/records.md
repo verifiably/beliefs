@@ -169,12 +169,12 @@ each predicate's signature:
 
 The write boundary enforces every declared relation signature in the table
 above on every world and prose record (`RelationSignatureRefused`: each edge
-must be owned by its bearer, carry a declared predicate, and match `sources`,
-`targets` and `same_kind`, with prose records permitting undeclared predicates
-and coordination records outside the check), requires a current assessment's
-edges to match the exact `assesses` and `produced_by` pair its facet names
-(`SignatureRefused`, `assessment-edge-mismatch`), and additionally enforces
-these resolving-target and family checks:
+must carry a declared predicate, be owned by its bearer, and match `sources`,
+`targets` and `same_kind`; a prose record's edge with an undeclared predicate is
+not checked further, and coordination records are outside the check), requires a
+current assessment's edges to match the exact `assesses` and `produced_by` pair
+its facet names (`SignatureRefused`, `assessment-edge-mismatch`), and
+additionally enforces these resolving-target and family checks:
 
 - an `assesses` target must resolve in the corpus and be a proposition;
 - a `supersedes` edge to a record of another kind is refused;
@@ -1036,7 +1036,9 @@ A `retraction` targets one of three arms:
 Its `reason` is one of `authored-error`, `corrupt-input`, `defective-code`,
 `environment-miscapture`, `false-certification`, `upstream-retraction` and
 `wrong-route`. It also carries a non-empty `rationale`, at least one ground, its
-`actor` and `event_token`, and an optional `successor`.
+`actor` and `event_token`, and an optional `successor`. Each ground is a typed
+ref that spells a retraction, verification or source; a ground of any other kind
+is refused as `target-kind`, and a ground need not resolve.
 
 A `node` retraction emits one `retracts` edge to `target.ref` and one `grounded-in`
 edge per ground; `route` and `snapshot` retractions emit `grounded-in` edges only

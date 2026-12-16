@@ -485,9 +485,10 @@ The write boundary and corpus audit enforce relation endpoint signatures from
 the existing base v6 contract. All compiled pins stay the same. Older route
 retractions carry a `retracts` edge to the dataset, and older node retractions
 with a successor carry a `succeeded-by` edge. The new reader flags those shapes
-and standing can fail. Older readers also reject the new route shape and the new
-node shape with a successor, even when their pins match. Use a science version
-that reads a route retraction's dataset from its facet.
+and standing can fail. Every import into a corpus that holds one is also
+refused, even when the bundle is unrelated. Older readers also reject the new
+route shape and the new node shape with a successor, even when their pins match.
+Use a science version that reads a route retraction's dataset from its facet.
 
 1. Finish every pending publish with the kernel that opened it. Use
    `pending_publishes` to list unfinished publishes and `resume_publish` to

@@ -142,12 +142,12 @@ field rather than read as an implicit upgrade.
   (declared kinds), and an optional `same_kind`, which requires `sources` and
   `targets` to be equal sets. `composes` must be composite → proposition. A
   relation signature binds every world and prose record at write time and in
-  audit: each edge must be owned by its bearer (`source` equal to its `id` or
-  one of its `deprecated_ids`), its predicate must be declared (prose records
-  permit undeclared predicates while still owning their edges and obeying
-  declared predicates), and the bearer's kind and target's spelled kind prefix
-  must satisfy `sources`, `targets` and `same_kind`. Coordination records lie
-  outside this check.
+  audit: each edge's predicate must be declared, the edge must be owned by its
+  bearer (`source` equal to its `id` or one of its `deprecated_ids`), and the
+  bearer's kind and target's spelled kind prefix must satisfy `sources`,
+  `targets` and `same_kind`. On a prose record, an edge with an undeclared
+  predicate is permitted and not checked further, its ownership included.
+  Coordination records lie outside this check.
 - A base facet is either `reader`-shaped, naming its reader, or `schema`-shaped,
   declaring `fields`.
 

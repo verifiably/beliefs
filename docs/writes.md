@@ -242,14 +242,14 @@ Every world or prose write through `add`, `supersede`, `retract`,
 preflight or `relocation.consolidate` also checks each edge of the record
 against the compiled profile's relation signatures, after the family checks and
 before governed-stamp, lossless rendering and collision checks. Every edge must
-be owned by the record (`source` equal to its `id` or one of its
-`deprecated_ids`), carry a declared predicate (prose records permit undeclared
-predicates, still own their edges, and are checked on declared predicates), and
-match the predicate's declared source kind, target spelled kind and `same_kind`
-rule (`RelationSignatureRefused`, a subclass of `SignatureRefused`, with
-`reason` in `undeclared-predicate`, `unowned-edge`, `source-kind` or
-`target-kind`). A current assessment's edges must also equal the exact
-`assesses` and `produced_by` pair its facet names (`SignatureRefused` naming
+carry a declared predicate, be owned by the record (`source` equal to its `id`
+or one of its `deprecated_ids`), and match the predicate's declared source kind,
+target spelled kind and `same_kind` rule (`RelationSignatureRefused`, a subclass
+of `SignatureRefused`, with `reason` in `undeclared-predicate`, `unowned-edge`,
+`source-kind` or `target-kind`). On a prose record, an edge with an undeclared
+predicate is permitted and not checked further, its ownership included. A
+current assessment's edges must also equal the exact `assesses` and
+`produced_by` pair its facet names (`SignatureRefused` naming
 `assessment-edge-mismatch`). Coordination records lie outside this check, and
 `revise`, `correct_identifier` and publication staging do not run it. On
 `import_bundle`, a per-member `RelationSignatureRefused` or `SignatureRefused`
