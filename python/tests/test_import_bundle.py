@@ -588,7 +588,7 @@ def test_member_that_cannot_round_trip_refuses_before_payload(writer_with_port):
         title="roundtrip",
         facets={"display": {"display_statement": "valid prose"}},
         relations=[
-            Relation(source="discussion:roundtrip", predicate="supersedes", target="discussion:old"),
+            Relation(source="discussion:roundtrip", predicate="refers-to", target="discussion:old"),
             Relation(source="discussion:roundtrip", predicate="relatesTo", target="discussion:other"),
         ],
     )

@@ -750,7 +750,7 @@ def test_retraction_never_removes_its_target_durably(durable_writer):
             "_delete_locked",
             lambda self, ref: calls.append(ref) or original(self, ref),
         )
-        writer.retract(retraction_for(target, "grounds"))
+        writer.retract(retraction_for(target, "verification:grounds"))
 
     assert calls == [], "the retraction operation never reaches the delete seam"
     assert path_for(writer.root, target.id).read_bytes() == before
@@ -1202,7 +1202,7 @@ def test_boundary_reresolution_after_a_durable_delete(durable_writer):
     never by a filesystem call."""
     writer = _adopted(open_corpus(durable_writer.root, authority=FULL, profile=WITH_BIOLOGY), pins=PINS)
     target = mint_eligible_assessment(writer)
-    record = retraction_for(target, "grounds")
+    record = retraction_for(target, "verification:grounds")
     original_refuse = CorpusWriter._refuse
 
     def delete_target_then_refuse(self, node, **kwargs):

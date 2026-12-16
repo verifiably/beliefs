@@ -166,7 +166,13 @@ def test_a_raw_extra_edge_is_reported_as_edge_mismatch(predicate, writer, source
             }
         ),
     )
-    assert _codes(writer) == [("source-assertion-edge-mismatch", with_extra.id)]
+    relation_code = "relation-undeclared-predicate" if predicate == "frobs" else "relation-source-kind"
+    assert _codes(writer) == sorted(
+        [
+            (relation_code, with_extra.id),
+            ("source-assertion-edge-mismatch", with_extra.id),
+        ]
+    )
 
 
 def test_a_raw_assesses_edge_reports_eligibility_and_edge_mismatch(writer, source, proposition):
@@ -183,6 +189,7 @@ def test_a_raw_assesses_edge_reports_eligibility_and_edge_mismatch(writer, sourc
     assert _codes(writer) == sorted(
         [
             ("eligibility-unmet", with_assesses.id),
+            ("relation-source-kind", with_assesses.id),
             ("source-assertion-edge-mismatch", with_assesses.id),
         ]
     )
@@ -264,7 +271,13 @@ def _malformed_node(source_id: str, proposition_id: str, damage: str, index: int
         extra = Relation(source=node.id, predicate=stored.ANCHORED_IN, target="source:" + "b" * 64)
         node = node.model_copy(update={"relations": [*node.relations, extra]})
     elif damage == "wrong id":
-        node = node.model_copy(update={"id": "source-assertion:" + "9" * 64})
+        wrong_id = "source-assertion:" + "9" * 64
+        node = node.model_copy(
+            update={
+                "id": wrong_id,
+                "relations": [Relation(source=wrong_id, predicate=stored.ANCHORED_IN, target=source_id)],
+            }
+        )
     else:
         raise ValueError(f"unknown damage: {damage!r}")
     return node

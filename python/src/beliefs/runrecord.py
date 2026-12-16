@@ -25,7 +25,7 @@ from beliefs.errors import MalformedClosure, MalformedRecord, RecipeVersionUnsup
 from beliefs.identity import v1
 from beliefs.permit import Authority
 from beliefs.production import mint_dataset
-from beliefs.profile import ProfileSpec
+from beliefs.profile import ProfileSpec, shipped_base
 from beliefs.recipe import (
     ASSESSMENT_ROLES,
     CAPABILITIES,
@@ -54,6 +54,7 @@ from beliefs.recipe import (
     run_domain_for_projection,
 )
 from beliefs.recipe import run_domain_for as _run_domain_for
+from beliefs.relation_signature import relation_faults
 from beliefs.sealed import sealed
 from beliefs.spec import Deterministic, ExclusionCertification, RealizedSeeds, Seeded, SeedPlan, StochasticUnseeded
 
@@ -827,6 +828,10 @@ def publication_plan(
     record_id = run_ref(address)
     if node.id != record_id:
         raise MalformedRecord(f"the stored node id {node.id!r} disagrees with the bridge's {record_id!r}")
+    base = shipped_base()
+    if faults := relation_faults(node, base):
+        fault = faults[0]
+        raise MalformedClosure(f"{node.id}: {fault.reason}: {fault.source} {fault.predicate} {fault.target}")
     run_op = CreateOp(path, node_to_markdown(node).encode("utf-8"))
     if produces is None:
         return record_id, path, (run_op,)
@@ -846,6 +851,9 @@ def publication_plan(
         resources=[{"name": name, "digest": digest} for name, digest in closure.result.outputs],
         basis=basis_payload,
     )
+    if faults := relation_faults(dataset_node, base):
+        fault = faults[0]
+        raise MalformedClosure(f"{dataset_node.id}: {fault.reason}: {fault.source} {fault.predicate} {fault.target}")
     dataset_op = CreateOp(
         path_for_node_id(dataset_node.id),
         node_to_markdown(dataset_node).encode("utf-8"),

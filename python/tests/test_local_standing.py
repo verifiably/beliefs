@@ -259,3 +259,81 @@ def test_a_snapshot_arm_retraction_is_a_vertex_and_never_refuses_the_local_read(
     view = seed(tmp_path, target, retraction)
 
     assert corpus.standing_in_local_view(view, target.id) is True
+
+
+def test_old_retraction_shapes_report_shape_detail_and_refuse_standing(tmp_path):
+    from nodes.core.relations import Relation
+
+    from beliefs.relation_signature import relation_faults
+
+    # 1. Old node retraction with a `retraction:` successor carrying `succeeded-by`.
+    target = assessment()
+    target_digest = stored.stored_semantic_hash(target)
+    assert target_digest is not None
+    old_node = stored.retraction_node(
+        title="old node with successor",
+        target=stored.NodeTarget(target.id, target.id, target_digest),
+        reason="defective-code",
+        rationale="replaced",
+        grounds=("verification:v1",),
+        actor=ACTOR,
+        event_token="old-node-succ",
+        successor="retraction:r-succ",
+    )
+    old_node.relations = [
+        *[r for r in old_node.relations if r.predicate != stored.SUCCEEDED_BY],
+        Relation(source=old_node.id, predicate=stored.SUCCEEDED_BY, target="retraction:r-succ"),
+    ]
+    # Satisfies relation signatures; only the controlled shape check catches it.
+    assert relation_faults(old_node, BASE) == ()
+    node_view = seed(tmp_path / "node_shape", target, old_node)
+    node_findings = [f for f in corpus.corpus_check(node_view, BASE) if f.ref == old_node.id]
+    assert [(f.code, f.detail) for f in node_findings] == [("retraction-target-invalid", "shape")]
+    with pytest.raises(MalformedRecord):
+        corpus.standing_in_local_view(node_view, target.id)
+
+    # 2. Old route retraction carrying a `retracts` edge to its dataset.
+    dataset = stored.dataset_node(
+        title="derived",
+        resources=[{"name": "matrix", "digest": "sha256:" + "ab" * 32}],
+        basis={"tag": "single", "routes": [{"identity": "route:one"}]},
+    )
+    ds_digest = stored.stored_semantic_hash(dataset)
+    assert ds_digest is not None
+    old_route = stored.retraction_node(
+        title="old route",
+        target=stored.RouteTarget(dataset.id, dataset.id, ds_digest, "route:one"),
+        reason="wrong-route",
+        rationale="old route shape",
+        grounds=("verification:v1",),
+        actor=ACTOR,
+        event_token="old-route",
+    )
+    old_route.relations = [
+        Relation(source=old_route.id, predicate=stored.RETRACTS, target=dataset.id),
+        *[r for r in old_route.relations if r.predicate != stored.RETRACTS],
+    ]
+    route_view = seed(tmp_path / "route_shape", dataset, old_route)
+    route_findings = [
+        f
+        for f in corpus.corpus_check(route_view, BASE)
+        if f.ref == old_route.id and f.code == "retraction-target-invalid"
+    ]
+    assert [(f.code, f.detail) for f in route_findings] == [("retraction-target-invalid", "shape")]
+    with pytest.raises(MalformedRecord):
+        corpus.standing_in_local_view(route_view, dataset.id)
+
+
+def test_well_shaped_retraction_with_unresolved_target_keeps_target_detail(tmp_path):
+    missing = stored.retraction_node(
+        title="missing target",
+        target=stored.NodeTarget("assessment:missing", "assessment:missing", "sha256:" + "ab" * 32),
+        reason="defective-code",
+        rationale="absent",
+        grounds=("verification:v1",),
+        actor=ACTOR,
+        event_token="missing-target",
+    )
+    view = seed(tmp_path, missing)
+    findings = [f for f in corpus.corpus_check(view, BASE) if f.ref == missing.id]
+    assert [(f.code, f.detail) for f in findings] == [("retraction-target-invalid", "target")]

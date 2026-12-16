@@ -81,29 +81,11 @@ def _duplicate_datasets(tmp_path, *, writers=None):
         resources=[{"name": "data", "digest": "sha256:" + "d" * 64}],
         basis={"tag": "single", "routes": [_basis_route("z")]},
     ).model_copy(update={"deprecated_ids": ["dataset:old-a"]})
-    keep.relations = [
-        Relation(source=keep.id, predicate="derived-from", target="dataset:z"),
-        Relation(
-            source=keep.id,
-            predicate="shared",
-            target="dataset:shared",
-            attrs={"authored": "keep"},
-        ),
-    ]
     other = stored.dataset_node(
         title="other title",
         resources=[{"name": "data", "digest": "sha256:" + "d" * 64}],
         basis={"tag": "single", "routes": [_basis_route("a")]},
     ).model_copy(update={"deprecated_ids": ["dataset:old-b"]})
-    other.relations = [
-        Relation(source=other.id, predicate="derived-from", target="dataset:a"),
-        Relation(
-            source=other.id,
-            predicate="shared",
-            target="dataset:shared",
-            attrs={"authored": "other"},
-        ),
-    ]
     return keep_writer, other_writer, keep_writer.add(keep), other_writer.add(other)
 
 
@@ -357,16 +339,7 @@ def test_consolidate_unions_relations_and_preserves_both_bases(tmp_path):
     assert survivor.uid == keep.uid
     assert survivor.title == keep.title
     assert survivor.facets[stored.DATASET_FACET] == keep.facets[stored.DATASET_FACET]
-    assert survivor.relations == [
-        Relation(source=keep.id, predicate="derived-from", target="dataset:a"),
-        Relation(source=keep.id, predicate="derived-from", target="dataset:z"),
-        Relation(
-            source=keep.id,
-            predicate="shared",
-            target="dataset:shared",
-            attrs={"authored": "keep"},
-        ),
-    ]
+    assert survivor.relations == []
     assert survivor.facets[stored.LINEAGE_BASIS_FACET] == {
         "tag": "conflict",
         "routes": [_basis_route("a"), _basis_route("z")],
@@ -381,6 +354,60 @@ def test_consolidate_unions_relations_and_preserves_both_bases(tmp_path):
     )
     with pytest.raises(RefError):
         other_writer.read_view.get(other.id)
+
+
+def test_consolidate_unions_relations_on_prose_replicas(tmp_path):
+    keep_writer = _writer(tmp_path / "prose-keep", domains=PINS.domains)
+    other_writer = _writer(tmp_path / "prose-other", domains=PINS.domains)
+    keep = keep_writer.add(
+        Node(
+            id="discussion:shared-topic",
+            kind="discussion",
+            title="kept title",
+            relations=[
+                Relation(source="discussion:shared-topic", predicate="notes", target="dataset:z"),
+                Relation(
+                    source="discussion:shared-topic",
+                    predicate="shared",
+                    target="dataset:shared",
+                    attrs={"authored": "keep"},
+                ),
+            ],
+        )
+    )
+    other = other_writer.add(
+        Node(
+            id="discussion:shared-topic",
+            kind="discussion",
+            title="other title",
+            relations=[
+                Relation(source="discussion:shared-topic", predicate="notes", target="dataset:a"),
+                Relation(
+                    source="discussion:shared-topic",
+                    predicate="shared",
+                    target="dataset:shared",
+                    attrs={"authored": "other"},
+                ),
+            ],
+        )
+    )
+
+    survivor, _, _ = relocation.consolidate(
+        (keep_writer, keep.id),
+        (other_writer, other.id),
+        **CONSOLIDATE_FIELDS,
+    )
+
+    assert survivor.relations == [
+        Relation(source=keep.id, predicate="notes", target="dataset:a"),
+        Relation(source=keep.id, predicate="notes", target="dataset:z"),
+        Relation(
+            source=keep.id,
+            predicate="shared",
+            target="dataset:shared",
+            attrs={"authored": "keep"},
+        ),
+    ]
 
 
 def test_consolidate_refuses_a_domain_facet_across_identities(tmp_path):

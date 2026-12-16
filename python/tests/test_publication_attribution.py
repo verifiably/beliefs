@@ -896,3 +896,120 @@ def test_v4_destination_pins_use_the_written_root_and_the_v3_attribution_rule():
         "physics": "physics:" + "a" * 64,
         "biology": "biology:" + "c" * 64,
     }
+
+
+def _mismatched_assessment(assessment_id: str = "assessment:a") -> Node:
+    """A current assessment whose `produced_by` edge disagrees with its facet."""
+    from fixtures_cut3 import typed_target
+    from nodes.core.relations import Relation
+
+    slug = assessment_id.split(":", 1)[1]
+    node = stored.assessment_node(
+        slug,
+        title="mismatched",
+        spec="analysis-spec:s1",
+        run="run:a",
+        proposition="proposition:p1",
+        outcome="supported",
+        interpretation_rule="median-difference/v1",
+        target=typed_target(),
+    )
+    node.relations = [
+        Relation(source=node.id, predicate=stored.PRODUCED_BY, target="run:other")
+        if r.predicate == stored.PRODUCED_BY
+        else r
+        for r in node.relations
+    ]
+    return node
+
+
+def test_signature_refused_on_faulty_selected_run_before_intent(tmp_path, monkeypatch):
+    from nodes.core.relations import Relation
+
+    import beliefs.publish as act
+    from beliefs.world import load_manifest
+
+    s = wrapper_fixture(tmp_path, monkeypatch, writer_version=3)
+    s.read.get("run:b").relations.append(Relation(source="run:b", predicate="frobs", target="run:b"))
+
+    with pytest.raises(PublicationRefused) as preview_caught:
+        act.publication_preview(
+            cast(Any, s.world),
+            cast(Any, s.resolver),
+            s.view,
+            own_pins=load_manifest(s.writer.root).profile,
+        )
+    assert preview_caught.value.reason == "signature-refused"
+    assert preview_caught.value.refs == ("run:b",)
+
+    before = tuple(s.writer.read_view.iter_stored())
+    with pytest.raises(PublicationRefused) as caught:
+        s.run()
+    assert caught.value.reason == "signature-refused"
+    assert caught.value.refs == ("run:b",)
+    assert s.calls == []
+    assert not (s.ops / "publish").exists() and list(s.ops.iterdir()) == []
+    assert tuple(s.writer.read_view.iter_stored()) == before
+
+
+def test_signature_refused_on_assessment_edge_mismatch_and_sorted_refs(tmp_path, monkeypatch):
+    from nodes.core.relations import Relation
+
+    import beliefs.publish as act
+    from beliefs.world import load_manifest
+
+    s = wrapper_fixture(tmp_path, monkeypatch, writer_version=3)
+    bad_assessment = _mismatched_assessment("assessment:a")
+    s.captures[s.a] = (bad_assessment, *s.captures[s.a])
+    orig_get = s.read.get
+    s.read.get = lambda ref: bad_assessment if ref == bad_assessment.id else orig_get(ref)
+    orig_holders = s.read.holders_of
+    s.read.holders_of = lambda ref: (s.a,) if ref == bad_assessment.id else orig_holders(ref)
+    orig_resolve = s.read.resolve
+    s.read.resolve = lambda ref: (
+        ref if ref in {bad_assessment.id, "proposition:p1", "run:a", "run:other"} else orig_resolve(ref)
+    )
+    orig_eval = act.evaluate_query
+    sel_only_assessment = SimpleNamespace(
+        complete=True, selected=(bad_assessment.id, "run:a", "run:b"), contributing=(s.a, s.b), absent=(), unresolved=()
+    )
+    monkeypatch.setattr(act, "evaluate_query", lambda read, query: sel_only_assessment)
+    monkeypatch.setattr(act, "closure_missing", lambda read, selected: ())
+
+    # Assessment mismatch alone triggers signature-refused naming the assessment.
+    with pytest.raises(PublicationRefused) as single:
+        act.publication_preview(
+            cast(Any, s.world),
+            cast(Any, s.resolver),
+            s.view,
+            own_pins=load_manifest(s.writer.root).profile,
+        )
+    assert single.value.reason == "signature-refused"
+    assert single.value.refs == (bad_assessment.id,)
+
+    # Multiple faulty records are returned sorted in refs.
+    s.read.get("run:b").relations.append(Relation(source="run:b", predicate="frobs", target="run:b"))
+    with pytest.raises(PublicationRefused) as both:
+        act.publication_preview(
+            cast(Any, s.world),
+            cast(Any, s.resolver),
+            s.view,
+            own_pins=load_manifest(s.writer.root).profile,
+        )
+    assert both.value.reason == "signature-refused"
+    assert both.value.refs == (bad_assessment.id, "run:b")
+    _ = orig_eval
+
+
+def test_conforming_selection_previews_cleanly(tmp_path, monkeypatch):
+    import beliefs.publish as act
+    from beliefs.world import load_manifest
+
+    s = wrapper_fixture(tmp_path, monkeypatch, writer_version=3)
+    preview = act.publication_preview(
+        cast(Any, s.world),
+        cast(Any, s.resolver),
+        s.view,
+        own_pins=load_manifest(s.writer.root).profile,
+    )
+    assert preview.selected == ("run:a", "run:b")

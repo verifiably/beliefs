@@ -1494,7 +1494,6 @@ def retraction_node(
             "resolved": target.resolved,
             "content_identity": target.content_identity,
         }
-        target_ref = target.ref
     elif isinstance(target, RouteTarget):
         target_mapping = {
             "arm": "route",
@@ -1503,7 +1502,6 @@ def retraction_node(
             "content_identity": target.content_identity,
             "route_identity": target.route_identity,
         }
-        target_ref = target.dataset
     elif isinstance(target, SnapshotTarget):
         if target.subject_kind not in SNAPSHOT_SUBJECT_KINDS:
             raise MalformedRecord(f"a snapshot target's subject kind is one of {SNAPSHOT_SUBJECT_KINDS}")
@@ -1514,7 +1512,6 @@ def retraction_node(
             "subject_kind": target.subject_kind,
             "subject_identity": target.subject_identity,
         }
-        target_ref = None
     else:
         raise MalformedRecord("a retraction target arm is NodeTarget, RouteTarget or SnapshotTarget")
     if not all(type(value) is str and value for value in target_mapping.values()):
@@ -1551,10 +1548,10 @@ def retraction_node(
     except LoneSurrogate as exc:
         raise MalformedRecord("a retraction identity field is not canonically encodable") from exc
     node_id = f"retraction:{slug}"
-    relations = [] if target_ref is None else [Relation(source=node_id, predicate=RETRACTS, target=target_ref)]
+    relations = (
+        [Relation(source=node_id, predicate=RETRACTS, target=target.ref)] if isinstance(target, NodeTarget) else []
+    )
     relations.extend(Relation(source=node_id, predicate=GROUNDED_IN, target=ground) for ground in grounds_list)
-    if successor is not None and target_ref is not None:
-        relations.append(Relation(source=node_id, predicate=SUCCEEDED_BY, target=successor))
     return _node("retraction", slug, title, {RETRACTION_FACET: facet}, relations)
 
 

@@ -427,9 +427,10 @@ def test_a_pre_grammar_spec_and_assessment_audit_under_their_own_codes_and_the_a
 
     audit = audit_world(world, epoch, evidence=published.evidence, profile=BASE)
 
-    found = {f.ref: f.code for f in audit.corpora[ALPHA]}
-    assert found[spec_node.id] == "spec-pre-grammar"
-    assert found[assessment_node.id] == "assessment-pre-grammar"
+    spec_codes = {f.code for f in audit.corpora[ALPHA] if f.ref == spec_node.id}
+    assessment_codes = {f.code for f in audit.corpora[ALPHA] if f.ref == assessment_node.id}
+    assert spec_codes == {"spec-pre-grammar"}
+    assert assessment_codes == {"assessment-edge-mismatch", "assessment-pre-grammar"}
     # Keyed to the two pre-grammar records: `found` keeps one code per ref, and the
     # publish_corpus assessment's own `derivation-malformed` (its `testing/affects`
     # estimand under BASE) stood masked behind an eligibility finding until the cross-corpus citation was supported

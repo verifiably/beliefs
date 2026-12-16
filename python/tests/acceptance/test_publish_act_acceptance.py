@@ -21,9 +21,13 @@ import pytest
 from atoms.coordinator.lifecycle import RootOperationMismatch
 from authority import ACTOR, FULL
 from coordination_fixtures import content_for, coordination_profile, raw_add
+from dataset_fixtures import dataset_ref
 from durable_fixture import pinned
+from fixtures_cut4 import raw_write
 from nodes.core.frontmatter import node_to_markdown
+from nodes.core.node import Node
 from nodes.core.paths import path_for_node_id
+from nodes.core.relations import Relation
 from profiles import BASE, WITH_BIOLOGY, WITH_BIOLOGY_OTHER, pins_for
 from test_world_receipts import hold_shipped
 from test_world_selection import topic_nodes
@@ -261,18 +265,39 @@ def _query(*kinds):
     return {"version": "science.view-query.v1", "clauses": [{"all": [{"kinds": list(kinds)}]}]}
 
 
+def _admit_root(s, root: Path) -> None:
+    """Reopen the source world over one more corpus root and admit it."""
+    config = WorldConfig(s.world.config.world_root, s.world.config.world_id, (*s.world.config.corpus_roots, root))
+    s.setup_world = open_world(config, authority=SETUP)
+    s.setup_world.admit(root, provenance=Fresh())
+    s.world = open_world(config, authority=AUTHORITY)
+
+
 def _pins_disagree(s):
     """Two more corpora whose biology pins disagree, both covered, their datasets
     selected by the view's own query (datasets and runs, so the closure is complete)."""
     ids = []
     for profile, title in ((WITH_BIOLOGY, "bio-1"), (WITH_BIOLOGY_OTHER, "bio-2")):
         corpus_id, root, _ = s.corpus(profile, nodes=(stored.dataset_node(title=title, resources=pinned()),))
-        config = WorldConfig(s.world.config.world_root, s.world.config.world_id, (*s.world.config.corpus_roots, root))
-        s.setup_world = open_world(config, authority=SETUP)
-        s.setup_world.admit(root, provenance=Fresh())
-        s.world = open_world(config, authority=AUTHORITY)
+        _admit_root(s, root)
         ids.append(corpus_id)
     epoch.build_epoch(s.setup_world, coverage=frozenset({s.a, s.b, *ids}), bindings=hold_shipped(s.setup_world))
+    return {}
+
+
+def _faulty_run() -> Node:
+    """A run that names itself under a predicate the base does not declare."""
+    node = stored.run_node("faulty", title="faulty", spec="s")
+    node.relations = [Relation(source=node.id, predicate="frobs", target=node.id)]
+    return node
+
+
+def _signature_refused(s):
+    """One more covered corpus holding a run with an undeclared edge, written behind the boundary."""
+    corpus_id, root, _ = s.corpus()
+    raw_write(root, _faulty_run())
+    _admit_root(s, root)
+    epoch.build_epoch(s.setup_world, coverage=frozenset({s.a, s.b, corpus_id}), bindings=hold_shipped(s.setup_world))
     return {}
 
 
@@ -305,7 +330,12 @@ def _absent(s):
 
 STEP_0 = {
     "empty-selection": (lambda s: _revise_query(s, _query("verification")) or {}, PublicationRefused, ()),
-    "closure-incomplete": (lambda s: _revise_query(s, _query("dataset")) or {}, PublicationRefused, ("run:r-b",)),
+    "closure-incomplete": (
+        lambda s: _revise_query(s, _query("run")) or {},
+        PublicationRefused,
+        tuple(sorted((dataset_ref("d-a"), dataset_ref("d-b")))),
+    ),
+    "signature-refused": (_signature_refused, PublicationRefused, (_faulty_run().id,)),
     "pins-disagree": (_pins_disagree, PublicationRefused, ()),
     "coordination-unpinned": (_coordination_v1, PublicationRefused, ()),
     "selection-incomplete": (_absent, PublicationRefused, ()),

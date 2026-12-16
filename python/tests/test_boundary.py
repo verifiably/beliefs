@@ -547,6 +547,84 @@ def test_an_accession_is_refused_and_no_fallback_synthesizes_a_dataset(tmp_path)
     assert outcome.report is not None and not hasattr(outcome, "dataset")
 
 
+def test_non_dataset_input_refuses_before_intent_on_both_entry_points(tmp_path, monkeypatch):
+    _forbid_engines(monkeypatch)
+
+    # 1. execute_production_run through an ordinary port
+    code_p, held_p = stage(tmp_path / "prod", snakefile=SNAKEFILE_PRODUCTION)
+    export_dir = tmp_path / "prod_export"
+    export_dir.mkdir()
+    port_p = MemoryPort()
+    prod_outcome = execute_production_run(
+        inputs=(RecipeInput(role="transforms", dataset="proposition:p", content="sha256:" + "0" * 64),),
+        parameters={},
+        nondeterminism=Deterministic(),
+        port=port_p,
+        boundary_policy=MINIMAL_POLICY,
+        definition=definition(snakefile=SNAKEFILE_PRODUCTION),
+        code_roots=(code_p,),
+        held_inputs={"proposition:p": held_p / "data.txt"},
+        entrypoint="code/workflow/Snakefile",
+        targets=("outputs/result.txt",),
+        declared_outputs=("outputs/result.txt",),
+        observer="observer-1",
+        started_at="2026-08-12T00:00:00Z",
+        host_realization="host-a",
+        scratch_base=tmp_path / "prod_scratch",
+        output_dir=export_dir,
+        cores=1,
+    )
+    assert isinstance(prod_outcome, RunRefused)
+    assert prod_outcome.reason == "input-not-a-dataset"
+    assert prod_outcome.report is not None
+    assert prod_outcome.intent is None
+    assert prod_outcome.registration is None
+    assert list(export_dir.iterdir()) == []
+
+    # 2. execute_assessment_run through an ordinary port
+    bad_spec = freeze(
+        spec_draft(input_roles=(SpecInput(role="observes", dataset="proposition:p", mode="observation"),)),
+        held_rules=spec_rules(),
+        **freeze_context(),
+    )
+    code_a, held_a = stage(tmp_path / "assess")
+    port_a = MemoryPort()
+    assess_outcome = execute_assessment_run(
+        spec=bad_spec,
+        port=port_a,
+        boundary_policy=MINIMAL_POLICY,
+        definition=definition(),
+        code_roots=(code_a,),
+        held_inputs={"proposition:p": held_a / "data.txt"},
+        entrypoint="code/workflow/Snakefile",
+        targets=("outputs/result.txt",),
+        declared_outputs=("outputs/result.txt",),
+        observer="observer-1",
+        started_at="2026-08-12T00:00:00Z",
+        host_realization="host-a",
+        scratch_base=tmp_path / "assess_scratch",
+        cores=1,
+    )
+    assert isinstance(assess_outcome, RunRefused)
+    assert assess_outcome.reason == "input-not-a-dataset"
+    assert assess_outcome.report is not None
+    assert assess_outcome.intent is None
+    assert assess_outcome.registration is None
+
+    # 3. Precedence and empty local part (`dataset:`)
+    assert _boundary._preflight(("proposition:p", "accession:GSE00001"), {}) == "acquisition-not-a-run"
+    assert _boundary._preflight(("dataset:unheld", "proposition:p"), {}) == "input-not-a-dataset"
+    empty_local_spec = freeze(
+        spec_draft(input_roles=(SpecInput(role="observes", dataset="dataset:", mode="observation"),)),
+        held_rules=spec_rules(),
+        **freeze_context(),
+    )
+    empty_local_outcome = run_assessment(tmp_path / "empty_local", spec=empty_local_spec)
+    assert isinstance(empty_local_outcome, RunRefused)
+    assert empty_local_outcome.reason == "input-not-a-dataset"
+    assert empty_local_outcome.report is not None and empty_local_outcome.intent is None
+
+
 # --- the execution-level negative -----------------------------------
 def test_two_executions_of_one_recipe_are_two_runs(tmp_path):
     first = run_assessment(tmp_path / "a")

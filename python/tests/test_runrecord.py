@@ -374,6 +374,24 @@ def test_production_publication_plan_validates_transforms_and_dataset_title(prod
             runrecord.publication_plan(production_closure, dataset_title=bad_title)  # type: ignore[arg-type]
 
 
+def test_publication_plan_refuses_non_dataset_input_as_malformed_closure(assessment_closure) -> None:
+    bad_closure = dataclasses.replace(
+        assessment_closure,
+        recipe=dataclasses.replace(
+            assessment_closure.recipe,
+            inputs=(
+                RecipeInput(
+                    role="observes",
+                    dataset="proposition:p",
+                    content="sha256:" + "1" * 64,
+                ),
+            ),
+        ),
+    )
+    with pytest.raises(MalformedClosure, match="target-kind"):
+        runrecord.publication_plan(bad_closure)
+
+
 def test_the_bridge_is_closed_over_the_closure_address_domain() -> None:
     address = "a1" * 32
     assert runrecord.run_ref(address) == f"run:{address}"

@@ -167,7 +167,14 @@ each predicate's signature:
 | `reports` | reservation-assignment | run |
 | `applies` | reservation-assignment | reservation-assignment |
 
-The write boundary enforces these signatures:
+The write boundary enforces every declared relation signature in the table
+above on every world and prose record (`RelationSignatureRefused`: each edge
+must carry a declared predicate, be owned by its bearer, and match `sources`,
+`targets` and `same_kind`; a prose record's edge with an undeclared predicate is
+not checked further, and coordination records are outside the check), requires a
+current assessment's edges to match the exact `assesses` and `produced_by` pair
+its facet names (`SignatureRefused`, `assessment-edge-mismatch`), and
+additionally enforces these resolving-target and family checks:
 
 - an `assesses` target must resolve in the corpus and be a proposition;
 - a `supersedes` edge to a record of another kind is refused;
@@ -175,7 +182,9 @@ The write boundary enforces these signatures:
 - a `verifies` target must be an assessment (when the verification carries a
   report and an assessment);
 - a `retracts` node target must be an assessment, retraction, verification, procedure,
-  referent mapping, proxy model, classification rule or assumptions register;
+  referent mapping, proxy model, classification rule or assumptions register (only
+  the `node` arm emits a `retracts` edge; `route` and `snapshot` arms carry their
+  targets in the facet, and no arm emits `succeeded-by`);
 - a source assertion carries one `anchored_in` edge from itself to its `source`,
   which must resolve to a `source`, and no other edges (see [Source
   assertions](#source-assertions));
@@ -184,9 +193,14 @@ The write boundary enforces these signatures:
   gives (see [Exposure events and reservation
   assignments](#exposure-events-and-reservation-assignments)).
 
-The other signatures are declarations that the write boundary does not check.
-Audit reports a `supersedes` edge across kinds that was written around the
-boundary.
+`corpus_check` (and through it `audit_corpus` and `audit_world`) checks every
+stored world or prose record against the compiled profile's relation signatures
+and reports each fault as `relation-undeclared-predicate`,
+`relation-unowned-edge`, `relation-source-kind` or `relation-target-kind`
+(detail `<source> <predicate> <target>`), plus `assessment-edge-mismatch` when
+an assessment's edges disagree with its facet; prose records allow undeclared
+predicates, and coordination records are outside this check. Audit also reports
+a `supersedes` edge across kinds that was written around the boundary.
 
 ## Identity
 
@@ -484,6 +498,9 @@ folded only when a route in the chain records an identity, which boundary-minted
 routes never do; a malformed or cyclic retraction then refuses standing.
 `corpus_check` reports an unmet rule as `eligibility-unmet`, and one resting on a
 run, producer or ancestor the corpus does not hold as `eligibility-unresolved`.
+An assessment's stored relations must mirror its facet as the exact multiset
+`(id, assesses, facet.proposition)` and `(id, produced_by, facet.run)`; any
+missing, extra or repeated edge is reported as `assessment-edge-mismatch`.
 
 
 ## Series bindings
@@ -1019,7 +1036,16 @@ A `retraction` targets one of three arms:
 Its `reason` is one of `authored-error`, `corrupt-input`, `defective-code`,
 `environment-miscapture`, `false-certification`, `upstream-retraction` and
 `wrong-route`. It also carries a non-empty `rationale`, at least one ground, its
-`actor` and `event_token`, and an optional `successor`.
+`actor` and `event_token`, and an optional `successor`. Each ground is a typed
+ref that spells a retraction, verification or source; a ground of any other kind
+is refused as `target-kind`, and a ground need not resolve.
+
+A `node` retraction emits one `retracts` edge to `target.ref` and one `grounded-in`
+edge per ground; `route` and `snapshot` retractions emit `grounded-in` edges only
+and keep their target in the facet. No arm emits a `succeeded-by` edge; an optional
+`successor` stays in the facet. `corpus_check` reports `retraction-target-invalid`
+with detail `shape` when a stored retraction differs from this controlled shape and
+`target` when its target fails to resolve or its pinned content identity disagrees.
 
 A `coreference-attestation` names exactly two distinct endpoints, sorted and in NFC.
 It also carries a `stance` of `1` or `-1`, an `actor`, `grounds` and an

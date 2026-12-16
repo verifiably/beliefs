@@ -217,7 +217,7 @@ def test_the_exclusion_table_is_the_relocation_table():
 
 def test_delete_accepts_a_retraction(writer):
     target = mint_eligible_assessment(writer)
-    retraction = writer.retract(retraction_for(target, "grounds"))
+    retraction = writer.retract(retraction_for(target, "verification:grounds"))
     writer.delete(retraction.id)
     assert writer.read_view.resolve(retraction.id) is None
     assert writer.read_view.get(target.id) == target
@@ -267,7 +267,7 @@ def test_retract_never_deletes_or_re_addresses_its_target(writer, monkeypatch):
     calls: list[str] = []
     original = CorpusWriter._delete_locked
     monkeypatch.setattr(CorpusWriter, "_delete_locked", lambda self, ref: calls.append(ref) or original(self, ref))
-    writer.retract(retraction_for(target, "grounds"))
+    writer.retract(retraction_for(target, "verification:grounds"))
     assert calls == [], "the retraction operation never reaches the delete seam"
     assert path_for(writer.root, target.id).read_bytes() == before
     assert writer.read_view.resolve(target.id) == target.id
@@ -279,7 +279,7 @@ def test_retract_never_deletes_or_re_addresses_its_target(writer, monkeypatch):
 def test_retract_refuses_a_target_deleted_under_it(writer, monkeypatch):
     """The target resolves at entry and is deleted before plan construction."""
     target = mint_eligible_assessment(writer)
-    record = retraction_for(target, "grounds")
+    record = retraction_for(target, "verification:grounds")
     original_refuse = CorpusWriter._refuse
 
     def delete_then_refuse(self, node, **kwargs):

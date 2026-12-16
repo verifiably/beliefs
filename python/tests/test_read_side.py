@@ -822,12 +822,11 @@ def test_retrieval_checks_use_unvalidated_neighbours(tmp_path, retrieval):
 def test_produces_reports_a_malformed_bearer_by_alias_once(tmp_path):
     node = stored.dataset_node(title="b", resources=PINNED, empirical_observation={"boundary": "x"})
     node.deprecated_ids = ["dataset:old"]
-    producer = discussion(
+    producer = stored.run_node(
         "producer",
-        relations=[
-            Relation(source="discussion:producer", predicate=stored.PRODUCES, target=target)
-            for target in (node.id, "dataset:old")
-        ],
+        title="producer",
+        spec="analysis-spec:s",
+        produces=[node.id, "dataset:old"],
     )
     findings = corpus_check(seed(tmp_path, node, producer), BASE)
     assert [(f.code, f.ref) for f in findings] == [
@@ -872,8 +871,8 @@ def test_malformed_coordination_cannot_hide_an_unknown_kind(tmp_path):
 def test_coordination_mismatch_preserves_base_supersession_findings(tmp_path, stray_coordination):
     from coordination_fixtures import coordination_profile
 
-    node = observed_dataset()
-    node.relations.append(Relation(source=node.id, predicate=stored.SUPERSEDES, target="dataset:missing"))
+    node = stored.proposition_node("p1", title="p1", claim={"operator": "affects"})
+    node.relations.append(Relation(source=node.id, predicate=stored.SUPERSEDES, target="proposition:missing"))
     if stray_coordination:
         node.facets[stored.COORDINATION_FACET] = {"nonsense": True}
     pins = pins_for(coordination_profile(None))
@@ -881,7 +880,7 @@ def test_coordination_mismatch_preserves_base_supersession_findings(tmp_path, st
     findings = corpus_check(seed(tmp_path, stored.stamp_semantic_identity(node), pins=pins), BASE)
     expected = {
         ("profile-mismatch", "corpus.yaml", "domains"),
-        ("supersession-target-missing", node.id, "dataset:missing"),
+        ("supersession-target-missing", node.id, "proposition:missing"),
     }
     if stray_coordination:
         expected.add(("facet-unexpected", node.id, stored.COORDINATION_FACET))
