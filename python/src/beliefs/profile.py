@@ -52,6 +52,7 @@ from beliefs.contract.base import (
     RelationDecl,
     ScopeGrammar,
     TimeRoles,
+    packaged_base,
 )
 from beliefs.contract.coordination import CoordinationContract
 from beliefs.contract.domain import (
@@ -146,12 +147,7 @@ token achieves in this language and what it cannot."""
 @cache
 def shipped_base_contract() -> BaseContract:
     """Parse the base contract carried by this package."""
-    from beliefs.contract.base import parse_base_contract
-    from beliefs.contract.document import parse_document
-
-    source = "beliefs/contracts/science/CONTRACT.yaml"
-    text = resources.files("beliefs").joinpath("contracts/science/CONTRACT.yaml").read_text(encoding="utf-8")
-    return parse_base_contract(parse_document(text, source=source), source=source)
+    return packaged_base()
 
 
 SHIPPED_COORDINATION_VERSIONS = (1, 2, 3, 4)

@@ -15,6 +15,7 @@ from beliefs.contract.base import (
     RelationDecl,
     load_base_contract,
     parse_base_contract,
+    supports_base_repin,
 )
 from beliefs.contract.coordination import (
     CoordinationContract,
@@ -93,4 +94,5 @@ __all__ = [
     "parse_coordination_contract",
     "parse_domain_contract",
     "parse_practice",
+    "supports_base_repin",
 ]

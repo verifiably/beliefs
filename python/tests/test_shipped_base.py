@@ -172,3 +172,19 @@ def _refuse_predecessor(tmp_path, version, expected):
         compile_mount_profile(tmp_path, available=(shipped_domain_contract("general"),))
     after = {p.relative_to(tmp_path): p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
     assert after == before
+
+
+def test_only_exact_ordered_base_repin(monkeypatch):
+    from pathlib import Path
+
+    from beliefs import contract
+    from beliefs.contract import base
+
+    old = contract.load_base_contract(Path(__file__).parent / "fixtures/science-v6.yaml")
+    before = f"science:{old.content_identity}"
+    after = f"science:{shipped_base_contract().content_identity}"
+    assert contract.supports_base_repin(before, after)
+    for pair in ((after, before), (before, before), (before[8:], after), (before, after[:-1]), (before + "0", after)):
+        assert not contract.supports_base_repin(*pair)
+    monkeypatch.setattr(base, "packaged_base", lambda: old)
+    assert not contract.supports_base_repin(before, after)

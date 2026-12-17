@@ -86,7 +86,9 @@ __all__ = [
     "ScopeGrammar",
     "TimeRoles",
     "load_base_contract",
+    "packaged_base",
     "parse_base_contract",
+    "supports_base_repin",
 ]
 
 BASE_CONTRACT_DOMAIN = "science.contract.v1"
@@ -894,3 +896,25 @@ def _parse_time_roles(value: object, source: str) -> TimeRoles:
             raise MalformedContract(f"{source}: time_roles.{key} is not a canonical source/term")
         parsed[key] = item
     return TimeRoles(**parsed)
+
+
+def packaged_base() -> BaseContract:
+    """Read the package resource without depending on the profile compiler."""
+    from importlib import resources
+
+    from beliefs.contract.document import parse_document
+
+    source = "beliefs/contracts/science/CONTRACT.yaml"
+    text = resources.files("beliefs").joinpath("contracts/science/CONTRACT.yaml").read_text(encoding="utf-8")
+    return parse_base_contract(parse_document(text, source=source), source=source)
+
+
+BASE_REPIN = (
+    "science:5423b2ed43eb2abaae7a15c6cfb84c9d15af3380e041bc8a00f780d3f270a945",
+    "science:ec32efdd38f5f4774c1ebc1ea4a9518e567c7d3ebfd6db3c774a5a9c8dcb5322",
+)
+
+
+def supports_base_repin(from_pin: str, to_pin: str) -> bool:
+    """Eligibility for offline qualification only."""
+    return (from_pin, to_pin) == BASE_REPIN and to_pin == f"science:{packaged_base().content_identity}"
