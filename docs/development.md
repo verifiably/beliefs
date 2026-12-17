@@ -520,8 +520,10 @@ Use a science version that reads a route retraction's dataset from its facet.
 ## Adding a record kind
 
 World kinds are declared by the base contract, so a new kind is a new base
-contract. Every corpus pins the base it was made under, and a writer accepts only
-the base the runtime ships, so existing corpora must be recreated under the new one.
+contract. Each corpus pins its base and a writer accepts only the shipped
+identity. Plan to recreate corpora for a new base. The sole exception is the
+[offline transition](writes.md#offline-base-transition) for a complete world
+that qualifies for the exact frozen v6 to shipped v7 pair.
 
 1. Declare the kind in `contracts/science/CONTRACT.yaml`: its `role`, identity
    `domain`, required and covered facets, reader declarations and any relation

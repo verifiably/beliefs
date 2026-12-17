@@ -2332,6 +2332,8 @@ def _repin_holds(
     available: tuple[DomainContract, ...],
     write_profile: ProfileSpec,
 ) -> Iterator[Offline]:
+    if not isinstance(write_profile, ProfileSpec):
+        raise RepinRefused("a compiled write profile is required")
     roots = (world_root, *corpus_roots)
     managed = roots + tuple(metadata_root_for(p) for p in roots)
     check_paths(corpus_roots, write_root, managed)

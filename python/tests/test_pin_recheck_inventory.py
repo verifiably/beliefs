@@ -132,11 +132,32 @@ with _repin_holds(world_id, world_root, corpus_roots, write_root, available, wri
     return [ast.dump(n) for n in body] == [ast.dump(n) for n in expected.body]
 
 
+def repin_holds_guard(fn):
+    # Each context must survive through the yield, except the engine probes.
+    expected = ast.parse("""
+ordered = _order_by_operation_lock(corpus_roots)
+with ExitStack() as holds:
+    for path in ordered:
+        holds.callback(claim_chain(path, "write root").release)
+    holds.enter_context(_world_lock(world_root))
+    chain = holds.enter_context(_detached_world_read(config, writable=True))
+    for path in ordered:
+        holds.enter_context(_operation_lock_for(path))
+    for path in ordered:
+        with _existing_guard(path, "corpus", True):
+            pass
+    yield Offline(config, managed, write_root, available, write_profile, _log_seam(), chain.tip)
+""")
+    return [ast.dump(n) for n in fn.body[-2:]] == [ast.dump(n) for n in expected.body]
+
+
 def violations(module, tree):
     failures = []
     parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
     for fn in [item for item in ast.walk(tree) if isinstance(item, ast.FunctionDef)]:
         effects = [call for call in calls(fn) if is_effect(call)]
+        if module == "root.py" and fn.name == "_repin_holds" and not repin_holds_guard(fn):
+            failures.append("root.py:_repin_holds: missing or reordered offline holds")
         if module == "root.py" and fn.name == "apply_base_repin":
             if not base_repin_guard(fn):
                 failures.append("root.py:apply_base_repin: unguarded recovery or replacement")
@@ -376,6 +397,43 @@ def test_base_repin_guard_detects_missing_and_moved_boundaries():
 def settled_guard(source):
     tree = ast.parse(source)
     methods = {fn.name: fn for fn in ast.walk(tree) if isinstance(fn, ast.FunctionDef)}
+    replacement = methods["replacement"].body
+    if len(replacement) != 1 or ast.unparse(replacement[0]) != (
+        "return ReplaceOp('corpus.yaml', pair.after, sha256(pair.before).hexdigest())"
+    ):
+        return False
+    settled = methods["settled"].body
+    if len(settled) != 3 or ast.unparse(settled[0]) != "observed = self.inspect(bound, readback=readback)":
+        return False
+    if ast.unparse(settled[-1]) != "return observed":
+        return False
+    inspect = methods["inspect"].body
+    recheck = methods["recheck"].body
+    receipt = methods["receipt"].body
+    if not (
+        len(inspect) == 6
+        and isinstance(inspect[2], ast.For)
+        and ast.unparse(inspect[2].iter) == "self.config.corpus_roots"
+        and len(inspect[2].body) == 2
+        and isinstance(inspect[2].body[0], ast.Try)
+        and len(inspect[2].body[0].body) == 1
+        and ast.unparse(inspect[2].body[0].body[0]) == "item = self.observe(path, admissions, bound, readback)"
+        and ast.unparse(inspect[2].body[1]) == "observed.append(item)"
+        and ast.unparse(inspect[4]) == "q.check_set([o.holder for o in observed])"
+        and len(recheck) == 2
+        and isinstance(recheck[1], ast.For)
+        and ast.unparse(recheck[1].iter) == "items"
+        and len(recheck[1].body) == 3
+        and ast.unparse(recheck[1].body[1]) == "current = self.observe(path, admissions, bound, False)"
+        and isinstance(recheck[1].body[2], ast.If)
+        and ast.unparse(recheck[1].body[2].test)
+        == "current.chain.tip != item.chain.tip or current.holder.row != item.holder.row"
+        and isinstance(recheck[1].body[2].body[0], ast.Raise)
+        and len(receipt) == 3
+        and isinstance(receipt[1], ast.For)
+        and ast.unparse(receipt[1].iter) == "self.settled(bound, actor, data, readback=True)"
+    ):
+        return False
     observe = methods["observe"]
     steps = [ast.unparse(stmt) for stmt in observe.body]
     refusal = next(
@@ -393,8 +451,11 @@ def settled_guard(source):
     return (
         refusal is not None
         and any("registration = suffix(" in step for step in steps[:refusal])
-        and any("holder = q.qualify(" in step for step in steps[refusal + 1 :])
-        and any(ast.unparse(node).startswith("q.check_set(") for node in methods["inspect"].body)
+        and (
+            "holder = q.qualify(path, pair, files, tip, self.managed, self.available, "
+            "self.writer if path == self.write_root else None, readback=readback)"
+        )
+        in steps[refusal + 1 :]
         and any(
             isinstance(node, ast.If)
             and ast.unparse(node.test) == "self.request(actor, observed) != data"
@@ -415,3 +476,34 @@ def test_settled_pin_refusal_and_full_qualification_are_required():
         ("observed) != data", "observed) == data"),
     ):
         assert not settled_guard(source.replace(before, after))
+
+
+def test_base_repin_holds_guard_checks_each_acquisition_and_order():
+    source = (SRC / "root.py").read_text()
+    body = source[source.index("def _repin_holds(") : source.index("def prepare_base_repin(")]
+    assert not violations("root.py", ast.parse(body))
+    for call in ("claim_chain", "_world_lock", "_detached_world_read", "_operation_lock_for", "_existing_guard"):
+        assert call in body
+        assert violations("root.py", ast.parse(body.replace(call, "unchecked"))), call
+    lock = "holds.enter_context(_operation_lock_for(path))"
+    assert violations("root.py", ast.parse(body.replace(lock, "pass")))
+    world = "holds.enter_context(_world_lock(world_root))"
+    detached = "chain = holds.enter_context(_detached_world_read(config, writable=True))"
+    swapped = body.replace(world, "placeholder").replace(detached, world).replace("placeholder", detached)
+    assert swapped != body
+    assert violations("root.py", ast.parse(swapped))
+
+
+def test_base_repin_guard_requires_inspection_and_preimage():
+    source = (SRC / "world/_base_repin.py").read_text()
+    for before, after in (
+        ("sha256(pair.before)", "sha256(pair.after)"),
+        ("self.inspect(bound, readback=readback)", "[]"),
+        ("self.observe(path, admissions, bound, readback)", "unchecked()"),
+        ("self.observe(path, admissions, bound, False)", "item"),
+        ("current.chain.tip != item.chain.tip", "False"),
+        ("self.writer if path == self.write_root else None", "None"),
+        ("self.settled(bound, actor, data, readback=True)", "[]"),
+    ):
+        assert before in source
+        assert not settled_guard(source.replace(before, after)), before

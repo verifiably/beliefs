@@ -169,10 +169,11 @@ citation from the observation description. Every document edit affects the
 base identity. The new declarations also change the compiled profile.
 The claim projection and its identity domain stay fixed.
 
-A writer requires the identity of the shipped base contract. A corpus pinned to an
-earlier base refuses validated reads under the shipped one: base-v6 corpora refuse under
-v7, as base-v5 corpora did under v6. There is no compatibility reader or in-place
-migration tool; changing a manifest pin does not recreate a corpus's records.
+Writers and validated reads require the shipped base identity. A v6 corpus
+therefore refuses ordinary access under v7. For the exact frozen v6 to shipped
+v7 pair, the [offline transition](writes.md#offline-base-transition) can
+qualify and re-pin every live corpus together. Other pairs require recreation
+under the new base. A manual pin edit bypasses qualification and recovery.
 
 ## Kernel commitments (Layer 0 register)
 

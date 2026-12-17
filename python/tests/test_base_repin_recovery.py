@@ -181,3 +181,20 @@ def test_suffix_refusal(certified_work):
             check((replace(r, **changes), s))
     with pytest.raises(ScienceError):
         check((), pending=(("tx", "pending"),))
+
+
+@pytest.mark.parametrize("operation", ["prepare", "apply"])
+@pytest.mark.parametrize("profile", [None, object()])
+def test_require_compiled_writer_before_holds(certified_work, monkeypatch, operation, profile):
+    args = offline(certified_work)
+    data = root.prepare_base_repin(**args)
+    args["write_profile"] = profile
+    before = snapshot(certified_work)
+    monkeypatch.setattr(root, "claim_chain", lambda *a: pytest.fail("early claim"))
+    monkeypatch.setattr(root.durable_executor_factory(), "recover", lambda p: pytest.fail("early recovery"))
+    with pytest.raises(ScienceError, match="compiled write profile"):
+        if operation == "prepare":
+            root.prepare_base_repin(**args)
+        else:
+            apply(args, data)
+    assert snapshot(certified_work) == before
