@@ -224,3 +224,16 @@ def test_unadmitted_request_id_refuses_before_settlement(certified_work, monkeyp
     monkeypatch.setattr(root.durable_executor_factory(), "recover", lambda p: pytest.fail("early recovery"))
     with pytest.raises(ScienceError, match="cover live admissions"):
         run(args, v1.encode(doc))
+
+
+def test_duplicate_identity_refuses_at_prepare(certified_work):
+    from nodes.core.write_plan import ReplaceOp
+
+    args = offline(certified_work)
+    a, b = args["corpus_roots"]
+    raw = (b / "corpus.yaml").read_bytes()
+    root.durable_executor_factory()(b).execute(
+        [ReplaceOp("corpus.yaml", (a / "corpus.yaml").read_bytes(), sha256(raw).hexdigest())]
+    )
+    with pytest.raises(ScienceError, match="one carrier per live admission"):
+        root.prepare_base_repin(**args)
