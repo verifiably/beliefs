@@ -656,3 +656,12 @@ cover the separate lifecycle route. Disk capture needs enough descriptors
 for a whole surface at once. Where permitted, use a subshell such as
 `(ulimit -n 8192 && command-to-run)` with the actual command substituted.
 Descriptor exhaustion stops the check. Never split or sample the surface.
+
+For the certified proof run `just test-one tests/acceptance/test_base_repin.py`
+and the domain control separately. The base cases interrupt before and after
+manifest exchange, between carriers and after the last commit. They inspect
+pending registrations, verify a single committed replacement per carrier,
+exercise backup readback and refuse unfinished publication. The belief and
+epoch fixtures load the frozen predecessor contract in a separate interpreter.
+They check stable record identities, changed derivation inputs and drift against
+retained epoch evidence. They do not exercise a historical installation.

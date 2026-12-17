@@ -846,3 +846,44 @@ def test_admission_runs_exactly_once_in_the_evaluator(monkeypatch):
     monkeypatch.setattr(belief_module, "admitted", trap)
     evaluate_traced(**scenario())
     assert calls == [1]
+
+
+def test_base_transition_changes_consulted_input_only(certified_work):
+    import json
+
+    from fixtures.base_repin import exercise, frozen, scientific_profile, scientific_result
+
+    from beliefs.contract.base import BASE_REPIN
+
+    epoch, old = json.loads(
+        frozen(
+            certified_work,
+            """
+import json
+epoch=scientific_world(work)
+print(json.dumps([epoch,scientific_result(work,epoch)]))
+""",
+        )
+    )
+    p = certified_work / "a"
+
+    def files():
+        return {f.relative_to(p): f.read_bytes() for f in p.rglob("*.md")}
+
+    before = files()
+    profile, available = scientific_profile()
+    exercise(
+        {
+            "world_id": "f" * 32,
+            "world_root": certified_work / "world",
+            "write_root": p,
+            "corpus_roots": (p,),
+            "write_profile": profile,
+            "available": available,
+            "authority": authority.FULL,
+        }
+    )
+    new = scientific_result(certified_work, epoch)
+    assert files() == before and new["ids"] == old["ids"]
+    assert (old["base"], new["base"]) == BASE_REPIN
+    assert all(old[k] != new[k] for k in ("profile", "state", "digest"))

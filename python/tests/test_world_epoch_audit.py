@@ -302,3 +302,48 @@ def test_an_unreadable_chain_is_an_unresolvable_outcome_and_a_finding_and_the_re
     assert [f.code for f in audit.findings if f.ref == broken.id] == ["retraction-unreadable"]
     verdict = snapshot_state(world, "producer", identity)
     assert verdict.state == "unchecked" and "cannot be decided" in verdict.receipts[0][1].detail
+
+
+def test_base_transition_preserves_epoch_and_exposes_drift(certified_work):
+    from authority import FULL
+    from fixtures.base_repin import exercise, frozen
+    from profiles import BASE
+
+    from beliefs import root
+    from beliefs.audit import NO_EVIDENCE, audit_world
+    from beliefs.world import open_epoch
+    from beliefs.world.view import open_world_view
+
+    epoch_id = frozen(
+        certified_work,
+        """
+from test_world_receipts import hold_shipped,publish
+args=offline(work,ids=("a",))
+world=root.open_world(WorldConfig(work/"world","f"*32,(work/"a",)),authority=FULL)
+print(publish(world,("a"*32,),hold_shipped(world)).packaging_identity)
+""",
+    )
+    p = certified_work / "a"
+    cfg = registry.WorldConfig(certified_work / "world", "f" * 32, (p,))
+    world = root.open_world(cfg, authority=FULL)
+    before = inventory(world)
+    exercise(
+        {
+            "world_id": cfg.world_id,
+            "world_root": cfg.world_root,
+            "write_root": p,
+            "corpus_roots": (p,),
+            "write_profile": BASE,
+            "available": (),
+            "authority": FULL,
+        }
+    )
+    assert inventory(world) == before
+    fresh = root.open_world(cfg, authority=FULL)
+    old = open_epoch(fresh, epoch_id)
+    assert [d.corpus_id for d in open_world_view(fresh, old).drift()] == ["a" * 32]
+    current = publish(fresh, ("a" * 32,), hold_shipped(fresh))
+    assert current.packaging_identity != epoch_id
+    assert not open_world_view(fresh, current).drift()
+    audit = audit_world(fresh, current, evidence=NO_EVIDENCE, profile=BASE)
+    assert not audit.world and not any(audit.corpora.values())
