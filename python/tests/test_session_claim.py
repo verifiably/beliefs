@@ -22,12 +22,12 @@ import pytest
 from authority import FULL
 from profiles import BASE, pins_for
 
+import beliefs._chain_claim as claim_module
 import beliefs.session as session_module
-import beliefs.session.claim as claim_module
+from beliefs._chain_claim import ChainRole, claim_chain
 from beliefs.errors import ChainClaimed, SessionLedgerFailed, SessionRefused
 from beliefs.root import init_corpus_root, init_store_root, init_world_root, open_corpus
 from beliefs.session import open_attended_session
-from beliefs.session.claim import ChainRole, claim_chain
 from beliefs.session.ledger import LedgerWriter, ledger_path
 from beliefs.world.registry import WorldConfig
 

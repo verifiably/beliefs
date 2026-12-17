@@ -30,7 +30,7 @@ import os
 import secrets
 import stat as stat_module
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from hashlib import sha256
 from pathlib import Path
 from typing import IO, cast
@@ -102,6 +102,7 @@ from atoms.coordinator.commands import replicate_root as _replicate_root_callbac
 from atoms.coordinator.commands import (
     resume_fork_root as _resume_fork_root_callback,
 )
+from atoms.coordinator.lifecycle import classify_carrier_under_lock
 from atoms.core.effects import (
     CreateDirectory,
     CreateFileNoClobber,
@@ -133,16 +134,19 @@ from atoms.core.spec import TransactionSpec, build_spec
 from atoms.fs.backend import Backend
 from atoms.fs.lock import acquire_existing_project_lock
 from atoms.fs.platform import select_backend
-from atoms.fs.volume import StorageProfile
+from atoms.fs.volume import CERTIFIED_ALLOWLIST, StorageProfile
 from atoms.store.errors import MetadataStoreInvalid
 from nodes.core.errors import ExecutionError, PlanRefusedError
 from nodes.core.write_plan import CreateOp, DeleteOp, ReplaceOp, WritePlan, validate_plan
 
+from beliefs._chain_claim import claim_chain
+from beliefs.contract import DomainContract
 from beliefs.coordination import MomentSeam
 from beliefs.corpus import (
     CoordinationResolver,
     CorpusWriter,
     _operation_lock_for,
+    _order_by_operation_lock,
     mark_root_unresolved,
     require_pins_agree,
 )
@@ -196,6 +200,7 @@ from beliefs.world import (
     _world_mirror_bytes,
 )
 from beliefs.world import registry as _registry
+from beliefs.world._base_repin import Offline, check_paths
 from beliefs.world.anchors import (
     _anchor_heads,
     _export_head_artifact,
@@ -286,6 +291,7 @@ __all__ = [
     "open_world_detached",
     "open_world_read",
     "plan_preflight",
+    "prepare_base_repin",
     "read_lifecycle_state",
     "read_serviceable",
     "replicate_export",
@@ -2279,15 +2285,25 @@ def open_world(config: WorldConfig, *, authority: Authority) -> World:
 
 
 @contextmanager
-def _detached_world_read(config: WorldConfig) -> Iterator[WellFormedView]:
-    root = config.world_root
+def _existing_guard(root: Path, kind: str, writable: bool) -> Iterator[None]:
     try:
         lock = acquire_existing_project_lock(_PRODUCTION_BACKEND, str(metadata_root_for(root)), blocking=False)
     except (OSError, AtomsError) as error:
-        raise WorldReadUnavailable(f"{root}: cannot acquire the existing world lock: {error}") from error
+        raise WorldReadUnavailable(f"{root}: cannot acquire the existing {kind} lock: {error}") from error
     if lock is None:
-        raise WorldReadUnavailable(f"{root}: the world is busy")
+        raise WorldReadUnavailable(f"{root}: the {kind} is busy")
     with lock:
+        if writable:
+            carrier = classify_carrier_under_lock(lock, str(root), PRODUCTION_STORAGE, CERTIFIED_ALLOWLIST)
+            if carrier.state is not LifecycleState.WRITABLE:
+                raise WorldReadUnavailable(f"{root}: {kind} is not writable: {carrier.state}")
+        yield
+
+
+@contextmanager
+def _detached_world_read(config: WorldConfig, *, writable: bool = False) -> Iterator[WellFormedView]:
+    root = config.world_root
+    with _existing_guard(root, "world", writable):
         try:
             chain = _inspect_detached(root)
         except (AtomsError, OSError, LogEvidenceRefused) as error:
@@ -2302,6 +2318,50 @@ def _detached_world_read(config: WorldConfig) -> Iterator[WellFormedView]:
             raise WorldIdMismatch(f"{root / 'world.yaml'}: world_id does not match configuration")
         _require_world_genesis(root, chain.genesis.payload, config.world_id)
         yield chain
+
+
+@contextmanager
+def _repin_holds(
+    world_id: str,
+    world_root: Path,
+    corpus_roots: tuple[Path, ...],
+    write_root: Path,
+    available: tuple[DomainContract, ...],
+    write_profile: ProfileSpec,
+) -> Iterator[Offline]:
+    roots = (world_root, *corpus_roots)
+    managed = roots + tuple(metadata_root_for(p) for p in roots)
+    check_paths(corpus_roots, write_root, managed)
+    config = WorldConfig(world_root, world_id, corpus_roots)
+    ordered = _order_by_operation_lock(corpus_roots)
+    with ExitStack() as holds:
+        for path in ordered:
+            holds.callback(claim_chain(path, "write root").release)
+        holds.enter_context(_world_lock(world_root))
+        chain = holds.enter_context(_detached_world_read(config, writable=True))
+        for path in ordered:
+            holds.enter_context(_operation_lock_for(path))
+        for path in ordered:
+            # Release the engine lock before recovery takes it again.
+            with _existing_guard(path, "corpus", True):
+                pass
+        yield Offline(config, managed, write_root, available, write_profile, _log_seam(), chain.tip)
+
+
+def prepare_base_repin(
+    *,
+    world_id: str,
+    world_root: Path,
+    corpus_roots: tuple[Path, ...],
+    write_root: Path,
+    available: tuple[DomainContract, ...],
+    write_profile: ProfileSpec,
+    authority: Authority,
+) -> bytes:
+    """Qualify the whole offline world without recovery or managed writes."""
+    authority.require("lifecycle")
+    with _repin_holds(world_id, world_root, corpus_roots, write_root, available, write_profile) as offline:
+        return offline.prepare(authority.actor)
 
 
 def open_world_detached(config: WorldConfig) -> World:

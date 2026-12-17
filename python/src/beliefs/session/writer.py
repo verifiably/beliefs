@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, TypeAlias, final
 
 from nodes.core.node import Node
 
+from beliefs._chain_claim import ChainClaim
 from beliefs.coordination import CoordinationAddress, CoordinationRefused
 from beliefs.corpus import CoordinationResolver, CorpusWriter, Finding, OperationCommit, _operation_lock_for
 from beliefs.errors import (
@@ -42,7 +43,6 @@ from beliefs.profile import ProfileSpec
 from beliefs.root import evaluate_copy, log_seam, moment_seam, open_world
 from beliefs.runrecord import OperationPort
 from beliefs.sealed import sealed
-from beliefs.session.claim import ChainClaim
 from beliefs.session.job_stop import GovernedJob, JobStop
 from beliefs.session.ledger import (
     TRANSITIONS,

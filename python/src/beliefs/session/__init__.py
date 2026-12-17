@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from contextlib import ExitStack
 from pathlib import Path
 
+from beliefs._chain_claim import ChainClaim, claim_chain
 from beliefs.coordination import CoordinationAddress
 from beliefs.corpus import (
     CoordinationResolver,
@@ -24,7 +25,6 @@ from beliefs.errors import ChainRole, CorpusRootRefused, ManifestMalformed, Mani
 from beliefs.permit import Authority, WritePermit
 from beliefs.profile import ProfileSpec
 from beliefs.root import durable_executor_factory, durable_operation_port, holdings_seam, log_seam, store_identity
-from beliefs.session.claim import ChainClaim, claim_chain
 from beliefs.session.ledger import (
     ARTIFACT_KINDS,
     ARTIFACT_TRANSITIONS,
