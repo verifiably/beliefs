@@ -212,3 +212,15 @@ def test_standalone_on_last_holder(certified_work, fault):
     with pytest.raises(ScienceError, match="v7 structure|closure"):
         root.prepare_base_repin(**args)
     assert snapshot(certified_work) == before
+
+
+def test_unadmitted_request_id_refuses_before_settlement(certified_work, monkeypatch):
+    from beliefs.identity import v1
+
+    args = offline(certified_work)
+    doc = v1.decode(root.prepare_base_repin(**args))
+    assert isinstance(doc, dict)
+    doc["corpora"][1]["corpus_id"] = "c" * 32
+    monkeypatch.setattr(root.durable_executor_factory(), "recover", lambda p: pytest.fail("early recovery"))
+    with pytest.raises(ScienceError, match="cover live admissions"):
+        run(args, v1.encode(doc))
