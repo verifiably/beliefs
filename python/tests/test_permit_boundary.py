@@ -111,6 +111,7 @@ WRITE_ENTRY_POINTS: dict[str, str] = {
     "world/rules.py:remove_rule_binding": "epoch",
     "root.py:init_corpus_root": "lifecycle",
     "root.py:init_world_root": "lifecycle",
+    "root.py:apply_base_repin": "lifecycle",
     "root.py:init_store_root": "lifecycle",
     "root.py:replicate_root": "lifecycle",
     "root.py:migrate_root_to_lifecycle_v3": "lifecycle",

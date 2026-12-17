@@ -645,3 +645,14 @@ portable doubles do not establish those guarantees. Start with the module's
 `test_repin_real_engine_journey` case when checking a new host setup. The focused
 manifest, permit, capability and pin-recheck inventory tests cover the write
 boundary, while world-view, consulted-contract and register tests cover readers.
+
+### Offline base checks
+
+Run `just test-one tests/test_base_repin.py tests/test_base_repin_recovery.py`
+on certified storage. These exercise actual carrier locks and chain replay.
+Run `just test-one tests/world/test_repin_evidence.py tests/world/test_repin_qualification.py`
+for byte and staging controls. The permit, pin and capability inventories
+cover the separate lifecycle route. Disk capture needs enough descriptors
+for a whole surface at once. Where permitted, use a subshell such as
+`(ulimit -n 8192 && command-to-run)` with the actual command substituted.
+Descriptor exhaustion stops the check. Never split or sample the surface.

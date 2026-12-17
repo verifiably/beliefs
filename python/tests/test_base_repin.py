@@ -93,8 +93,10 @@ def reacquire(args):
 
 
 @pytest.mark.parametrize("target", ["world", "a", "b"])
-def test_busy_engine(certified_work, target):
+@pytest.mark.parametrize("operation", ["prepare", "apply"])
+def test_busy_engine(certified_work, target, operation):
     args = offline(certified_work)
+    request = prepare(args)
     script = """from pathlib import Path
 from beliefs import root
 from beliefs.errors import ScienceError
@@ -103,7 +105,10 @@ from beliefs.profile import shipped_base
 import sys
 work=Path(sys.argv[1])
 try:
-    root.prepare_base_repin(world_id="f"*32,world_root=work/"world",corpus_roots=(work/"a",work/"b"),write_root=work/"a",available=(),write_profile=shipped_base(),authority=Authority(WritePermit.full(),"test-actor"))
+    import hashlib
+    request=bytes.fromhex(sys.argv[3])
+    extra={} if sys.argv[2]=="prepare" else dict(request=request,sha256=hashlib.sha256(request).hexdigest())
+    getattr(root,sys.argv[2]+"_base_repin")(**extra,world_id="f"*32,world_root=work/"world",corpus_roots=(work/"a",work/"b"),write_root=work/"a",available=(),write_profile=shipped_base(),authority=Authority(WritePermit.full(),"test-actor"))
 except ScienceError as e:
     assert "busy" in str(e),str(e)
 else:raise AssertionError("busy root accepted")
@@ -114,7 +119,7 @@ else:raise AssertionError("busy root accepted")
     assert lock is not None
     with lock:
         subprocess.run(
-            [sys.executable, "-c", script, str(certified_work)],
+            [sys.executable, "-c", script, str(certified_work), operation, request.hex()],
             timeout=10,
             env={"HOME": str(certified_work), "PATH": "/usr/bin:/bin"},
             check=True,

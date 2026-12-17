@@ -8,7 +8,7 @@ import beliefs
 
 # Inspect the imported package so a patched package copy is actually judged.
 SRC = Path(beliefs.__file__).resolve().parent
-MODULES = ("corpus.py", "relocation.py", "root.py", "holdings/boundary.py")
+MODULES = ("corpus.py", "relocation.py", "root.py", "holdings/boundary.py", "world/_base_repin.py")
 EFFECTS = {
     "_settle",
     "recover",
@@ -101,11 +101,46 @@ def first_guards(body):
     return result
 
 
+def base_repin_guard(fn):
+    # Compare the control structure as well as call order. A check under a
+    # conditional or a replacement outside the checked loop must fail closed.
+    if ("root.py", "apply_base_repin") in PRIMITIVES:
+        return False
+    expected = ast.parse("""
+authority.require("lifecycle")
+rows = parse_request(request, sha256, authority.actor, world_id)
+with _repin_holds(world_id, world_root, corpus_roots, write_root, available, write_profile) as offline:
+    bound = offline.bind(authority.actor, request, rows, CONSUMER_TAG, write_intent_digest)
+    factory = durable_executor_factory()
+    if not callable(getattr(factory, "recover", None)):
+        raise RepinRefused("registered recovery unavailable")
+    for path in corpus_roots:
+        mark_root_unresolved(path)
+        factory.recover(path)
+    items = offline.settled(bound, authority.actor, request)
+    offline.recheck(items, bound)
+    for item in items:
+        if item.registration is not None:
+            continue
+        path = item.holder.root
+        offline.recheck([item], bound)
+        mark_root_unresolved(path)
+        factory(path).execute([replacement(item.pair)])
+    return offline.receipt(bound, authority.actor, request, sha256)
+""")
+    body = fn.body[1:] if ast.get_docstring(fn) else fn.body
+    return [ast.dump(n) for n in body] == [ast.dump(n) for n in expected.body]
+
+
 def violations(module, tree):
     failures = []
     parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
     for fn in [item for item in ast.walk(tree) if isinstance(item, ast.FunctionDef)]:
         effects = [call for call in calls(fn) if is_effect(call)]
+        if module == "root.py" and fn.name == "apply_base_repin":
+            if not base_repin_guard(fn):
+                failures.append("root.py:apply_base_repin: unguarded recovery or replacement")
+            continue
         if not effects:
             continue
         key = module, fn.name
@@ -316,3 +351,67 @@ def test_repin_guard_detects_each_removed_or_reordered_boundary():
         assert before in method
         altered = source[:start] + method.replace(before, after) + source[end:]
         assert violations("corpus.py", ast.parse(altered)), before
+
+
+def test_base_repin_guard_detects_missing_and_moved_boundaries():
+    source = (SRC / "root.py").read_text()
+    body = source[source.index("def apply_base_repin(") : source.index("def open_world_detached(")]
+    assert not violations("root.py", ast.parse(body))
+    for call in (
+        "_repin_holds",
+        "mark_root_unresolved",
+        "factory.recover",
+        "offline.settled",
+        "offline.recheck",
+        "replacement",
+        "execute",
+        "offline.receipt",
+    ):
+        assert call in body
+        assert violations("root.py", ast.parse(body.replace(call, "unchecked")))
+    moved = body.replace("        offline.recheck(items, bound)", "        pass") + "    offline.recheck(items,bound)"
+    assert violations("root.py", ast.parse(moved))
+
+
+def settled_guard(source):
+    tree = ast.parse(source)
+    methods = {fn.name: fn for fn in ast.walk(tree) if isinstance(fn, ast.FunctionDef)}
+    observe = methods["observe"]
+    steps = [ast.unparse(stmt) for stmt in observe.body]
+    refusal = next(
+        (
+            i
+            for i, node in enumerate(observe.body)
+            if isinstance(node, ast.If)
+            and ast.unparse(node.test)
+            == "raw != (pair.after if registration else pair.before) or (readback and (not registration))"
+            and len(node.body) == 1
+            and isinstance(node.body[0], ast.Raise)
+        ),
+        None,
+    )
+    return (
+        refusal is not None
+        and any("registration = suffix(" in step for step in steps[:refusal])
+        and any("holder = q.qualify(" in step for step in steps[refusal + 1 :])
+        and any(ast.unparse(node).startswith("q.check_set(") for node in methods["inspect"].body)
+        and any(
+            isinstance(node, ast.If)
+            and ast.unparse(node.test) == "self.request(actor, observed) != data"
+            and isinstance(node.body[0], ast.Raise)
+            for node in methods["settled"].body
+        )
+    )
+
+
+def test_settled_pin_refusal_and_full_qualification_are_required():
+    source = (SRC / "world/_base_repin.py").read_text()
+    assert settled_guard(source)
+    for before, after in (
+        ("raw !=", "raw =="),
+        ("q.qualify", "unchecked"),
+        ("q.check_set", "unchecked"),
+        ("registration = suffix", "registration = unchecked"),
+        ("observed) != data", "observed) == data"),
+    ):
+        assert not settled_guard(source.replace(before, after))

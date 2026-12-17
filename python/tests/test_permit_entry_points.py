@@ -645,7 +645,14 @@ def _prepare_lifecycle(act: str):
 
         from beliefs.root import init_corpus_root, init_store_root, replicate_root
 
-        if act == "replicate_root":
+        if act == "apply_base_repin":
+            from fixtures.base_repin import offline
+
+            args = offline(work)
+            data = science_root.prepare_base_repin(**args)
+            del args["authority"]
+            _STATE[work] = dict(**args, request=data, sha256=sha256(data).hexdigest())
+        elif act == "replicate_root":
             init_corpus_root(work / "source", authority=lacking())
         elif act == "migrate_root_to_lifecycle_v3":
             (work / "bare").mkdir(exist_ok=True)
@@ -676,6 +683,8 @@ def _lifecycle(act: str):
         )
         from beliefs.world import WorldConfig, anchors, verify
 
+        if act == "apply_base_repin":
+            return science_root.apply_base_repin(**_STATE[work], authority=authority)
         if act == "init_corpus_root":
             return init_corpus_root(work / "corpus", authority=authority)
         if act == "init_world_root":
@@ -1123,6 +1132,7 @@ CASES = (
     Case("world/rules.py:install_rule_binding", "epoch", (), False, _nothing, _install_rule, _world_probe),
     Case("world/rules.py:remove_rule_binding", "epoch", (), False, _prepare_installed, _remove_rule, _world_probe),
     _lifecycle_case("init_corpus_root", "init_corpus_root"),
+    _lifecycle_case("apply_base_repin", "apply_base_repin"),
     _lifecycle_case("init_world_root", "init_world_root"),
     _lifecycle_case("init_store_root", "init_store_root"),
     _lifecycle_case("replicate_root", "replicate_root"),

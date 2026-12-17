@@ -158,6 +158,7 @@ from beliefs.errors import (
     MalformedRecord,
     ManifestMalformed,
     RegistryMalformed,
+    RepinRefused,
     StoreWriteRefused,
     WorldIdMismatch,
     WorldReadUnavailable,
@@ -200,7 +201,8 @@ from beliefs.world import (
     _world_mirror_bytes,
 )
 from beliefs.world import registry as _registry
-from beliefs.world._base_repin import Offline, check_paths
+from beliefs.world._base_repin import Offline, check_paths, replacement
+from beliefs.world._repin_evidence import parse_request
 from beliefs.world.anchors import (
     _anchor_heads,
     _export_head_artifact,
@@ -267,6 +269,7 @@ __all__ = [
     "SourceSnapshotMoved",
     "admit_arrival",
     "anchor_heads",
+    "apply_base_repin",
     "audit_log",
     "chain_head_reader",
     "durable_executor_factory",
@@ -2362,6 +2365,41 @@ def prepare_base_repin(
     authority.require("lifecycle")
     with _repin_holds(world_id, world_root, corpus_roots, write_root, available, write_profile) as offline:
         return offline.prepare(authority.actor)
+
+
+def apply_base_repin(
+    *,
+    world_id: str,
+    world_root: Path,
+    corpus_roots: tuple[Path, ...],
+    write_root: Path,
+    available: tuple[DomainContract, ...],
+    write_profile: ProfileSpec,
+    authority: Authority,
+    request: bytes,
+    sha256: str,
+) -> bytes:
+    """Settle the covered corpora and finish only the saved transition."""
+    authority.require("lifecycle")
+    rows = parse_request(request, sha256, authority.actor, world_id)
+    with _repin_holds(world_id, world_root, corpus_roots, write_root, available, write_profile) as offline:
+        bound = offline.bind(authority.actor, request, rows, CONSUMER_TAG, write_intent_digest)
+        factory = durable_executor_factory()
+        if not callable(getattr(factory, "recover", None)):
+            raise RepinRefused("registered recovery unavailable")
+        for path in corpus_roots:
+            mark_root_unresolved(path)
+            factory.recover(path)
+        items = offline.settled(bound, authority.actor, request)
+        offline.recheck(items, bound)
+        for item in items:
+            if item.registration is not None:
+                continue
+            path = item.holder.root
+            offline.recheck([item], bound)
+            mark_root_unresolved(path)
+            factory(path).execute([replacement(item.pair)])
+        return offline.receipt(bound, authority.actor, request, sha256)
 
 
 def open_world_detached(config: WorldConfig) -> World:

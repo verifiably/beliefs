@@ -2022,3 +2022,20 @@ existing specs may still cite the predecessor. The audit checks missing namespac
 and stale chain heads, not universal exact-pin coverage or scientific equivalence.
 Typed claim constructors enforce retirement; generic corpus writes gain no blanket
 retirement guard, and existing non-claim retirement rules remain in force.
+
+## Science base transition
+
+The [offline transition](writes.md#offline-base-transition) changes only the
+Science pin of each live v6 manifest and appends ordinary corpus transaction
+history. Corpus IDs, fork provenance, domain and coordination pins, registry
+admissions, record bytes, IDs, UIDs and retired addresses remain intact. The
+manifest participates in corpus state. The target profile and consulted base
+change, so belief inputs can change without editing records. Existing epochs
+remain about their old captures and may report drift. Build separately when a
+current epoch is needed. Retain old software and evidence for historical reads.
+
+Qualification reads each stored record, decodes even uncited run closures,
+checks address and coordination histories across holders and audits each target
+with no derivation evidence. Only missing-register warnings for activated
+domains pass. This neither repairs registers nor proves recomputation or
+scientific equivalence.

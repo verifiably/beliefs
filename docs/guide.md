@@ -337,3 +337,12 @@ unchanged; separately admit the successor assumptions register. Repeat one hop a
 a time for a longer chain. Review scientific meaning before selecting a successor.
 See the [recovery and provenance limits](writes.md#re-pinning-a-domain), especially
 before retrying a call whose outcome was not observed.
+
+### Moving an offline world to Science v7
+
+An ordinary reader or writer refuses a mismatched base. For a v6 world, first
+finish outstanding publications with their original software, preserve that
+software and back up the whole world including metadata. Take every reader,
+writer, build and service offline across hosts. Keep them offline until the
+[base transition](writes.md#offline-base-transition) is verified or the complete
+backup is restored. Reopen from scratch with the matching profiles.

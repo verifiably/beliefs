@@ -958,3 +958,13 @@ release validation and human semantic review precede external genesis. Mechanica
 cannot detect copied meanings under different ids or prove semantic equivalence.
 Unshipped candidates require joint review against the admitted inventory and
 other candidates; local parse/compile success makes no global ownership claim.
+
+## Qualifying an offline predecessor
+
+`beliefs.contract.supports_base_repin(from_pin, to_pin)` recognizes just the
+frozen Science v6 identity followed by the shipped v7 identity. It authorizes
+no ordinary read, import or write under stale pins. The
+[offline transition](writes.md#offline-base-transition) also rejects any
+stored v7-only dataset overlap kind or facet, comparison edge or retraction
+target, including references through resolved addresses. Prose mentioning
+these terms is unaffected. Target validation still applies to every record.

@@ -906,3 +906,38 @@ that was not read is not classified.
 contended or refused write is not retried automatically; the caller retries it.
 
 The governed close latches the first cause and closes admission before waiting for an entered writer hold. A timeout leaves admission closed. A nested phase of the entered hold may drain, but the next outer hold or confined launch cannot start.
+
+## Offline base transition
+
+The lifecycle-only operations in `beliefs.root` cover the entire nonempty live
+registry. Supply the explicit world ID, unresolved absolute world and corpus
+paths, one listed write root, available domain contracts, expected target write
+profile and authority. Each carrier needs an existing writable registration.
+Missing roots, links, nested paths, aliases and busy engine locks refuse. The
+session claims and process locks cannot exclude raw edits or other hosts.
+
+1. `prepare_base_repin` reads detached chains without recovery. It checks disk
+   replay, canonical v2 manifests, intent fulfillment and every record under the
+   candidate profile in private scratch. Preserve its exact canonical JSON bytes
+   and SHA-256 separately outside managed trees. The request binds actor, world
+   and source tips, IDs, both manifest digests and states, target profiles,
+   record counts, file inventories and missing registers.
+2. `apply_base_repin` takes those bytes as `request` and the lowercase hex digest
+   as `sha256`. It checks world coverage and chain prefixes, then runs registered
+   recovery on each corpus. Recovery can change corpus state even on refusal.
+   The world chain stays detached. After qualification and stability checks,
+   each remaining manifest gets one checked replacement in corpus ID order.
+3. Only successful readback of all targets returns a receipt with request hash,
+   actor, world, committed registrations, final tips, states and manifest hashes.
+   After interruption or lost output, keep the world offline and repeat **the
+   same apply**. Each source tip may be followed only by matching rolled-back
+   attempts and at most one final matching commit. A verified commit is skipped.
+   Before further activity this yields the same receipt. No automatic reversal
+   spans roots. If verification fails, preserve evidence and use a separately
+   authorized whole-backup restore before reopening.
+
+A request hash detects changed bytes. It grants no permission. The receipt
+reports the actor supplied by the operator. The chain records write intent
+and fingerprints without authenticating that actor. Replay checks consistency
+against the available history and reports removals separately. It supplies no
+independent anchor.
