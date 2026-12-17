@@ -478,6 +478,9 @@ nobody can satisfy is a ban that gets deleted.
 """
 
 RAW_WRITE_ALLOWLIST = {
+    # Canonical images and portable record paths only, beneath a private temporary
+    # directory whose parent excludes managed roots and metadata by identity.
+    "world/_repin_qualification.py": {"write_bytes"},
     # The export bundle: a directory this module mints for a consumer, outside
     # every corpus and world root and registered by nothing.
     "adapter.py": {"copy2"},
@@ -600,6 +603,7 @@ def test_no_cooperative_mutation_path_skips_registration():
             f"{relative(module)} writes bytes itself: {sorted(named)}"
         )
     assert set(RAW_WRITE_ALLOWLIST) == {
+        "world/_repin_qualification.py",
         "adapter.py",
         "boundary.py",
         "confinement.py",
