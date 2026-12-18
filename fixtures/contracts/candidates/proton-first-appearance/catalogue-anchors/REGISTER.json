@@ -1,0 +1,29 @@
+{
+  "describes": "catalogue-anchors:79f19978de13cfba18b9d8294f7911f52ee4e47c1165da0aaad364b1c371744e",
+  "entries": {
+    "dimension:catalogue-anchors/anchor-epoch": {
+      "collapses": "Per-occurrence anchor times are summarized by one half-open whole-second UTC interval.",
+      "licenses": "Stating in applicability the interval within which an occurrence's anchor time must fall, for targets of general/event-locked-excess-change.",
+      "not_established": "That every contributing measurement falls inside the interval: a target's lag windows reach before and after each anchor and may read response samples outside it. Any link from the interval to a clock, a catalogue snapshot or a reservation epoch.",
+      "status": "provisional"
+    },
+    "estimand:instantiation:catalogue-anchors/first-appearance-anchored-proton-response": {
+      "collapses": "Only the event-locked form is admitted, with no conditioning sorts.",
+      "licenses": "Event-locked targets for this instantiation: an anchor rule, fixed lag windows and a measured response.",
+      "not_established": "Any coverage threshold, weighting or uncertainty model; that a target with other offsets is the same target; strata, predictors or regression on catalogue properties, each of which needs its own admission.",
+      "status": "provisional"
+    },
+    "instantiation:catalogue-anchors/first-appearance-anchored-proton-response": {
+      "collapses": "The licence to anchor on this class and the choice of response bearer are joined in one admission.",
+      "licenses": "Statistical-layer claims of general/event-locked-excess-change with anchor catalogue-anchors/cdaw-v2-c2-first-appearance and response plasma-populations/near-earth-solar-wind-protons.",
+      "not_established": "That an anchored occurrence was Earth-directed, that anything arrived at the monitor, that the sampled protons came from it, or that it changed the speed. The comparison is conditioned on an annotation.",
+      "status": "provisional"
+    },
+    "sort:catalogue-anchors/cdaw-v2-c2-first-appearance": {
+      "collapses": "Entries of the CDAW team's manually compiled SOHO/LASCO CME list, monthly version 2, that carry a first-appearance date and time in the C2 field of view are one class, whatever their width, speed, position angle or halo label. The catalogue team's documentation defines first appearance; this candidate entry refers to that definition and does not quote it. Detection limits, editing and revision history are collapsed.",
+      "licenses": "Naming this annotation-defined class as the anchor of an event-locked comparison. The sort admits the single term catalogue-class:cdaw-v2-c2-first-appearance; the kernel checks identifier syntax only. Membership is supplied per analysis by a held classification rule and anchor table from one frozen snapshot.",
+      "not_established": "That an entry marks a physical event, a launch time or an Earth-directed ejection; that the catalogue is complete; or which entries are members, since snapshots differ. Entries sharing a timestamp are not decided to be repeats or different events. A changed criterion, another product or a property filter is a new class and needs a new identifier. That the documentation states a criterion for the monthly version 2 times: the verbatim criterion and its evidence revision are an admission requirement this candidate does not meet.",
+      "status": "provisional"
+    }
+  }
+}

@@ -1,0 +1,26 @@
+# UNSHIPPED CANDIDATE (beliefs-c660ca). Not admitted, not packaged, no inventory row. The namespace and source id are nominated and reserve nothing.
+contract: catalogue-anchors
+version: 1
+lineage: genesis
+defining_source:
+  id: urn:beliefs:definitions:catalogue-anchor-admissions
+sorts:
+  cdaw-v2-c2-first-appearance:
+    binding: {kind: scheme, scheme: catalogue-class, version: "1"}
+    identifier_class: {prefix: catalogue-class, pattern: 'catalogue-class:cdaw-v2-c2-first-appearance'}
+    categories: [class]
+dimensions:
+  anchor-epoch:
+    restriction: {form: time-interval}
+    placement: applicability
+    applies_to: [general/event-locked-excess-change]
+instantiations:
+  first-appearance-anchored-proton-response:
+    template: general/event-locked-excess-change
+    roles:
+      anchor: [cdaw-v2-c2-first-appearance]
+      response: [plasma-populations/near-earth-solar-wind-protons]
+estimands:
+  instantiation:first-appearance-anchored-proton-response:
+    forms: [event-locked]
+    conditioning_sorts: []

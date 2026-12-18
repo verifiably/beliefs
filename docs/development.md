@@ -439,6 +439,15 @@ inventory row, no packaged copy and no source-ownership verdict. A `general`
 revision changes the derived identities. Recompute the affected rows and
 retire each fragment when its declarations ship.
 
+`fixtures/proton-first-appearance-candidates.json` pins the two unshipped documents
+under `fixtures/contracts/candidates/proton-first-appearance/`: their content and
+register identities, the `general` and `si-brochure` successor identities they compile
+against, and the compiled Python profile identity.
+`tests/test_proton_first_appearance_candidates.py` and
+`ts/tests/proton-first-appearance-candidates.test.ts` read it. TypeScript checks the
+contract identities; only Python checks the register and compiled identities. A `general`
+or `si-brochure` revision changes the successor and compiled identities.
+
 Shipped domain resources keep the current `DOMAIN.yaml`/`REGISTER.json` pair and
 preserve predecessors under `history/<contract-content-hex>/` in both canonical and
 packaged directories. `beliefs.contract.shipped.load_domain_history` supplies the

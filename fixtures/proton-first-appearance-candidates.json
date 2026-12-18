@@ -1,0 +1,23 @@
+{
+  "status": "unshipped candidates; no admission, no inventory row, no ownership verdict",
+  "candidates": [
+    {
+      "contract_path": "fixtures/contracts/candidates/proton-first-appearance/plasma-populations/DOMAIN.yaml",
+      "source_id": "urn:beliefs:definitions:plasma-population-measurement-admissions",
+      "contract_identity": "584cc7c141e045923eb61deafdc084de11cf114d54bc26b7a5a39a5babc027e5",
+      "register_identity": "assumptions-register:065b887bc8865596a4bd055cd6cca0ff58cd02dfc842ffe0aa79e5566017d34c"
+    },
+    {
+      "contract_path": "fixtures/contracts/candidates/proton-first-appearance/catalogue-anchors/DOMAIN.yaml",
+      "source_id": "urn:beliefs:definitions:catalogue-anchor-admissions",
+      "contract_identity": "79f19978de13cfba18b9d8294f7911f52ee4e47c1165da0aaad364b1c371744e",
+      "register_identity": "assumptions-register:9ed21bbb34a844d086133b0557ca8172e2475a402f70ec698076859a9064b52a"
+    }
+  ],
+  "general_successor_identity": "055121586bff619043f04bb707e32a7265a25a3ac3c8a82a20e0ec8aa343e8b3",
+  "speed_successor": {
+    "predecessor_identity": "79d06b3be2148612502eac3826ae7f88f520a16f46f666c986a053dadd9ff788",
+    "contract_identity": "8c8b4185294bf34492fa7c8d5be1ea232a16523347b771597d106952098ae86c"
+  },
+  "compiled_identity_python": "ee76b73d4c3a99e023845802306de46598d833391535c477e0313e3b9f6182f8"
+}

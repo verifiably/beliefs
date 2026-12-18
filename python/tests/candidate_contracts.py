@@ -20,6 +20,8 @@ ROOT = Path(__file__).resolve().parents[2]
 CANDIDATES = ROOT / "fixtures/contracts/candidates"
 STATIC = ("plasma-populations", "catalogue-anchors")
 CASE_CANDIDATES = ("mondo", "case-comparisons")
+EXCESS_FRAGMENTS = ("general-event-locked", "general-event-locked-excess")
+PROTON_FIRST_APPEARANCE = CANDIDATES / "proton-first-appearance"
 GENERAL_SOURCE_ID = "urn:beliefs:definitions:shared-scientific-commitments"
 
 
@@ -27,9 +29,9 @@ def oracle() -> dict[str, Any]:
     return json.loads((ROOT / "fixtures/candidate-contracts.json").read_text())
 
 
-def candidate_history(namespace: str, base: BaseContract) -> ShippedDomainRevision:
+def candidate_history(namespace: str, base: BaseContract, *, root: Path = CANDIDATES) -> ShippedDomainRevision:
     (revision,) = load_domain_history(
-        namespace, base=base, read_text=lambda path: (CANDIDATES / namespace / path).read_text()
+        namespace, base=base, read_text=lambda path: (root / namespace / path).read_text()
     )
     return revision
 
@@ -126,6 +128,27 @@ def candidate_profile(base, *, omit=(), extra=()):
         genesis, successor = time_successor(base)
         domains.append(genesis if "speed" in omit else successor)
     domains.extend(candidate_history(name, base).contract for name in STATIC if name not in omit)
+    return compile_profile(base, [*domains, *extra])
+
+
+def proton_first_appearance_profile(
+    base: BaseContract, *, omit: tuple[str, ...] = (), extra: tuple[DomainContract, ...] = ()
+) -> ProfileSpec:
+    """The beliefs-c660ca pair; it nominates November's two namespaces, so the pairs never activate together."""
+    from beliefs.profile import compile_profile
+
+    fragments = ("general-event-locked",) if "excess-fragment" in omit else EXCESS_FRAGMENTS
+    domains = [
+        shipped_domain_contract("general")
+        if "general-successor" in omit
+        else general_successor_history(base, fragments=fragments)[-1].contract
+    ]
+    if "si-brochure" not in omit:
+        genesis, successor = time_successor(base)
+        domains.append(genesis if "speed" in omit else successor)
+    domains.extend(
+        candidate_history(name, base, root=PROTON_FIRST_APPEARANCE).contract for name in STATIC if name not in omit
+    )
     return compile_profile(base, [*domains, *extra])
 
 
