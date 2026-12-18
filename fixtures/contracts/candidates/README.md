@@ -1,8 +1,8 @@
 # Unshipped consumer candidates
 
 These are synthetic representation fixtures for beliefs-b86fa2 (solar-wind
-event targets), beliefs-f484a7 (spectral quantities) and beliefs-b1d0ee
-(post-infection comparison declarations). Nothing here is admitted,
+event targets), beliefs-88009c (six-window excess change), beliefs-f484a7
+(spectral quantities) and beliefs-b1d0ee (post-infection comparison declarations). Nothing here is admitted,
 packaged, inventoried or activated by a production corpus. Nominated names and
 source ids reserve nothing. Parsing and compilation give no ownership verdict.
 The JSON registers carry this notice by reference.
@@ -10,6 +10,7 @@ The JSON registers carry this notice by reference.
 | Candidate | Source and purpose | Admission or retirement prerequisite |
 |---|---|---|
 | general-event-locked fragment | Shared scientific commitments; four event-template/functional/design/selection rows | beliefs-750766 reviews one additive successor when a production consumer needs it |
+| general-event-locked-excess fragment | Shared six-window template, functional and design for beliefs-c660ca. Uses annotation-defined-anchors from general-event-locked | beliefs-750766 reviews these rows with the other general additions before admission |
 | general-spectral fragment | Same authored general source; series-view, two conservative quantity functionals, single-record design and explicit-view selection | beliefs-750766 reviews these five rows jointly with event rows; preserve immutable meanings and existing histories |
 | si-brochure-speed fragment | Existing SI source; synthetic speed use in the joint solar profile | beliefs-8bfa5d owns held-source/mapping/receipt evidence and authorized successor admission |
 | plasma-populations / catalogue-anchors | Synthetic population and catalogue admissions from the solar example | Speed and general admission plus separate source/consumer review; the former denotes a conceptual population, not a held-record view |
@@ -26,8 +27,11 @@ analysis or assessment.
 The helpers in `python/tests/candidate_contracts.py` derive additive successors
 from the current tree. Their default remains event-only; spectral-only and joint
 profiles have distinct pins in `fixtures/spectral-candidates.json`. The existing
-`fixtures/candidate-contracts.json` event oracle is preserved. Python checks full
-history/register chains; TypeScript checks source contract and claim identities
+`fixtures/candidate-contracts.json` event oracle is preserved. The separate
+`general_excess_successor` row pins the contract and register derived by adding
+`general-event-locked` then `general-event-locked-excess` to the same predecessor.
+Python checks full history and register chains. TypeScript checks source
+contract and claim identities
 through the existing two-document general predecessor path, whose future-history
 maintenance limit belongs to beliefs-750766. Shipped SI time is reused unchanged
 in the standalone spectral profile. The joint profile also activates the existing

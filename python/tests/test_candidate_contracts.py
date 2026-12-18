@@ -3,6 +3,7 @@
 import re
 from fractions import Fraction
 
+import candidate_contracts
 import pytest
 from candidate_contracts import (
     GENERAL_SOURCE_ID,
@@ -21,8 +22,8 @@ from time_roles_fixture import time_contract, time_document
 
 from beliefs import errors
 from beliefs.contract.domain import parse_domain_contract
-from beliefs.profile import shipped_assumptions_register, shipped_domain_contract
-from beliefs.register import RegisterEntry, register_entry_keys
+from beliefs.profile import compile_profile, shipped_assumptions_register, shipped_domain_contract
+from beliefs.register import RegisterEntry, register_entry_keys, register_identity
 from beliefs.resolution import TermOutcome, build_snapshot
 
 SOURCES = {
@@ -48,6 +49,13 @@ GENERAL_KEYS = {
     "functional:general/mean-within-anchor-window-difference",
     "design:general/within-anchor-windows",
     "selection-mechanism:general/annotation-defined-anchors",
+}
+EXCESS_FRAGMENTS = ("general-event-locked", "general-event-locked-excess")
+EXCESS_TEMPLATE = "template:general/event-locked-excess-change"
+EXCESS_KEYS = {
+    EXCESS_TEMPLATE,
+    "functional:general/mean-within-anchor-excess-change",
+    "design:general/within-anchor-flanking-comparisons",
 }
 SPEED_KEYS = {
     "quantity-kind:si-brochure/speed",
@@ -81,6 +89,60 @@ def test_general_successor_is_additive_with_exact_register_coverage(base_contrac
     assert register_entry_keys(current.contract) - register_entry_keys(shipped) == GENERAL_KEYS
     assert set(current.register.entries) == set(shipped_assumptions_register("general").entries) | GENERAL_KEYS
     assert all(current.register.entries[key].status == "provisional" for key in GENERAL_KEYS)
+
+
+def test_excess_successor_preserves_the_event_rows_and_register(base_contract):
+    pin = oracle()["general_excess_successor"]
+    assert pin["fragment_paths"] == [
+        f"fixtures/contracts/candidates/fragments/{name}.yaml" for name in EXCESS_FRAGMENTS
+    ]
+    *_, previous, current = general_successor_history(base_contract, fragments=EXCESS_FRAGMENTS)
+    assert (
+        previous.contract.content_identity
+        == pin["predecessor_identity"]
+        == shipped_domain_contract("general").content_identity
+    )
+    assert current.contract.defining_source is not None
+    assert current.contract.defining_source.id == pin["source_id"] == GENERAL_SOURCE_ID
+    assert current.contract.content_identity == pin["contract_identity"]
+    compile_profile(base_contract, [current.contract])
+
+    event = general_successor_history(base_contract)[-1]
+    entries = current.register.entries
+    assert register_entry_keys(current.contract) - register_entry_keys(event.contract) == EXCESS_KEYS
+    assert set(fragment(EXCESS_FRAGMENTS[1])["register_entries"]) == EXCESS_KEYS
+    assert set(entries) == set(event.register.entries) | EXCESS_KEYS
+    assert all(entries[key] == value for key, value in event.register.entries.items())
+    assert all(entries[key].status == "provisional" for key in EXCESS_KEYS)
+    assert "old two-window comparison" in entries[EXCESS_TEMPLATE].not_established
+    assert current.register.previous == register_identity(previous.register)
+    assert register_identity(current.register) == pin["register_identity"]
+
+
+def test_excess_definition_changes_the_contract_pin(base_contract):
+    document, predecessor = general_successor_document(base_contract, fragments=EXCESS_FRAGMENTS)
+    document["functionals"]["mean-within-anchor-excess-change"]["definition"] += " Changed."
+    changed = parse_domain_contract(
+        document, source="<changed definition>", base=base_contract, predecessor=predecessor
+    )
+    assert changed.content_identity != oracle()["general_excess_successor"]["contract_identity"]
+
+
+def test_excess_register_requires_the_template_warning(base_contract, monkeypatch):
+    def without_template(name):
+        data = fragment(name)
+        if name == EXCESS_FRAGMENTS[1]:
+            del data["register_entries"][EXCESS_TEMPLATE]
+        return data
+
+    monkeypatch.setattr(candidate_contracts, "fragment", without_template)
+    with pytest.raises(errors.ProfileError, match="entry coverage mismatch.*event-locked-excess-change"):
+        general_successor_history(base_contract, fragments=EXCESS_FRAGMENTS)
+
+
+def test_duplicate_excess_fragment_refuses(base_contract):
+    with pytest.raises(ValueError, match="already declares templates.event-locked-excess-change"):
+        general_successor_document(base_contract, fragments=(*EXCESS_FRAGMENTS, EXCESS_FRAGMENTS[1]))
 
 
 def test_time_successor_adds_exactly_the_fragment_keys_and_no_external_code(base_contract):

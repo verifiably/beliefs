@@ -23,5 +23,15 @@
     "source_id": "urn:beliefs:definitions:shared-scientific-commitments",
     "predecessor_identity": "e74a497975e4a536f1bcbef26de73558d8a528276f4754082c6dd2d399f447ee",
     "contract_identity": "cb56b47ba248ae64ac66d727d7f97090da1d5c4aedf52652606e9c437e539ed2"
+  },
+  "general_excess_successor": {
+    "fragment_paths": [
+      "fixtures/contracts/candidates/fragments/general-event-locked.yaml",
+      "fixtures/contracts/candidates/fragments/general-event-locked-excess.yaml"
+    ],
+    "source_id": "urn:beliefs:definitions:shared-scientific-commitments",
+    "predecessor_identity": "e74a497975e4a536f1bcbef26de73558d8a528276f4754082c6dd2d399f447ee",
+    "contract_identity": "055121586bff619043f04bb707e32a7265a25a3ac3c8a82a20e0ec8aa343e8b3",
+    "register_identity": "assumptions-register:a20e3c745174ddcba78d410bb599cefd38acb7054555c0057916e040fe1ee7a0"
   }
 }

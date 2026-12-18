@@ -1,0 +1,65 @@
+# UNSHIPPED CANDIDATE (beliefs-88009c). No admission, packaged copy or inventory row. Compose after general-event-locked.
+extends: general
+rows:
+  templates:
+    event-locked-excess-change:
+      definition: >-
+        Across distinct eligible anchor times of the specified class, the mean
+        change in a measured quantity of the response bearer differs from the
+        average of the corresponding mean changes at equal earlier and later
+        offsets, using the same times throughout. Positive means the central
+        change is larger on average.
+      roles:
+        anchor: {arity: one, constraint: [class]}
+        response: {arity: one}
+      event_anchor: {role: anchor}
+      sign_apt: true
+      layers: [statistical]
+      forms: [polar, 'null']
+  functionals:
+    mean-within-anchor-excess-change:
+      definition: >-
+        At each eligible anchor time use exactly six half-open elapsed windows
+        in this order: earlier before, earlier after, central before, central
+        after, later before, later after. Translate the central pair by equal
+        and opposite fixed offsets to obtain the flanking pairs. Within each
+        pair subtract the unweighted mean of selected response samples before
+        from the unweighted mean after. Weight the three changes in order by
+        -1/2, +1 and -1/2 and sum. Return the unweighted mean of these sums
+        over the same nonempty set of distinct times eligible in all six windows.
+      form: event-locked
+      arity: k
+      response_transformation: equivariant-affine
+      reversal: negate
+      response_reversal: negate
+      exchange: not-applicable
+      ties: not-applicable
+      output: response-difference
+      domain: real
+      'null': zero
+      increment: not-applicable
+      uncertainty: exact
+      parameters: not-applicable
+      response_axis: elapsed
+  designs:
+    within-anchor-flanking-comparisons:
+      definition: >-
+        Each distinct eligible anchor time is one analysis unit with its own
+        earlier and later comparisons. All three changes contribute together
+        or the unit contributes nothing. Times and windows may share samples.
+register_entries:
+  template:general/event-locked-excess-change:
+    collapses: "The measured quantity, selection rule, offsets and window boundaries belong to the target and its procedures."
+    licenses: "Statistical polar and null claims about the excess of central change over the average of its two flanking changes on the same anchor times. Positive means a larger central change."
+    not_established: "Causation, a physical event at an annotation time, or a change relative to zero at the center alone. The kernel does not check that a target uses the six-window functional and design. It can admit the old two-window comparison under this operator."
+    status: "provisional"
+  functional:general/mean-within-anchor-excess-change:
+    collapses: "Each window gives equal weight to selected samples. A time average requires equal represented durations for those samples. Each eligible time gets one vote regardless of sample count."
+    licenses: "A real response difference with zero reference. A common shift cancels, a common scale factor scales the result, and reversing all three differences negates it."
+    not_established: "Any uncertainty model, independence, robustness to missingness, or kernel enforcement of the six positions and weights."
+    status: "provisional"
+  design:general/within-anchor-flanking-comparisons:
+    collapses: "Each selected time and its two control offsets form one unit with a common eligibility decision."
+    licenses: "Pairing each central change with both of its own flanking changes."
+    not_established: "Independent units, independent samples, exchangeable controls or freedom from confounding."
+    status: "provisional"

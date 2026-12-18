@@ -428,13 +428,16 @@ cases, read by `tests/test_scope_declarations.py`, `tests/test_scope_graph.py` a
 tables but implements no scope comparison.
 
 `fixtures/candidate-contracts.json` pins the content identities of the unshipped
-candidate documents under `fixtures/contracts/candidates/` and of the successor
-that tests derive from the shipped `general` document plus
-`fragments/general-event-locked.yaml`. `tests/test_candidate_contracts.py`,
-`tests/case_comparisons/test_candidates.py` and `ts/tests/candidate-contracts.test.ts` read it. The candidates are test fixtures:
-they have no inventory row, no packaged copy and no source-ownership verdict.
-A `general` revision moves the derived identity; recompute the row, or retire the
-fragment when its rows ship.
+candidate documents under `fixtures/contracts/candidates/` and of two successors
+derived separately from shipped `general`. The `general_successor` row uses
+`fragments/general-event-locked.yaml` alone. The `general_excess_successor` row
+adds `fragments/general-event-locked-excess.yaml` after that fragment in the
+same revision and also pins the resulting assumptions register.
+`tests/test_candidate_contracts.py`, `tests/case_comparisons/test_candidates.py` and
+`ts/tests/candidate-contracts.test.ts` read it. These test fixtures have no
+inventory row, no packaged copy and no source-ownership verdict. A `general`
+revision changes the derived identities. Recompute the affected rows and
+retire each fragment when its declarations ship.
 
 Shipped domain resources keep the current `DOMAIN.yaml`/`REGISTER.json` pair and
 preserve predecessors under `history/<contract-content-hex>/` in both canonical and
