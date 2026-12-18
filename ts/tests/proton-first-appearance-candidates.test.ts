@@ -1,7 +1,17 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse, stringify } from "yaml";
-import { type DomainContract, compileProfile, parseBaseContract, parseDomainContract } from "../src/index.js";
+import {
+  type DomainContract,
+  Referent,
+  buildClaim,
+  claimIdentity,
+  compileProfile,
+  encode,
+  parseBaseContract,
+  parseDomainContract,
+  projectClaim,
+} from "../src/index.js";
 
 const read = (p: string) => readFileSync(new URL(`../../${p}`, import.meta.url), "utf-8");
 // biome-ignore lint/suspicious/noExplicitAny: contract documents composed from fixture rows
@@ -62,5 +72,22 @@ describe("unshipped proton and first-appearance candidates", () => {
   it("compiles the pair with both successors and refuses without speed", () => {
     compileProfile(base, [general(), speed(), ...candidates()]);
     expect(() => compileProfile(base, [general(), time(), ...candidates()])).toThrow("si-brochure/speed");
+  });
+
+  it("rebuilds the H1 claim to the pinned projection, bytes and digest", () => {
+    const { projection, canonical_bytes, digest, components } = oracle.claim;
+    const roles = Object.entries(components.roles as Record<string, { sort: string; term: string }>);
+    const claim = buildClaim(compileProfile(base, [general(), speed(), ...candidates()]), {
+      operator: components.operator,
+      form: components.form,
+      polarity: components.polarity,
+      layer: components.layer,
+      roles: new Map(roles.map(([role, { sort, term }]) => [role, new Referent(sort, term)])),
+      qualifiers: new Map(),
+    });
+    expect(components.qualifiers).toEqual({});
+    expect(projectClaim(claim)).toEqual(projection);
+    expect(new TextDecoder().decode(encode(projectClaim(claim)))).toBe(canonical_bytes);
+    expect(claimIdentity(claim)).toBe(digest);
   });
 });

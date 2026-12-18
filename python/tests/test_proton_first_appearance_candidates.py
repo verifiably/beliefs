@@ -14,12 +14,16 @@ from candidate_contracts import (
     candidate_profile,
     general_successor_history,
     oracle,
+    proton_first_appearance_oracle,
     proton_first_appearance_profile,
     time_successor,
 )
 
 from beliefs import errors
+from beliefs.claim import Referent, build_claim
 from beliefs.contract.shipped import load_domain_history
+from beliefs.identity import v1
+from beliefs.projection import claim_identity, project_claim
 from beliefs.register import register_entry_keys, register_identity
 from beliefs.resolution import TermOutcome, build_snapshot
 
@@ -48,13 +52,13 @@ TERMS = {
 }
 
 
-def proton_oracle():
-    return json.loads((ROOT / "fixtures/proton-first-appearance-candidates.json").read_text())
-
-
 @pytest.mark.parametrize("namespace", STATIC)
 def test_each_genesis_and_register_match_the_oracle(base_contract, namespace):
-    (row,) = [r for r in proton_oracle()["candidates"] if r["contract_path"].endswith(f"/{namespace}/DOMAIN.yaml")]
+    (row,) = [
+        r
+        for r in proton_first_appearance_oracle()["candidates"]
+        if r["contract_path"].endswith(f"/{namespace}/DOMAIN.yaml")
+    ]
     assert ROOT / row["contract_path"] == PROTON_FIRST_APPEARANCE / namespace / "DOMAIN.yaml"
     revision = candidate_history(namespace, base_contract, root=PROTON_FIRST_APPEARANCE)
     contract, register = revision.contract, revision.register
@@ -91,7 +95,7 @@ def test_an_altered_register_refuses_for_coverage(base_contract, namespace, alte
 
 
 def test_profile_activates_exactly_four_lineages_with_pinned_identities(base_contract):
-    pins = proton_oracle()
+    pins = proton_first_appearance_oracle()
     profile = proton_first_appearance_profile(base_contract)
     genesis, speed = time_successor(base_contract)
     assert genesis.content_identity == pins["speed_successor"]["predecessor_identity"]
@@ -158,3 +162,22 @@ def test_the_november_pair_and_the_successor_pins_stand(base_contract):
         current = general_successor_history(base_contract, fragments=fragments)[-1]
         assert current.contract.content_identity == pins[name]["contract_identity"]
     assert "plasma-populations/near-earth-solar-wind-protons" not in candidate_profile(base_contract).sorts
+
+
+SUN_REHEARSAL_IDENTITY = "7aac1f1c2255c29854fe63523aa3d090e7363b2d6a2c20f68652c8b09cb55661"
+
+
+def test_the_h1_claim_types_with_one_pinned_identity(base_contract):
+    row = proton_first_appearance_oracle()["claim"]
+    components = {**row["components"]}
+    roles = {role: Referent(**referent) for role, referent in components.pop("roles").items()}
+    profile = proton_first_appearance_profile(base_contract)
+    claim = build_claim(profile, roles=roles, **components)
+    assert project_claim(claim) == row["projection"]
+    assert v1.encode(project_claim(claim)).decode() == row["canonical_bytes"]
+    # Sun's rehearsal used the class sort before its name carried the product version.
+    assert claim_identity(claim) == row["digest"] != SUN_REHEARSAL_IDENTITY
+    assert {(r.sort, r.term) for r in roles.values()} <= TERMS.items()
+    snapshot = build_snapshot(readable={})
+    for referent in roles.values():
+        assert snapshot.resolve(profile.sorts[referent.sort], referent.term) is TermOutcome.MEMBER

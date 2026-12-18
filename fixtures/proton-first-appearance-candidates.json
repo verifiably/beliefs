@@ -19,5 +19,43 @@
     "predecessor_identity": "79d06b3be2148612502eac3826ae7f88f520a16f46f666c986a053dadd9ff788",
     "contract_identity": "8c8b4185294bf34492fa7c8d5be1ea232a16523347b771597d106952098ae86c"
   },
-  "compiled_identity_python": "ee76b73d4c3a99e023845802306de46598d833391535c477e0313e3b9f6182f8"
+  "compiled_identity_python": "ee76b73d4c3a99e023845802306de46598d833391535c477e0313e3b9f6182f8",
+  "claim": {
+    "components": {
+      "form": "polar",
+      "layer": "statistical",
+      "operator": "general/event-locked-excess-change",
+      "polarity": "unsigned",
+      "qualifiers": {},
+      "roles": {
+        "anchor": {
+          "sort": "catalogue-anchors/cdaw-v2-c2-first-appearance",
+          "term": "catalogue-class:cdaw-v2-c2-first-appearance"
+        },
+        "response": {
+          "sort": "plasma-populations/near-earth-solar-wind-protons",
+          "term": "plasma-population:near-earth-solar-wind-protons"
+        }
+      }
+    },
+    "projection": {
+      "form": "polar",
+      "layer": "statistical",
+      "operator": "general/event-locked-excess-change",
+      "polarity": "unsigned",
+      "qualifiers": {},
+      "roles": {
+        "anchor": {
+          "sort": "catalogue-anchors/cdaw-v2-c2-first-appearance",
+          "term": "catalogue-class:cdaw-v2-c2-first-appearance"
+        },
+        "response": {
+          "sort": "plasma-populations/near-earth-solar-wind-protons",
+          "term": "plasma-population:near-earth-solar-wind-protons"
+        }
+      }
+    },
+    "canonical_bytes": "{\"form\":\"polar\",\"layer\":\"statistical\",\"operator\":\"general/event-locked-excess-change\",\"polarity\":\"unsigned\",\"qualifiers\":{},\"roles\":{\"anchor\":{\"sort\":\"catalogue-anchors/cdaw-v2-c2-first-appearance\",\"term\":\"catalogue-class:cdaw-v2-c2-first-appearance\"},\"response\":{\"sort\":\"plasma-populations/near-earth-solar-wind-protons\",\"term\":\"plasma-population:near-earth-solar-wind-protons\"}}}",
+    "digest": "298fd43e72a15d17dec580727ee1f260d50eb406bc3d8a81a3edbf3c1acfc798"
+  }
 }

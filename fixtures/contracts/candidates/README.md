@@ -36,7 +36,8 @@ The pair under `proton-first-appearance/` has its own directory, test profile an
 oracle, `fixtures/proton-first-appearance-candidates.json`, because it nominates the
 same two namespaces and source ids as the plasma-populations and catalogue-anchors
 documents beside it. The two pairs are never activated together. Its profile adds the
-excess-change `general` successor and the speed successor.
+excess-change `general` successor and the speed successor. The oracle also pins the
+claim that names both candidate sorts, which Python and TypeScript each rebuild.
 Python checks full history and register chains. TypeScript checks source
 contract and claim identities
 through the existing two-document general predecessor path, whose future-history

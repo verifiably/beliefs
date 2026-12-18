@@ -442,11 +442,13 @@ retire each fragment when its declarations ship.
 `fixtures/proton-first-appearance-candidates.json` pins the two unshipped documents
 under `fixtures/contracts/candidates/proton-first-appearance/`: their content and
 register identities, the `general` and `si-brochure` successor identities they compile
-against, and the compiled Python profile identity.
+against, the compiled Python profile identity, and one claim over the pair with its
+components, projection, canonical bytes and digest.
 `tests/test_proton_first_appearance_candidates.py` and
 `ts/tests/proton-first-appearance-candidates.test.ts` read it. TypeScript checks the
-contract identities; only Python checks the register and compiled identities. A `general`
-or `si-brochure` revision changes the successor and compiled identities.
+contract identities and rebuilds the claim; only Python checks the register and compiled
+identities. A `general` or `si-brochure` revision changes the successor and compiled
+identities, and leaves the claim identity alone while the operator keeps its name.
 
 Shipped domain resources keep the current `DOMAIN.yaml`/`REGISTER.json` pair and
 preserve predecessors under `history/<contract-content-hex>/` in both canonical and

@@ -29,6 +29,10 @@ def oracle() -> dict[str, Any]:
     return json.loads((ROOT / "fixtures/candidate-contracts.json").read_text())
 
 
+def proton_first_appearance_oracle() -> dict[str, Any]:
+    return json.loads((ROOT / "fixtures/proton-first-appearance-candidates.json").read_text())
+
+
 def candidate_history(namespace: str, base: BaseContract, *, root: Path = CANDIDATES) -> ShippedDomainRevision:
     (revision,) = load_domain_history(
         namespace, base=base, read_text=lambda path: (root / namespace / path).read_text()
