@@ -38,6 +38,11 @@ same two namespaces and source ids as the plasma-populations and catalogue-ancho
 documents beside it. The two pairs are never activated together. Its profile adds the
 excess-change `general` successor and the speed successor. The oracle also pins the
 claim that names both candidate sorts, which Python and TypeScript each rebuild.
+`python/tests/series/test_proton_first_appearance_chain.py` carries the pair through a
+six-window clock-mapped target, freeze, run, replay and verification on invented
+values. It establishes nothing about any catalogue, monitor or real comparison, and
+the kernel itself accepts other window layouts that only the test's estimating
+procedure refuses.
 Python checks full history and register chains. TypeScript checks source
 contract and claim identities
 through the existing two-document general predecessor path, whose future-history

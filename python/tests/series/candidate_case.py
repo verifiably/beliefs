@@ -389,19 +389,19 @@ def freeze_chain(chain: CandidateChain, *, target="candidate-proposition", input
     )
 
 
-def run_chain(chain: CandidateChain, spec: FrozenSpec, root: Path, *, with_replay=True) -> SimpleNamespace:
-    code, held = stage(root, snakefile=JOB)
+def run_args(chain: CandidateChain, spec: FrozenSpec, root: Path, *, job: str = JOB) -> dict[str, Any]:
+    code, held = stage(root, snakefile=job)
     inputs = {}
     for row in chain.estimand.series_graph:
         name = row.ref.resource.split(":")[1]
         path = held / (name + ".json")
         path.write_bytes(chain.case.buffers[name])
         inputs[row.ref.dataset] = path
-    args = {
+    return {
         "spec": spec,
         "port": MEMORY_PORT,
         "boundary_policy": MINIMAL_POLICY,
-        "definition": definition(snakefile=JOB),
+        "definition": definition(snakefile=job),
         "code_roots": (code,),
         "held_inputs": inputs,
         "entrypoint": "code/workflow/Snakefile",
@@ -415,6 +415,12 @@ def run_chain(chain: CandidateChain, spec: FrozenSpec, root: Path, *, with_repla
         "profile": chain.profile,
         "records": chain.case.records,
     }
+
+
+def run_chain(
+    chain: CandidateChain, spec: FrozenSpec, root: Path, *, with_replay=True, job: str = JOB
+) -> SimpleNamespace:
+    args = run_args(chain, spec, root, job=job)
     original = execute_assessment_run(**args)
     assert isinstance(original, RunMinted), original
     emitted = (Path(original.run.occurrence.receipt.execution.scratch_mapping) / "outputs" / "result.txt").read_text()
