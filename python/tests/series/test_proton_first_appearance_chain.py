@@ -1,23 +1,35 @@
 """The proton and first-appearance candidates through the existing typing and series boundaries."""
 
+from collections import Counter
+from dataclasses import replace
 from fractions import Fraction
 from hashlib import sha256
 
 import pytest
 from candidate_contracts import proton_first_appearance_oracle, proton_first_appearance_profile
+from test_audit import _stated_optionals, run_publication
 
-from beliefs import errors
+from beliefs import errors, stored
+from beliefs.assess import build_assessment
 from beliefs.boundary import RunRefused, execute_assessment_run
 from beliefs.claim import Referent
 from beliefs.classification_rule import ClassificationRule
-from beliefs.estimand import RuleAnchor, check_series
-from beliefs.projection import claim_identity
+from beliefs.corpus import _StandingRecords
+from beliefs.estimand import MeasuredBinding, RuleAnchor, check_series
+from beliefs.measurement import Aspect, Measure, Observable
+from beliefs.projection import claim_identity, project_claim
+from beliefs.record import AssessmentValue
+from beliefs.register import AssumptionsRegister
 from beliefs.series.types import ElapsedAxis, SeriesRefused
+from beliefs.spec import SpecInput, revise
+from beliefs.standing import check_standing
 
 from .candidate_case import FUNCTIONAL as TWO_WINDOW_FUNCTIONAL
-from .candidate_case import HALO, POPULATION, hold, run_args
+from .candidate_case import HALO, KM, POPULATION, RULES, M, hold, run_args
 from .proton_first_appearance_case import (
+    ALL_SPECIES,
     ANCHOR_KEYS,
+    ASPECT,
     CHECKS,
     EXCESS_JOB,
     EXPECTED,
@@ -25,14 +37,18 @@ from .proton_first_appearance_case import (
     HOURS,
     OTHER_CLASS,
     PROTONS,
+    assay,
     checks_contract,
     excess_chain,
     freeze_excess,
     h1_claim,
+    input_roles,
     rebuild,
     run_excess,
 )
+from .test_chains import key_for
 from .test_excess_change import TWO_WINDOW_DESIGN, WINDOWS, calculate, lag
+from .test_portability import writer_at
 
 
 @pytest.fixture(scope="module")
@@ -123,9 +139,12 @@ def test_the_six_window_target_binds_a_clock_mapped_response(profile, chain):
 
 @pytest.fixture(scope="module")
 def ran(chain, tmp_path_factory):
-    spec = freeze_excess(chain)
+    proposition = stored.proposition_node(
+        "proton-first-appearance", title="Synthetic H1 proposition", claim=project_claim(chain.claim)
+    )
+    spec = freeze_excess(chain, target=proposition.id)
     result = run_excess(chain, spec, tmp_path_factory.mktemp("proton-first-appearance"))
-    result.spec = spec
+    result.spec, result.proposition = spec, proposition
     return result
 
 
@@ -149,7 +168,8 @@ def test_a_repeated_anchor_time_refuses(profile):
         excess_chain(profile, repeated_time=True)
 
 
-def test_an_anchor_table_citing_another_rule_refuses(chain):
+def test_an_anchor_table_citing_another_rule_refuses(profile):
+    chain = excess_chain(profile)
     other = hold(
         chain,
         ClassificationRule(
@@ -227,3 +247,166 @@ def test_the_exclusion_is_what_protects_the_estimate(profile, tmp_path):
     assert tuple(votes) == ANCHOR_KEYS
     assert average == Fraction(173, 3)
     assert Fraction(run_excess(filled, freeze_excess(filled), tmp_path, with_replay=False).emitted) == average
+
+
+def test_only_an_aspect_admitted_speed_of_the_protons_is_the_response(chain):
+    response = chain.estimand.bindings["response"]
+    assert isinstance(response, MeasuredBinding) and response.proxy is None
+    assert response.measure.observable == Observable("si-brochure/speed", PROTONS.sort, ASPECT)
+
+
+MEASURES = {
+    "another-bearer": (
+        Observable("si-brochure/speed", ALL_SPECIES),
+        KM,
+        errors.ProxyRequired,
+        "a bearer change requires a proxy model",
+    ),
+    "another-quantity": (
+        Observable("si-brochure/duration", PROTONS.sort),
+        "si-brochure/second",
+        errors.MeasurementNotAdmitted,
+        "the source bearer and quantity kind are not admitted",
+    ),
+    "another-aspect": (
+        Observable("si-brochure/speed", PROTONS.sort, Aspect(FIRST_APPEARANCE.sort, FIRST_APPEARANCE.term)),
+        KM,
+        errors.AspectNotAdmitted,
+        "is not admitted for 'si-brochure/speed'",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", MEASURES)
+def test_each_other_measure_refuses_in_the_response_role(profile, name):
+    chain = excess_chain(profile)
+    observable, unit, error, message = MEASURES[name]
+    measure = Measure(observable, unit, None, "ratio", "level", "general/identity", hold(chain, assay(observable)))
+    response = chain.bindings["response"]
+    assert isinstance(response, MeasuredBinding)
+    response = replace(response, measure=measure)
+    with pytest.raises(error, match=message):
+        rebuild(chain, bindings={**chain.bindings, "response": response})
+
+
+CHANGES = {
+    "anchor-epoch": {"epoch": ("2001-03-01T00:00:00Z", "2001-08-01T00:00:00Z")},
+    "rule": {"rule_definition": "Synthetic fixture rule, second wording."},
+    "anchor-row": {"anchor_keys": ("t0", "t1500", "t3000-renamed")},
+    "lag-windows": {"windows": ((-672, -648), (-624, -552), (-24, 0), (24, 96), (624, 648), (672, 744))},
+    "procedure": {"measuring_definition": "Synthetic fixture measurement, second wording."},
+    "unit": {"unit": M},
+    "table-byte": {"gap_value": "9998"},
+}
+
+
+@pytest.mark.parametrize("name", CHANGES)
+def test_each_target_change_keeps_the_claim_and_moves_the_frozen_target(profile, chain, name):
+    changed = excess_chain(profile, **CHANGES[name])
+    before, after = freeze_excess(chain), freeze_excess(changed)
+    assert (
+        claim_identity(changed.claim) == changed.estimand.claim == claim_identity(chain.claim) == chain.estimand.claim
+    )
+    assert before.identity != after.identity
+    assert key_for(before) != key_for(after)
+    moved = before.assessed_target.applicability != after.assessed_target.applicability
+    assert moved == (name == "anchor-epoch")
+
+
+def test_every_series_record_is_read_and_nothing_is_observed(chain, ran):
+    formats = {row.ref.dataset: row.format for row in chain.estimand.series_graph}
+    assert Counter((formats[i.dataset], i.role, i.mode) for i in ran.spec.input_roles) == {
+        ("science.series-view.v2", "reads", "annotation"): 2,
+        ("science.series-anchors.v2", "reads", "annotation"): 2,
+        ("science.series-origins.v2", "reads", "annotation"): 1,
+        ("science.series-clock-map.v1", "reads", "annotation"): 1,
+        ("science.series-table.v2", "reads", "derivation"): 2,
+    }
+    assert {i.dataset for i in ran.original.run.recipe.inputs} == {i.dataset for i in ran.spec.input_roles}
+
+
+def observing(chain, *datasets):
+    declared = input_roles(chain.estimand)
+    assert set(datasets) <= {i.dataset for i in declared}
+    return tuple(SpecInput("observes", i.dataset, "observation") if i.dataset in datasets else i for i in declared)
+
+
+def test_an_anchor_table_cannot_be_declared_observed(chain):
+    anchors = [row.ref.dataset for row in chain.estimand.series_graph if row.format == "science.series-anchors.v2"]
+    for dataset in anchors:
+        with pytest.raises(
+            errors.UnfreezableSpec, match="series datasets require exactly one compatible explicit input role/mode"
+        ):
+            freeze_excess(chain, input_roles=observing(chain, dataset))
+
+
+def response_table(chain):
+    (series,) = check_series(
+        chain.estimand, profile=chain.profile, records=chain.case.records, evidence=chain.case.evidence()
+    )
+    return series.descriptor.table.dataset
+
+
+def test_the_response_table_cannot_be_observed_without_a_standing_adapter(chain):
+    with pytest.raises(SeriesRefused, match="evidence-unavailable: observed series table requires an empirical-stand"):
+        freeze_excess(chain, input_roles=observing(chain, response_table(chain)))
+
+
+@pytest.fixture
+def writer(chain, tmp_path):
+    writer = writer_at(tmp_path / "corpus", chain.profile)
+    for node in chain.case.records.nodes.values():
+        writer.add(node)
+    return writer
+
+
+def test_the_response_table_cannot_be_observed_without_existing_standing(chain, ran, writer):
+    with pytest.raises(errors.UnfreezableSpec, match="requires existing empirical standing"):
+        revise(
+            ran.spec,
+            edits={"input_roles": observing(chain, response_table(chain))},
+            held_rules=RULES,
+            rule_procedures={ran.spec.interpretation_rule: chain.estimator},
+            recorded_failures=frozenset(),
+            profile=chain.profile,
+            claim=chain.claim,
+            records=_StandingRecords(writer.read_view),
+            series_evidence=chain.case.evidence(),
+        )
+
+
+def test_empirical_standing_refuses_without_an_observed_input(chain, ran):
+    with pytest.raises(errors.StandingRefused, match="empirical needs an observes input of mode observation"):
+        check_standing(
+            ran.spec,
+            chain.claim,
+            profile=chain.profile,
+            records=chain.case.records,
+            empirical=lambda _: True,
+            assessments=lambda _: True,
+        )
+
+
+def test_the_assessment_write_refuses_without_an_observed_input(chain, ran, writer):
+    writer.add(ran.proposition)
+    for namespace, identity in chain.profile.activated_contracts.items():
+        writer.add(stored.assumptions_register_node(AssumptionsRegister(f"{namespace}:{identity}", None, {})))
+    writer.add(stored.analysis_spec_node(ran.spec))
+    writer.add(run_publication(ran.original.run))
+    rule = RULES[ran.spec.interpretation_rule]
+    derived = build_assessment(
+        ran.original.run, specs={ran.spec.identity: ran.spec}, implementations={rule.identity: rule}
+    )
+    assert isinstance(derived, AssessmentValue)
+    node = stored.assessment_node(
+        "proton-first-appearance-assessment",
+        title="Synthetic H1 assessment",
+        spec=derived.spec,
+        run=stored.typed_ref("run", ran.original.run.address()),
+        proposition=ran.proposition.id,
+        outcome=derived.outcome,
+        interpretation_rule=derived.interpretation_rule,
+        **_stated_optionals(derived),
+    )
+    with pytest.raises(errors.EligibilityUnmet, match="has no observes input"):
+        writer.add(node)
