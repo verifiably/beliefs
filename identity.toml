@@ -8,7 +8,7 @@ abstract = """
 Keeps the record an ad hoc analysis project loses: which data and code produced each result, whether it came out the same when run again, and what checked results add up to for each claim. Claims are typed and nothing is edited in place, so a conclusion is traceable; only a repeated analysis of data in hand counts, never a paper's statement. Built on nodes and atoms; used by science and autonomy.
 """
 authority = ["docs/records.md", "docs/writes.md"]
-subsystems = []
+subsystems = ["python", "ts"]
 
 [documents]
 standard = 1

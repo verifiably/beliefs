@@ -1,0 +1,8 @@
+# What this subsystem is. `python3 ../tools/ops-docs write` renders it into
+# python/README.md and python/AGENTS.md.
+# Reference: ops docs/project-guides.md (Identity records).
+name = "verifiably-beliefs"
+purpose = "Python implementation of the beliefs epistemic kernel"
+abstract = """
+The Python distribution (`verifiably-beliefs`, import `beliefs`) implementing the full epistemic kernel: typed claims, holdings, confined runs, verification, belief computation, worlds, additive correction, and publication. Built on `nodes` and `atoms` for crash-safe persistence on certified ext4 volumes. Driven by the `science` CLI and `autonomy`.
+"""

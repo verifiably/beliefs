@@ -1,0 +1,8 @@
+# What this subsystem is. `python3 ../tools/ops-docs write` renders it into
+# ts/README.md and ts/AGENTS.md.
+# Reference: ops docs/project-guides.md (Identity records).
+name = "@verifiably/beliefs"
+purpose = "TypeScript mirror of beliefs shared encoding and claim typing"
+abstract = """
+The TypeScript mirror (`@verifiably/beliefs`) of the shared encoding path: `science.identity.v1` canonical value encoding, `π_claim` projection, contract reading and additive succession, profile resolution, and validated claim construction. Implements no corpus writes or compiled profile identity, which remain Python-only in `../python/`.
+"""
