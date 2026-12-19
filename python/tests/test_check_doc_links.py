@@ -84,5 +84,19 @@ def test_main_exits_non_zero_on_a_failure(tmp_path: Path, capsys) -> None:
     assert "README.md:1" in capsys.readouterr().err
 
 
+def test_subsystem_agents_guides_are_checked(tmp_path: Path) -> None:
+    root = _tree(
+        tmp_path,
+        {
+            "python/AGENTS.md": "# Python\n[gone](../docs/missing.md)\n",
+            "ts/AGENTS.md": "# TS\n[gone](../docs/also-missing.md)\n",
+        },
+    )
+    assert checker.check(root) == [
+        "python/AGENTS.md:2: missing link target: ../docs/missing.md",
+        "ts/AGENTS.md:2: missing link target: ../docs/also-missing.md",
+    ]
+
+
 def test_the_real_documents_pass() -> None:
     assert checker.check(REPO_ROOT) == []

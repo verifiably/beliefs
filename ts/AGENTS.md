@@ -25,7 +25,7 @@ never call `vitest`, `tsc`, or `biome` directly.
   `projection.ts`, `claim.ts`, `contract.ts`, `contract-succession.ts`, `profile.ts`,
   `document.ts`, `patterns.ts`, `scope-relations.ts`, `errors.ts`).
 - `tests/` — Vitest suites verifying parity against `../fixtures/` and `../contracts/`.
-- `package.json`, `package-lock.json`, `tsconfig.json`, `tsconfig.build.json`, `biome.json`.
+- `package.json`, `package-lock.json`, `tsconfig.json`, `biome.json`.
 
 ## Rules
 

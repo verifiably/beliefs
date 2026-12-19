@@ -12,7 +12,15 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DOCUMENT_GLOBS = ("README.md", "AGENTS.md", "docs/*.md", "python/README.md", "ts/README.md")
+DOCUMENT_GLOBS = (
+    "README.md",
+    "AGENTS.md",
+    "docs/*.md",
+    "python/README.md",
+    "python/AGENTS.md",
+    "ts/README.md",
+    "ts/AGENTS.md",
+)
 
 LINK = re.compile(r"(?<!!)\[[^\]]*\]\(([^)\s]+)(?:\s+[^)]*)?\)")
 HEADING = re.compile(r"^ {0,3}#{1,6}\s+(.*?)\s*#*\s*$")
