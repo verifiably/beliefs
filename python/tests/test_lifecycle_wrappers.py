@@ -285,3 +285,24 @@ class TestMigration:
         migrate_root_to_lifecycle_v3(root, authority=FULL)
 
         assert read_lifecycle_state(root) is LifecycleState.WRITABLE
+
+
+class TestLifecycleExceptionExports:
+    def test_root_exports_lifecycle_exception_types_in_all(self):
+        from atoms.core.errors import AtomsError as AtomsBaseError
+        from atoms.core.errors import CapabilityUnavailable as AtomsCapabilityUnavailable
+        from atoms.core.errors import PreconditionRefused as AtomsPreconditionRefused
+        from atoms.store.errors import MetadataStoreInvalid as AtomsMetadataStoreInvalid
+
+        expected = {
+            "AtomsError": AtomsBaseError,
+            "CapabilityUnavailable": AtomsCapabilityUnavailable,
+            "PreconditionRefused": AtomsPreconditionRefused,
+            "MetadataStoreInvalid": AtomsMetadataStoreInvalid,
+        }
+        assert set(expected) <= set(science_root.__all__)
+        assert len(science_root.__all__) == len(set(science_root.__all__))
+        for name, cls in expected.items():
+            exported = getattr(science_root, name)
+            assert exported is cls
+            assert issubclass(exported, science_root.AtomsError)
