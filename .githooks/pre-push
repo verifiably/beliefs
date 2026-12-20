@@ -76,7 +76,11 @@ try:
     spec = importlib.util.spec_from_loader(loader.name, loader)
     tt = importlib.util.module_from_spec(spec)
     loader.exec_module(tt)
-    execution, _ = tt.execution_decision('test', tt.read_policy(pathlib.Path.cwd()), os.environ)
+    if 'test' in tt.BROAD_TARGETS and 'TT_FORCE' not in os.environ:
+        policy, _ = tt.effective_policy(pathlib.Path.cwd(), os.environ)
+    else:
+        policy = tt.read_policy(pathlib.Path.cwd())
+    execution, _ = tt.execution_decision('test', policy, os.environ)
     if execution == 'skipped':
         sys.stderr.write('pre-push: local test skipped by policy; remote full-suite coverage is not declared for this push. Use TT_FORCE=1 for deliberate local verification.\n')
 except (ValueError, OSError, IndexError, AttributeError) as error:

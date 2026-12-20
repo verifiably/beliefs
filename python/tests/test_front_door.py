@@ -267,6 +267,57 @@ def test_unreadable_policy_refuses_push(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
+    ("stage", "force", "warns"),
+    [
+        ("experimental", False, True),
+        ("pre-release", False, True),
+        ("supported", False, False),
+        ("pre-release", True, False),
+    ],
+)
+def test_uncovered_push_warns_under_stage_derived_policy_without_tt_toml(
+    tmp_path: Path, stage: str, force: bool, warns: bool
+) -> None:
+    checkout = Checkout(tmp_path)
+    checkout.env["FIXTURE_STAGE"] = stage
+    if force:
+        checkout.env["TT_FORCE"] = "1"
+    checkout.capture_hook_recipe()
+    result = checkout.run("sh", ".githooks/pre-push", "backup", "https://example.test/repo", stdin=_MAIN)
+    assert result.returncode == 0, result.stderr
+    assert checkout.chosen() == "hook-pre-push"
+    assert (_WARNING in result.stderr) is warns
+
+
+def test_invalid_stage_without_tt_toml_refuses_push(tmp_path: Path) -> None:
+    checkout = Checkout(tmp_path)
+    checkout.env["FIXTURE_STAGE"] = "invalid"
+    checkout.capture_hook_recipe()
+    result = checkout.run("sh", ".githooks/pre-push", "backup", "https://example.test/repo", stdin=_MAIN)
+    assert result.returncode == 2
+    assert "cannot inspect test execution policy" in result.stderr
+    assert checkout.chosen() is None
+
+
+def test_tt_force_bypasses_stage_lookup_but_still_validates_tt_toml(tmp_path: Path) -> None:
+    checkout = Checkout(tmp_path)
+    checkout.env["FIXTURE_STAGE"] = "invalid"
+    checkout.env["TT_FORCE"] = "1"
+    checkout.capture_hook_recipe()
+    forced = checkout.run("sh", ".githooks/pre-push", "backup", "https://example.test/repo", stdin=_MAIN)
+    assert forced.returncode == 0, forced.stderr
+    assert checkout.chosen() == "hook-pre-push"
+    assert _WARNING not in forced.stderr
+
+    (checkout.root / "chosen").unlink()
+    (checkout.root / ".tt.toml").write_text('automatic_broad = "no"\nbroad_targets = ["test"]\n')
+    refused = checkout.run("sh", ".githooks/pre-push", "backup", "https://example.test/repo", stdin=_MAIN)
+    assert refused.returncode == 2
+    assert "cannot inspect test execution policy" in refused.stderr
+    assert checkout.chosen() is None
+
+
+@pytest.mark.parametrize(
     ("refs", "coverage", "recipe"),
     [
         ("malformed\n", "refs/heads/*", "hook-pre-push"),
