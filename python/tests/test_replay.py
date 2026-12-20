@@ -1698,3 +1698,62 @@ def test_replay_under_run_session_stages_confined_replay_in_kernel_scratch(certi
         assert conformance(replayed.run) == CONFORMING
     finally:
         session.close()
+
+
+@pytest.mark.parametrize("bad_expected", [["not-a-mapping"], "not-a-mapping", 123])
+def test_replay_with_no_recipe_inputs_refuses_non_mapping_expected_inputs_before_launch(
+    tmp_path, monkeypatch, bad_expected
+):
+    from fixtures_cut3 import MEMORY_PORT, TESTING_PROFILE, definition, stage
+    from test_audit import assessment_closure
+    from test_standing import model_context
+
+    import beliefs.boundary as boundary_module
+    from beliefs.claim import Referent, build_claim
+    from beliefs.replay import replay
+
+    launches: list[object] = []
+    monkeypatch.setattr(boundary_module, "run_engine", lambda *a, **kw: launches.append((a, kw)))
+
+    records, model, claim = model_context()
+    model_claim = build_claim(
+        TESTING_PROFILE,
+        operator=claim.operator,
+        roles={**claim.roles, "within-model": Referent("testing/procedure-spec", model.id)},
+        layer=claim.layer,
+        polarity=claim.polarity,
+    )
+    spec = freeze(
+        spec_draft(
+            target="proposition:model",
+            standing="model",
+            model=model.id,
+            input_roles=(),
+            estimand=typed_estimand(claim=model_claim, records=records),
+        ),
+        held_rules=spec_rules(),
+        **{**freeze_context(), "records": records, "claim": model_claim},
+    )
+    historical = assessment_closure(spec)
+    assert historical.recipe.inputs == ()
+
+    code, _ = stage(tmp_path / "rep")
+    outcome = replay(
+        historical,
+        port=MEMORY_PORT,
+        spec=spec,
+        definition=definition(),
+        code_roots=(code,),
+        held_inputs={},
+        expected_inputs=bad_expected,  # type: ignore[arg-type]
+        entrypoint="code/workflow/Snakefile",
+        targets=("outputs/result.txt",),
+        declared_outputs=("outputs/result.txt",),
+        observer="observer-2",
+        started_at="2026-08-12T00:01:00Z",
+        host_realization="host-b",
+        scratch_base=tmp_path / "scratch",
+    )
+    assert isinstance(outcome, RunRefused)
+    assert "expected_inputs must be a mapping" in outcome.reason
+    assert launches == []

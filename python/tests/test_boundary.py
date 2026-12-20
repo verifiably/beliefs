@@ -1090,6 +1090,20 @@ def test_stage_inputs_refuses_malformed_or_incomplete_expected_inputs(
     assert expected_Fragment in outcome.reason
 
 
+@pytest.mark.parametrize("bad_expected", [["not-a-mapping"], "not-a-mapping", 123])
+def test_bind_recipe_inputs_refuses_non_mapping_expected_inputs_on_empty_inputs(tmp_path, bad_expected):
+    single = tmp_path / "single"
+    double = tmp_path / "double"
+    single.mkdir()
+    double.mkdir()
+    bound = _boundary._bind_recipe_inputs((), bad_expected)  # type: ignore[arg-type]
+    with pytest.raises(MalformedClosure, match="expected_inputs must be a mapping"):
+        _boundary._stage_inputs((), {}, single, bound, staged_trees=[])
+    rebound = _boundary._bind_recipe_inputs((), bound)
+    with pytest.raises(MalformedClosure, match="expected_inputs must be a mapping"):
+        _boundary._stage_inputs((), {}, double, rebound, staged_trees=[])
+
+
 def test_production_run_checks_expected_inputs_and_planning_restage(tmp_path, monkeypatch):
     code, held = stage(tmp_path / "disagree", snakefile=SNAKEFILE_PRODUCTION)
     actual_digest = _boundary._digest(held / "data.txt")

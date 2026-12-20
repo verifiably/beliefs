@@ -589,8 +589,8 @@ def _validate_relative_input_path(name: str, inputs_dir: Path) -> Path:
 
 def _bind_recipe_inputs(
     inputs: tuple[RecipeInput, ...],
-    expected_inputs: Mapping[str, object] | None,
-) -> Mapping[str, object]:
+    expected_inputs: Mapping[str, object] | _InputConflict | None,
+) -> Mapping[str, object] | _InputConflict:
     recipe_content: dict[str, str | _InputConflict] = {}
     for entry in inputs:
         existing = recipe_content.get(entry.dataset)
@@ -606,7 +606,7 @@ def _bind_recipe_inputs(
             for address, value in recipe_content.items()
         }
     if not isinstance(expected_inputs, Mapping):
-        return {address: _InputConflict("expected_inputs must be a mapping") for address in recipe_content}
+        return _InputConflict("expected_inputs must be a mapping")
     bound: dict[str, object] = dict(recipe_content)
     for address in list(recipe_content):
         if address not in expected_inputs:
@@ -712,7 +712,7 @@ def _stage_inputs(
     addresses: tuple[str, ...],
     held_inputs: Mapping[str, Path | Mapping[str, Path | HeldTree]],
     scratch: Path,
-    expected_inputs: Mapping[str, object] | None = None,
+    expected_inputs: Mapping[str, object] | _InputConflict | None = None,
     *,
     staged_trees: list[Path],
     series_graph: SeriesGraph = (),
@@ -1072,7 +1072,7 @@ def _execute_run(
     definition: WorkflowDefinition,
     code_roots: tuple[Path, ...],
     held_inputs: Mapping[str, Path | Mapping[str, Path | HeldTree]],
-    expected_inputs: Mapping[str, object] | None = None,
+    expected_inputs: Mapping[str, object] | _InputConflict | None = None,
     expected_recipe_identity: str | None = None,
     workflow_venv: Path | None = None,
     entrypoint: str,
@@ -1286,7 +1286,7 @@ def _execute_confined(
     definition: WorkflowDefinition,
     addresses: tuple[str, ...],
     held_inputs: Mapping[str, Path | Mapping[str, Path | HeldTree]],
-    expected_inputs: Mapping[str, object] | None = None,
+    expected_inputs: Mapping[str, object] | _InputConflict | None = None,
     expected_recipe_identity: str | None = None,
     captured: CapturedEnvironment,
     scratch: Path,
