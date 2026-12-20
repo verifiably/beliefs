@@ -242,11 +242,16 @@ through a symbolic link (`ELOOP`): run from a checkout's canonical path.
 
 `python/tests/acceptance/` drives the real engine on a real volume and is excluded
 from every other run (`addopts` ignores it). `just test-acceptance` runs it: each
-module in its own `pytest` process, in sorted order, printing a summary table at the
-end with each module's exit status and summary line and exiting 1 if any module
-failed. It takes about 25 minutes. Each invocation works in a fresh directory under
-the work root, removed afterwards, and registers a probe corpus there before the
-first module. It errors and never skips:
+module in its own `pytest` process, concurrently up to `host-budget`'s `OPS_WORKERS`
+grant (serial in sorted order when `OPS_WORKERS` is unset; largest modules scheduled
+first when concurrent), printing each module's buffered output as it finishes,
+printing a sorted summary table at the end with each module's exit status and summary
+line, and exiting 1 if any module failed. It takes about 11 minutes under 4 workers,
+bounded by the slowest single module. Each invocation works in a fresh directory under
+the work root, removed afterwards, registers a probe corpus there before the first
+module, and gives each module its own subdirectory for `BELIEFS_ACCEPTANCE_ROOT`,
+`XDG_CACHE_HOME` and pytest's `cache_dir` so concurrent modules share no mutable state
+on the certified volume. It errors and never skips:
 
 | Exit | Meaning |
 |---|---|
@@ -255,6 +260,7 @@ first module. It errors and never skips:
 | 3 | An old `SCIENCE_CUT<n>_ROOT` variable is set. The message names its replacement; unset it. |
 | 4 | No acceptance modules were found. |
 | 5 | An argument was given. The recipe takes none; narrowing would silently skip modules. |
+| 6 | `OPS_WORKERS` is set to something other than a positive integer. |
 
 For a focused run of one module use `just test-one tests/acceptance/<module>.py`.
 

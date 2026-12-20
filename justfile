@@ -90,9 +90,10 @@ setup_cmd := "python3 tools/tt link-siblings atoms nodes refs && python3 python/
 test-fast:
     {{tt}} test-fast -- host-budget run -- sh -c '{{fast_cmd}}'
 
-# Every real-engine acceptance module, each in its own process (about 25 minutes). Not a
-# broad target: tt policy never skips it. BELIEFS_ACCEPTANCE_ROOT overrides the work root.
-# It takes no arguments; a focused run is `just test-one tests/acceptance/<module>.py`.
+# Every real-engine acceptance module, each in its own process, run concurrently up to
+# host-budget's OPS_WORKERS grant (about 11 minutes under 4 workers, bounded by the slowest
+# module). Not a broad target: tt policy never skips it. BELIEFS_ACCEPTANCE_ROOT overrides
+# the work root. It takes no arguments; a focused run is `just test-one tests/acceptance/<module>.py`.
 test-acceptance:
     {{tt}} test-acceptance -- host-budget run -- sh -c 'cd python && uv run --frozen python tools/acceptance_runner.py'
 
