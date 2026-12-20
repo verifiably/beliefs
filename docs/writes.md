@@ -799,9 +799,11 @@ the function's signature for its optional arguments. It runs these steps:
 2. Resolve the view and evaluate it at the current [epoch](glossary.md#epoch).
    The publish is refused if the selection is incomplete (`selection-incomplete`),
    if it is empty (`empty-selection`), if a selected record depends on one left
-   out (`closure-incomplete`), or if any selected record breaks a relation
+   out (`closure-incomplete`), if any selected record breaks a relation
    signature, assessment edge mirror or dataset comparison check
-   (`signature-refused`, naming every offending address). Preview verifies
+   (`signature-refused`, naming every offending address), or if any selected
+   retraction fails the controlled stored shape check (`retraction-shape-refused`,
+   naming every offending address). Preview verifies
    the assertion and both endpoint declarations. Staging rechecks the
    assertion itself in snapshot order. Closure follows world relations,
    including both `compares-dataset` edges, a selected

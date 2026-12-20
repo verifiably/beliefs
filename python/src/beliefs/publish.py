@@ -440,6 +440,16 @@ def _invalid_comparison(read: WorldReadView, node: Node) -> bool:
     return False
 
 
+def _invalid_retraction(node: Node) -> bool:
+    if node.kind != "retraction":
+        return False
+    try:
+        CorpusWriter._validated_retraction(node)
+    except (MalformedRecord, ValidationRefused):
+        return True
+    return False
+
+
 def publication_preview(
     world: World,
     resolver: CoordinationResolver,
@@ -485,6 +495,9 @@ def publication_preview(
     )
     if faulty:
         raise PublicationRefused("signature-refused", refs=faulty)
+    bad_retractions = tuple(sorted(address for address in selection.selected if _invalid_retraction(read.get(address))))
+    if bad_retractions:
+        raise PublicationRefused("retraction-shape-refused", refs=bad_retractions)
     pins = derive_pins(
         {corpus_id: read.captured_manifest(corpus_id).profile for corpus_id in selection.contributing},
         own_pins,
