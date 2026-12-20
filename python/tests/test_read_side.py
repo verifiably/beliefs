@@ -934,3 +934,31 @@ def test_corpus_check_accepts_derived_dataset_and_warns_unresolved_when_ancestor
     assert [(severity, code, ref) for severity, code, ref, _detail in findings] == [
         ("error", "eligibility-unmet", "assessment:a1")
     ]
+
+
+def test_corpus_check_reports_retraction_unreadable_on_route_identitied_basis_only(tmp_path):
+    """`retraction-unreadable` exercised through `corpus_check` (`_CheckView`)
+    on a route-identitied derived dataset, with an identity-free contrast."""
+    import lineage_fixtures as lineage
+
+    d0 = lineage.acquired("d0")
+    stale = lineage.node_retraction(lineage.assessment_over("other", "run:other"), "s1")
+    stale.facets[stored.RETRACTION_FACET]["rationale"] = "changed after stamping"
+
+    identitied = lineage.derived("d1", lineage.route("run:p1", d0.id, identity="route:1"))
+    p1 = lineage.production("p1", d0.id, identitied.id)
+    findings = corpus_check(
+        admissible_corpus(tmp_path / "identitied", observes=(identitied.id,), extra=(d0, identitied, p1, stale)),
+        TESTING_PROFILE,
+    )
+    elig = [f for f in findings if f.code.startswith("eligibility")]
+    assert [(f.severity, f.code, f.ref) for f in elig] == [("error", "eligibility-unmet", "assessment:a1")]
+    assert "retraction-unreadable" in elig[0].message
+
+    boundary = lineage.derived("d1", lineage.route("run:p1", d0.id))
+    p1_plain = lineage.production("p1", d0.id, boundary.id)
+    plain_findings = corpus_check(
+        admissible_corpus(tmp_path / "identity-free", observes=(boundary.id,), extra=(d0, boundary, p1_plain, stale)),
+        TESTING_PROFILE,
+    )
+    assert [f for f in plain_findings if f.code.startswith("eligibility")] == []
