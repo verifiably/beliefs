@@ -20,9 +20,11 @@ from test_world_epoch import derivation_bindings, make_world, publish
 
 from beliefs import relocation, stored
 from beliefs.belief import Belief, evaluate
+from beliefs.corpus import corpus_check, standing_in_local_view
 from beliefs.errors import (
     ContractMismatch,
     ContractPinDisagreement,
+    MalformedRecord,
     RelocationKindExcluded,
     RelocationTargetMissing,
 )
@@ -464,8 +466,17 @@ def test_consolidate_refuses_a_missing_pin(tmp_path):
         )
 
 
+@pytest.mark.parametrize(
+    "grounds",
+    [
+        ("verification:v1",),
+        ("verification:v2", "verification:v1", "verification:v2"),
+    ],
+    ids=["single-ground", "multiple-and-repeated-grounds"],
+)
 def test_consolidating_equal_basis_retraction_replicas_leaves_the_counter_retraction(
     tmp_path,
+    grounds,
 ):
     keep_writer = _writer(tmp_path / "keep", domains=PINS.domains)
     other_writer = _writer(tmp_path / "other", domains=PINS.domains)
@@ -479,7 +490,7 @@ def test_consolidating_equal_basis_retraction_replicas_leaves_the_counter_retrac
         target=stored.NodeTarget(targets[0].id, targets[0].id, target_identity),
         reason="defective-code",
         rationale="invalid result",
-        grounds=("verification:v1",),
+        grounds=grounds,
         actor=ACTOR,
         event_token="event-1",
     )
@@ -507,8 +518,78 @@ def test_consolidating_equal_basis_retraction_replicas_leaves_the_counter_retrac
     )
 
     assert stored.stored_semantic_hash(survivor) == first_identity
+    assert survivor.relations == replica.relations
     assert keep_writer.read_view.get(counter.id) == counter_before
     assert counter.relations[0].target == first.id
+    assert [f for f in corpus_check(keep_writer.read_view, keep_writer.profile) if f.code != "register-missing"] == []
+    assert standing_in_local_view(keep_writer.read_view, targets[0].id) is True
+    assert standing_in_local_view(keep_writer.read_view, first.id) is False
+
+
+@pytest.mark.parametrize("broken", ["keep", "other"])
+def test_consolidating_malformed_retraction_replica_refuses_before_intent(tmp_path, broken):
+    from fixtures_cut4 import raw_write
+
+    keep_writer = _writer(tmp_path / "keep", domains=PINS.domains)
+    other_writer = _writer(tmp_path / "other", domains=PINS.domains)
+    targets = [writer.add(admissible(writer)) for writer in (keep_writer, other_writer)]
+    target_identity = stored.stored_semantic_hash(targets[0])
+    assert target_identity is not None
+    replica = stored.retraction_node(
+        title="retraction",
+        target=stored.NodeTarget(targets[0].id, targets[0].id, target_identity),
+        reason="defective-code",
+        rationale="invalid result",
+        grounds=("verification:v1",),
+        actor=ACTOR,
+        event_token="event-malformed",
+    )
+    first = keep_writer.retract(replica)
+    other_writer.retract(replica)
+
+    malformed = first.model_copy(update={"relations": list(reversed(first.relations))})
+    broken_writer = keep_writer if broken == "keep" else other_writer
+    raw_write(broken_writer.root, malformed)
+    broken_writer._reconstruct()
+
+    keep_port = keep_writer._operation_port
+    other_port = other_writer._operation_port
+    assert isinstance(keep_port, OperationRecorder) and isinstance(other_port, OperationRecorder)
+    keep_intents_before = len(keep_port.intents)
+    other_intents_before = len(other_port.intents)
+
+    with pytest.raises(MalformedRecord, match="controlled stored shape"):
+        relocation.consolidate(
+            (keep_writer, first.id),
+            (other_writer, first.id),
+            **CONSOLIDATE_FIELDS,
+        )
+
+    assert len(keep_port.intents) == keep_intents_before
+    assert len(other_port.intents) == other_intents_before
+    assert keep_writer.read_view.holds(first.id)
+    assert other_writer.read_view.holds(first.id)
+
+
+def test_preflight_replace_refuses_malformed_retraction_shape(tmp_path):
+    writer = _writer(tmp_path / "keep", domains=PINS.domains)
+    target = writer.add(admissible(writer))
+    target_identity = stored.stored_semantic_hash(target)
+    assert target_identity is not None
+    retraction = writer.retract(
+        stored.retraction_node(
+            title="retraction",
+            target=stored.NodeTarget(target.id, target.id, target_identity),
+            reason="defective-code",
+            rationale="invalid result",
+            grounds=("verification:v1",),
+            actor=ACTOR,
+            event_token="event-preflight",
+        )
+    )
+    malformed = retraction.model_copy(update={"relations": list(reversed(retraction.relations))})
+    with pytest.raises(MalformedRecord, match="controlled stored shape"):
+        writer._preflight_replace_locked(malformed, provenance=True)
 
 
 def test_the_survivor_is_readable_after_consolidation(tmp_path):
