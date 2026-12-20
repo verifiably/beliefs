@@ -241,6 +241,18 @@ def _merge_source_assertion(keep_node: Node, other_node: Node) -> Node:
     return stored.stamp_semantic_identity(unstamped)
 
 
+def _merge_retraction(keep_node: Node, other_node: Node) -> Node:
+    """Restamp `keep_node` with united `deprecated_ids`, preserving its controlled retraction shape."""
+    unstamped = keep_node.model_copy(
+        update={
+            "deprecated_ids": sorted({*keep_node.deprecated_ids, *other_node.deprecated_ids}),
+            "facets": dict(keep_node.facets),
+            "relations": list(keep_node.relations),
+        }
+    )
+    return stored.stamp_semantic_identity(unstamped)
+
+
 def consolidate(
     keep: tuple[CorpusWriter, str],
     other: tuple[CorpusWriter, str],
@@ -315,12 +327,16 @@ def consolidate(
             other_writer._preflight_replace_locked(other_node, provenance=True)
         if keep_node.kind == "source-assertion":
             _check_source_assertion_replicas(keep_node, keep_writer, other_node, other_writer)
+        if keep_node.kind == "retraction":
+            CorpusWriter._validated_retraction(keep_node)
+            CorpusWriter._validated_retraction(other_node)
         _refuse_contract_disagreement(other_node, other_writer, keep_writer)
-        merged = (
-            _merge_source_assertion(keep_node, other_node)
-            if keep_node.kind == "source-assertion"
-            else _reconcile(keep_node, other_node, correction_entries=correction_entries)
-        )
+        if keep_node.kind == "source-assertion":
+            merged = _merge_source_assertion(keep_node, other_node)
+        elif keep_node.kind == "retraction":
+            merged = _merge_retraction(keep_node, other_node)
+        else:
+            merged = _reconcile(keep_node, other_node, correction_entries=correction_entries)
         keep_writer._preflight_replace_locked(merged, provenance=True)
         for position, writer in (("keep", keep_writer), ("other", other_writer)):
             if writer._operation_port is None:

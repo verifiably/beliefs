@@ -3411,6 +3411,8 @@ class CorpusWriter:
             self._refuse_source_assertion_cited(
                 node, document_validated=False, view=self._citation_view(), provenance=provenance
             )
+        if node.kind == "retraction":
+            self._validated_retraction(node)
         self._refuse_ineligible(node, view=self._citation_view())
         if stored.display_facet_malformed(node):
             raise ValidationRefused(f"{node.id}: refused by document validation: malformed display facet")
