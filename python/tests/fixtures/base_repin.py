@@ -40,36 +40,58 @@ def snapshot(work):
     return {p.relative_to(work): (p.stat().st_mode, p.read_bytes()) for p in work.rglob("*") if p.is_file()}
 
 
+_CAPABILITY_EXIT = 86
+
+
 def frozen(work, source):
     """Bind the actual frozen contract before importing the writer in a fresh interpreter."""
     import subprocess
     import sys
+    import tempfile
     from pathlib import Path
+
+    from atoms.core.errors import CapabilityUnavailable
 
     home = work / "home"
     home.mkdir(exist_ok=True)
     tests = Path(__file__).resolve().parents[1]
-    code = """
+    preamble = f"""
 import sys
 from pathlib import Path
-from beliefs.contract import base, load_base_contract
-work=Path(sys.argv[1])
-old=load_base_contract(Path(sys.argv[2])/"fixtures/science-v6.yaml")
-base.packaged_base=lambda:old
-from beliefs.profile import shipped_base_contract
-assert "science:"+shipped_base_contract().content_identity==base.BASE_REPIN[0]
-from fixtures.base_repin import *
+from atoms.core.errors import CapabilityUnavailable
+_work = Path(sys.argv[1])
+_tests = Path(sys.argv[2])
+_marker = Path(sys.argv[3])
+_source = sys.argv[4]
+try:
+    from beliefs.contract import base, load_base_contract
+    old = load_base_contract(_tests / "fixtures/science-v6.yaml")
+    base.packaged_base = lambda: old
+    from beliefs.profile import shipped_base_contract
+    assert "science:" + shipped_base_contract().content_identity == base.BASE_REPIN[0]
+    import fixtures.base_repin as _br
+    _ns = {{k: v for k, v in vars(_br).items() if not k.startswith("_")}}
+    _ns["work"] = _work
+    exec(compile(_source, "<frozen>", "exec"), _ns)
+except CapabilityUnavailable as exc:
+    _marker.write_text(str(exc), encoding="utf-8")
+    raise SystemExit({_CAPABILITY_EXIT})
 """
-    result = subprocess.run(
-        [sys.executable, "-c", code + source, str(work), str(tests)],
-        cwd=work,
-        env={"PATH": "/usr/bin:/bin", "HOME": str(home), "PYTHONPATH": str(tests)},
-        stdout=subprocess.PIPE,
-        text=True,
-        timeout=90,
-        check=True,
-    )
-    return result.stdout.strip()
+    with tempfile.TemporaryDirectory() as handoff:
+        marker = Path(handoff) / "capability-unavailable.txt"
+        result = subprocess.run(
+            [sys.executable, "-c", preamble, str(work), str(tests), str(marker), source],
+            cwd=work,
+            env={"PATH": "/usr/bin:/bin", "HOME": str(home), "PYTHONPATH": str(tests)},
+            stdout=subprocess.PIPE,
+            text=True,
+            timeout=90,
+            check=False,
+        )
+        if result.returncode == _CAPABILITY_EXIT and marker.is_file():
+            raise CapabilityUnavailable(marker.read_text(encoding="utf-8"))
+        result.check_returncode()
+        return result.stdout.strip()
 
 
 def exercise(args):
