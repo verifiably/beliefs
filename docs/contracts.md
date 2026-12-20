@@ -135,9 +135,12 @@ field rather than read as an implicit upgrade.
   leaf scopes (see [scope relations](#scope-relations)). `broader` is the inverse
   comparison result, never a declaration. The grammar enters compiled profile
   identity with its set sorted.
-- Each kind has a `role` of `world` (the default) or `prose`, an identity `domain`
-  of the form `science.<kind>.v<n>`, and `facets`, which map each facet key to
-  `{required, covered}`. A prose kind has no domain and no facet except `display`.
+- Each kind has a `role` of `world` (the default) or `prose`. A governed world kind
+  has an identity `domain` of the form `science.<kind>.v<n>` and `facets`, which map
+  each facet key to `{required, covered}`. A kind declared as `{}` is an ungoverned
+  world kind, with no domain and no facets; the shipped base has one,
+  `instrument-certification` ([record kinds](records.md#record-kinds)). A prose kind
+  has no domain and no facet except `display`.
 - Each relation has a `group` (`world` or `lifecycle`), `sources` and `targets`
   (declared kinds), and an optional `same_kind`, which requires `sources` and
   `targets` to be equal sets. `composes` must be composite → proposition. A
@@ -346,8 +349,9 @@ and a list of them may not repeat a value.
   contract's own namespace in prefixed form.
 - **Estimands.** A declaration is keyed by `instantiation:<name>` or
   `bridge:<name>` in the same document. Its required fields are `forms`, a nonempty
-  subset of the six kernel forms, and `conditioning_sorts`, possibly empty.
-  References resolve at compile. Admission requires one whole row to admit both
+  subset of the six kernel forms, and `conditioning_sorts`, possibly empty. An
+  optional `description` is prose: admission ignores it and the schema projection
+  leaves it out. References resolve at compile. Admission requires one whole row to admit both
   the form and every conditioning sort. The old level, measure and identification
   sort fields are refused. Compiled declarations retain their explicit `kind`.
   Every row admitting `event-locked` must resolve an instantiation or bridge whose
