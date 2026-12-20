@@ -35,7 +35,7 @@ if name == "tasks" and args != ["check"]:
         "linked": False,
         "registered": True,
         "retired": False,
-        "stage": "supported",
+        "stage": os.environ.get("FIXTURE_STAGE", "supported"),
     }}))
     sys.exit(0)
 with open(os.environ["EVENTS"], "a") as f:
