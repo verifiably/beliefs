@@ -12,6 +12,7 @@ retirement whose line a failed append lost."""
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 import os
 import shutil
@@ -56,7 +57,7 @@ from beliefs.session import SharingEvidence, read_ledger_evidence
 from beliefs.session import writer as writer_module
 from beliefs.session.ledger import LedgerReader, ledger_path, open_ledger_reader
 from beliefs.world import Fresh, ReplicaOf, World
-from beliefs.world.anchors import CorpusSubject, StoreSubject
+from beliefs.world.anchors import CorpusSubject, HeadArtifact, StoreSubject, decode_head_artifact, head_artifact_bytes
 from beliefs.world.verify import ArtifactCarrier, ObserverSet
 
 SHARING = RequiredCapabilities.sharing()
@@ -184,7 +185,7 @@ def test_restore_root_of_a_disagreeing_copy_ledgers_the_refusing_verdict_and_gra
     x = shared(certified_work, exported_publication)
     tamper_one_selected_record(x.copy)
     line = x.writer.restore_root(x.copy, CorpusSubject(x.cid), x.observers, evidence=x.evidence)
-    assert line.transition == "fetched" and line.verdict != "validated"
+    assert line.transition == "fetched" and line.verdict == "refuted"
     assert read_lifecycle_state(x.copy) is LifecycleState.METADATA_LESS
     assert x.session.invocation_sharing("A") == (line,)
 
@@ -289,7 +290,7 @@ def test_confirm_origin_refuses_a_corrupt_chain(certified_work, exported_publica
     with pytest.raises(WriteRefused) as caught:
         x.writer.confirm_origin(x.copy, x.observers, evidence=x.evidence)
     assert isinstance(caught.value, errors.OriginCopyInvalid)
-    assert caught.value.verdict != "validated"
+    assert caught.value.verdict == "refuted"
     assert ledger_path(x.session.operations_root, x.session.session_id).read_bytes() == before
 
 
@@ -450,6 +451,53 @@ def test_the_artifact_binding_searches_every_carrier(certified_work, exported_pu
     assert read_lifecycle_state(x.copy) is LifecycleState.READ_ONLY_SERVICEABLE
     admitted = x.writer.admit_publication(x.copy, observers, evidence=x.evidence)
     assert (admitted.transition, admitted.verdict) == ("admitted", "validated")
+
+
+@pytest.mark.parametrize("order", ["wrong-first", "good-first", "duplicate-good", "single-wrong"])
+@pytest.mark.parametrize("door", ["restore_root", "admit_publication", "retire", "confirm_origin"])
+def test_the_artifact_binding_refuses_multiple_or_mismatched_same_subject_carriers(
+    certified_work, exported_publication, order, door
+):
+    """An observer set holding more than one ArtifactCarrier for the evidence's
+    corpus refuses on `artifact` with comma-joined digests, regardless of order,
+    even when one carrier matches `evidence.artifact`."""
+    x = shared(certified_work, exported_publication)
+    good = ArtifactCarrier.from_bytes(x.sibling)
+    decoded = decode_head_artifact(x.sibling)
+    wrong_head = "0" * 64 if decoded.head != "0" * 64 else "1" * 64
+    wrong_bytes = head_artifact_bytes(HeadArtifact(decoded.subject, decoded.genesis, wrong_head))
+    wrong = ArtifactCarrier.from_bytes(wrong_bytes)
+    wrong_digest = hashlib.sha256(wrong_bytes).hexdigest()
+    good_digest = x.evidence.artifact
+    assert wrong_digest != good_digest
+
+    carriers_by_order = {
+        "wrong-first": ((wrong, good), f"{wrong_digest},{good_digest}"),
+        "good-first": ((good, wrong), f"{good_digest},{wrong_digest}"),
+        "duplicate-good": ((good, good), f"{good_digest},{good_digest}"),
+        "single-wrong": ((wrong,), wrong_digest),
+    }
+    carriers, expected_found = carriers_by_order[order]
+    observers = ObserverSet(carriers)
+    before = admissions(x)
+    before_ledger = ledger_path(x.session.operations_root, x.session.session_id).read_bytes()
+    with pytest.raises(SharingEvidenceDisagrees) as caught:
+        if door == "restore_root":
+            x.writer.restore_root(x.copy, CorpusSubject(x.cid), observers, evidence=x.evidence)
+        elif door == "admit_publication":
+            x.writer.admit_publication(x.copy, observers, evidence=x.evidence)
+        elif door == "retire":
+            x.writer.retire(x.copy, observers, evidence=x.evidence)
+        else:
+            x.writer.confirm_origin(x.copy, observers, evidence=x.evidence)
+    assert (caught.value.field, caught.value.claimed, caught.value.found) == (
+        "artifact",
+        good_digest,
+        expected_found,
+    )
+    assert read_lifecycle_state(x.copy) is LifecycleState.METADATA_LESS
+    assert admissions(x) == before
+    assert ledger_path(x.session.operations_root, x.session.session_id).read_bytes() == before_ledger
 
 
 # --- entry refusals -----------------------------------------------------------------------

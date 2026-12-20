@@ -448,9 +448,10 @@ def test_a_session_without_a_resolver_refuses_coordination_unavailable(readonly_
         session.close()
 
 
-def test_a_session_without_a_world_configuration_refuses_both_publish_doors(tmp_path):
-    """The doors open their world from the session's configuration;
-    a session opened without one has no world to publish from."""
+def test_a_session_without_a_world_configuration_refuses_publish_but_not_resume_publish(tmp_path, monkeypatch):
+    """`publish` opens its world from the session's configuration;
+    `resume_publish` takes no world and skips `open_world`, reaching the act
+    without needing a world configuration."""
     session, _ = make_session(tmp_path, coordination_resolver=cast(Any, SimpleNamespace()))
     session.claim_invocation("A", "publish", DIGEST)
     writer = session.scoped(RequiredCapabilities.publishes(), "A")
@@ -461,21 +462,77 @@ def test_a_session_without_a_world_configuration_refuses_both_publish_doors(tmp_
             operations_root=tmp_path,
             staging_profile=V2,
         )
-    with pytest.raises(SessionProtocolError, match="no world configuration; the admit and publish doors have no world"):
-        writer.resume_publish(event_token="1" * 32, operations_root=tmp_path, staging_profile=V2)
+    monkeypatch.setattr(session_writer, "open_world", lambda *a, **kw: pytest.fail("resume_publish opened the world"))
+    reached: list[str] = []
+    monkeypatch.setattr(
+        act,
+        "resume_publish",
+        lambda *a, event_token, **kw: reached.append(event_token) or PublishRefused(event_token, "stub"),
+    )
+    outcome = writer.resume_publish(event_token="1" * 32, operations_root=tmp_path, staging_profile=V2)
+    assert outcome == PublishRefused("1" * 32, "stub") and reached == ["1" * 32]
     assert session.invocation_acts("A") == ()
 
 
-def test_an_operations_root_inside_a_mount_is_unusable_from_the_act(certified_work):
+def test_resume_publish_skips_open_world_and_succeeds_with_an_unopenable_world_root(certified_work, monkeypatch):
+    """Ruling R16 follow-up: an unopenable world root (e.g. mid-recovery) does
+    not block resuming an already-frozen publish."""
+    s = published_source(certified_work)
+    session, writer = publishing_session(s)
+    crash(monkeypatch, "_replicate", before=True)
+    with pytest.raises(Crash):
+        _door_publish(writer, s)
+    monkeypatch.undo()
+    (token,) = _publish_tokens(s)
+    session.close_invocation("A", REFUSAL)
+    session.claim_invocation("B", "publish", "e" * 64)
+    writer_b = session.scoped(RequiredCapabilities.publishes(), "B")
+
+    monkeypatch.setattr(session_writer, "open_world", lambda *a, **kw: pytest.fail("resume_publish opened the world"))
+    outcome = _door_resume(writer_b, s, token)
+    assert type(outcome) is Published and outcome.event_token == token
+    (act_line,) = session.invocation_acts("B")
+    assert act_line.invocation == "B" and act_line.intent == _intent_digest(s, token)
+    session.close_invocation("B", {"done": [list(p) for p in act_line.record_ids]})
+    session.close()
+    assert reconcile_sessions(s.config, s.ops / "sessions-root") == ()
+
+
+def test_a_portless_writer_refuses_publish_before_opening_the_world(readonly_source, tmp_path, monkeypatch):
+    s = scoped_source(readonly_source, tmp_path)
+    session, writer = publishing_session(s)
+    try:
+        monkeypatch.setattr(writer._writer, "_operation_port", None)
+        monkeypatch.setattr(
+            session_writer, "open_world", lambda *a, **kw: pytest.fail("world opened for portless writer")
+        )
+        with pytest.raises(SessionProtocolError, match="no durable operation port"):
+            _door_publish(writer, s)
+        with pytest.raises(SessionProtocolError, match="no durable operation port"):
+            _door_resume(writer, s, "1" * 32)
+    finally:
+        session.close()
+
+
+def test_an_operations_root_inside_a_mount_is_unusable_from_the_act(certified_work, monkeypatch):
     """Review Focus 4: the act's own root rule refuses after the door's entry
     checks and its world open: no intent on the chain and no act line."""
     s = published_source(certified_work)
     session, writer = publishing_session(s)
+    opened: list[object] = []
+    real_open = session_writer.open_world
+
+    def spying_open(config, *, authority):
+        opened.append(config)
+        return real_open(config, authority=authority)
+
+    monkeypatch.setattr(session_writer, "open_world", spying_open)
     inside = s.alpha / "ops"
     inside.mkdir()
     with pytest.raises(PublicationRefused) as refused:
         _door_publish(writer, s, operations_root=inside)
     assert refused.value.reason == "operations-root-unusable"
+    assert opened == [s.config]
     assert session.invocation_acts("A") == () and _publish_tokens(s) == []
     assert session.current_invocation == "A"
 

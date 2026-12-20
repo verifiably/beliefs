@@ -202,7 +202,9 @@ def _bind_sharing_evidence(
     """Bind a sharing door's evidence to the root it acts on, before any effect: refuse `SharingEvidenceDisagrees`
     on the
     first field the subject, the root or the observers disagree with, in the
-    order `corpus`, `artifact`, `marker`, `world`, `view`. A record the root's
+    order `corpus`, `artifact`, `marker`, `world`, `view`. An observer set
+    holding zero or more than one `ArtifactCarrier` for the evidence's corpus
+    refuses on `artifact`. A record the root's
     reader cannot parse refuses `PublicationReadingRefused("capture-damaged")`,
     the publication readers' own mapping. The layout check is
     `admit_publication`'s own, so a root that is no publication refuses
@@ -213,7 +215,7 @@ def _bind_sharing_evidence(
     from beliefs.publication_arrival import CAPTURE_DAMAGE, require_publication_layout
     from beliefs.stored import COORDINATION_FACET
     from beliefs.world import load_manifest
-    from beliefs.world.anchors import CorpusSubject, decode_head_artifact
+    from beliefs.world.anchors import CorpusSubject
     from beliefs.world.verify import ArtifactCarrier
 
     if subject is not None and subject.corpus_id != evidence.corpus:
@@ -225,9 +227,9 @@ def _bind_sharing_evidence(
     matched = tuple(
         hashlib.sha256(carrier.data).hexdigest()
         for carrier in observers.carriers
-        if type(carrier) is ArtifactCarrier and decode_head_artifact(carrier.data).subject == publication
+        if type(carrier) is ArtifactCarrier and carrier.artifact.subject == publication
     )
-    if evidence.artifact not in matched:
+    if len(matched) != 1 or matched[0] != evidence.artifact:
         raise SharingEvidenceDisagrees("artifact", evidence.artifact, ",".join(matched) or "none")
     try:
         records = tuple(ReadView.opened_at(root).iter_stored())
@@ -511,14 +513,14 @@ class WriterSession:
         """Ledger one sharing step for the current invocation. The index learns
         it only after the append returns; a failed append is terminal and leaves
         the index unchanged."""
-        if type(evidence) is not SharingEvidence:
-            raise TypeError("record_sharing takes a SharingEvidence")
-        if transition not in TRANSITIONS:
-            raise ValueError(f"transition must be one of {list(TRANSITIONS)}: {transition!r}")
-        if type(verdict) is not str or not verdict:
-            raise ValueError("verdict must be a non-empty string")
-        require_utf8(verdict, "verdict")
         with self._hold(invocation):
+            if type(evidence) is not SharingEvidence:
+                raise TypeError("record_sharing takes a SharingEvidence")
+            if transition not in TRANSITIONS:
+                raise ValueError(f"transition must be one of {list(TRANSITIONS)}: {transition!r}")
+            if type(verdict) is not str or not verdict:
+                raise ValueError("verdict must be a non-empty string")
+            require_utf8(verdict, "verdict")
             line = SharingLine(
                 invocation,
                 evidence.corpus,
@@ -570,8 +572,10 @@ class WriterSession:
         only from `ScopedWriter._act` and the session routes, each of which
         already holds this lock and checked currency under it, so the
         re-check below is an invariant, not a refusal: an operation whose
-        registration is durable can no longer be refused, and only a crash or a
-        ledger I/O failure — both terminal — may leave it unledgered."""
+        registration is durable can no longer be refused, and only a crash, a
+        ledger I/O failure, or a post-commit readback failure in
+        `execute_fulfilling` or `execute_fulfilling_guarded` may leave it
+        unledgered."""
         with self._lock:
             self._require_live()
             if self._current != invocation:
@@ -787,21 +791,22 @@ class ScopedWriter:
 
     def record_sharing(self, evidence: SharingEvidence, *, transition: str, verdict: str) -> SharingLine:
         """Ledger one sharing step this invocation took: `bound` or `mounted`."""
-        self._authority.require("lifecycle")
-        self._authority.require("registry")
-        if transition not in ("bound", "mounted"):
-            raise ValueError(
-                "record_sharing admits bound and mounted; fetched and admitted come from their doors, "
-                "retired from ScopedWriter.retire"
-            )
-        return self._session._record_sharing(self._invocation, evidence, transition=transition, verdict=verdict)
+        with self._session._hold(self._invocation):
+            self._authority.require("lifecycle")
+            self._authority.require("registry")
+            if transition not in ("bound", "mounted"):
+                raise ValueError(
+                    "record_sharing admits bound and mounted; fetched and admitted come from their doors, "
+                    "retired from ScopedWriter.retire"
+                )
+            return self._session._record_sharing(self._invocation, evidence, transition=transition, verdict=verdict)
 
     def record_artifact(self, evidence: ArtifactEvidence, *, transition: str) -> ArtifactLine:
         """Record evidence for side-artifact bytes already installed by the caller."""
-        self._authority.require("registry")
-        if type(evidence) is not ArtifactEvidence:
-            raise TypeError("record_artifact takes an ArtifactEvidence")
         with self._session._hold(self._invocation):
+            self._authority.require("registry")
+            if type(evidence) is not ArtifactEvidence:
+                raise TypeError("record_artifact takes an ArtifactEvidence")
             line = ArtifactLine(
                 self._invocation,
                 transition,
@@ -956,7 +961,7 @@ class ScopedWriter:
         act's other steps, which a remote publish spends uploading."""
         from beliefs.publish import publish as run_publish
 
-        resolver, world = self._publishing()
+        resolver, port, world = self._publishing()
         return run_publish(
             self._writer,
             resolver,
@@ -967,7 +972,7 @@ class ScopedWriter:
             staging_profile=staging_profile,
             clock=utc_now,
             seam=moment_seam(),
-            port=self.operation_port(),
+            port=port,
             transport=transport,
             hold=self._closing_hold,
             own_corpora=own_corpora,
@@ -981,12 +986,13 @@ class ScopedWriter:
         staging_profile: ProfileSpec,
         transport: Transport | None = None,
     ) -> PublishOutcome:
-        """Resume a publish attempt under this invocation, with the parts
-        `publish` takes. The act still requires
+        """Resume a publish attempt under this invocation without opening the
+        session's world root, since `beliefs.publish.resume_publish` operates
+        from the frozen request and takes no `World`. The act still requires
         the intent's actor, which is this session's."""
         from beliefs.publish import resume_publish as run_resume
 
-        resolver, _ = self._publishing()
+        resolver, port = self._publish_entry()
         return run_resume(
             self._writer,
             resolver,
@@ -995,18 +1001,16 @@ class ScopedWriter:
             staging_profile=staging_profile,
             clock=utc_now,
             seam=moment_seam(),
-            port=self.operation_port(),
+            port=port,
             transport=transport,
         )
 
-    def _publishing(self) -> tuple[CoordinationResolver, World]:
-        """The publish doors' entry: under the
-        session lock, liveness and currency, then the publication permit, then
-        the resolver and the world configuration, and only then the world open,
-        which resolves recovery on the world root. A stale, closed or
-        under-permitted writer therefore refuses before it touches the world
-        root, the operations root or a transport. The lock is released on
-        return, before the act runs."""
+    def _publish_entry(self) -> tuple[CoordinationResolver, OperationPort]:
+        """The publish doors' entry: under the session lock, liveness and
+        currency, then the publication permit, then the resolver and the
+        durable operation port. A stale, closed, under-permitted, resolver-less
+        or portless writer therefore refuses before touching the world root,
+        the operations root or a transport."""
         from beliefs.publish import require_publishes
 
         with self._session._hold(self._invocation):
@@ -1016,8 +1020,16 @@ class ScopedWriter:
                 raise CoordinationUnavailable(
                     "this session has no coordination resolver; the publish door resolves the view through it"
                 )
+            return resolver, self.operation_port()
+
+    def _publishing(self) -> tuple[CoordinationResolver, OperationPort, World]:
+        """`publish`'s entry: `_publish_entry` plus the world configuration and
+        the world open under the same session lock, which resolves recovery on
+        the world root. The lock is released on return, before the act runs."""
+        with self._session._hold(self._invocation):
+            resolver, port = self._publish_entry()
             config = self._world_config()
-            return resolver, open_world(config, authority=self._authority)
+            return resolver, port, open_world(config, authority=self._authority)
 
     def _world_config(self) -> WorldConfig:
         config = self._session.world_config
