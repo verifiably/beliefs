@@ -417,3 +417,42 @@ def test_ledgered_tree_registration_is_attributed_and_errors_are_classified(tmp_
     if not session._ledger.failed:
         session.close_invocation("A", {"done": []})
         session.close()
+
+
+@pytest.mark.parametrize("phase", ["ensure", "register"])
+def test_tree_write_non_writable_store_normalizes_location_and_keeps_session_live(tmp_path, monkeypatch, phase):
+    from hashlib import sha256
+
+    from beliefs.tree import OBJECT_PREFIX, TreeMember, make_tree, tree_digest, tree_record_path
+
+    payload = tmp_path / "a.txt"
+    payload.write_bytes(b"alpha")
+    digest = f"sha256:{sha256(b'alpha').hexdigest()}"
+    tree = make_tree((TreeMember("a.txt", digest, len(b"alpha")),))
+    tree_hex = tree_digest(tree).split(":", 1)[1]
+    location = StoreTreeLocator(STORE_ID, tree_hex)
+    detail = "root lifecycle state metadata-less does not grant writability"
+
+    fake = FakeSeam(tmp_path / "corpus")
+    build = fake.build
+
+    def ensure(_root, _objects):
+        if phase == "ensure":
+            raise StoreWriteRefused(f"{OBJECT_PREFIX}/", detail)
+        return EnsuredObjectsView(())
+
+    def register(_root, _tree, _intent):
+        raise StoreWriteRefused(tree_record_path(tree_hex), detail)
+
+    monkeypatch.setattr(
+        fake, "build", lambda: replace(build(), store_ensure_objects=ensure, store_register_tree=register)
+    )
+    session, _writer, ctx, _ = _holdings(tmp_path, fake)
+    with pytest.raises(StoreWriteRefused) as caught:
+        tree_write(ctx, location, tree, {"a.txt": payload})
+    assert caught.value.location == location.canonical()
+    assert caught.value.detail == detail
+    assert _ledger_acts(session) == ()
+    assert not session._ledger.failed
+    session.close_invocation("A", {"done": []})
+    session.close()

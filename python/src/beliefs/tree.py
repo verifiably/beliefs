@@ -21,6 +21,7 @@ from beliefs.identity import v1
 from beliefs.sealed import sealed
 
 __all__ = [
+    "OBJECT_PREFIX",
     "TREE_ALGORITHM",
     "TREE_DOMAIN",
     "TREE_RECORD_PREFIX",
