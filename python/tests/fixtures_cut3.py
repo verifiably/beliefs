@@ -96,6 +96,11 @@ class FixtureRecords:
     def __init__(self):
         self.nodes = {}
 
+    def copy(self):
+        copied = FixtureRecords()
+        copied.nodes = dict(self.nodes)
+        return copied
+
     def put_procedure(self, procedure):
         from beliefs import stored
 
@@ -153,6 +158,16 @@ ESTIMATOR_PROCEDURE = MEASUREMENT_RECORDS.put_procedure(
         external=None,
     )
 )
+_BASE_MEASUREMENT_NODES = dict(MEASUREMENT_RECORDS.nodes)
+
+
+def base_measurement_records() -> FixtureRecords:
+    """Return fresh FixtureRecords with only the base testing procedures."""
+    records = FixtureRecords()
+    records.nodes = dict(_BASE_MEASUREMENT_NODES)
+    return records
+
+
 RESPONSE = MeasuredBinding(
     "cause",
     None,
@@ -1011,10 +1026,11 @@ def mint_fixture_spec(writer, target, inputs, *, claim, estimand, applicability=
     from beliefs import stored
     from beliefs.procedure import procedure_from_stored
 
+    records = MEASUREMENT_RECORDS.copy()
     estimator = ESTIMATOR_PROCEDURE
     if "testing/estimator" not in writer.profile.procedure_kinds:
-        declaration = procedure_from_stored(MEASUREMENT_RECORDS.read(estimator))
-        estimator = MEASUREMENT_RECORDS.put_procedure(
+        declaration = procedure_from_stored(records.read(estimator))
+        estimator = records.put_procedure(
             replace(
                 declaration, kind=next(k for k, v in writer.profile.procedure_kinds.items() if not v.fills_within_model)
             )
@@ -1029,12 +1045,12 @@ def mint_fixture_spec(writer, target, inputs, *, claim, estimand, applicability=
         held_rules=spec_rules(),
         profile=writer.profile,
         claim=claim,
-        records=MEASUREMENT_RECORDS,
+        records=records,
         rule_procedures={"median-difference/v1": estimator},
     )
     for entry in spec.assessed_target.dependencies:
         if not writer.read_view.holds(entry.id):
-            writer.add(MEASUREMENT_RECORDS.read(entry.id))
+            writer.add(records.read(entry.id))
     node = stored.analysis_spec_node(spec)
     if not writer.read_view.holds(node.id):
         writer.add(node)

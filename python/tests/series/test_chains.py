@@ -152,10 +152,10 @@ def test_h_two_anchors_full_chain(chain_profile, tmp_path):
 
 
 def test_s_selected_grid_full_chain(chain_profile, tmp_path):
-    from fixtures_cut3 import MEASUREMENT_RECORDS, Referent, RoleTermLevels
+    from fixtures_cut3 import Referent, RoleTermLevels, base_measurement_records
 
     case = SeriesCase()
-    case.records.nodes.update(MEASUREMENT_RECORDS.nodes)
+    case.records.nodes.update(base_measurement_records().nodes)
     coordinates = [str(Decimal(i) / 100) for i in range(1001)]
     table = case.table(
         coordinates,
