@@ -6,6 +6,7 @@ tools and an environment built key by key, never at the repository root.
 
 import json
 import shlex
+import sys
 from pathlib import Path
 
 import pytest
@@ -306,3 +307,22 @@ def test_missing_keepalive_refuses_before_the_gate(tmp_path: Path) -> None:
     assert result.returncode == 1
     assert checkout.chosen() is None
     assert [event[1] for event in checkout.events()] == [["-G", "example.invalid"]]
+
+
+def test_check_code_suppresses_only_pyright_update_notifier(tmp_path: Path) -> None:
+    checkout = Checkout(tmp_path)
+    recorded = checkout.root / "uv-env.jsonl"
+    (checkout.root / "bin/uv").write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, sys\n"
+        f"with open({str(recorded)!r}, 'a') as f:\n"
+        "    f.write(json.dumps([sys.argv[1:], os.environ.get('PYRIGHT_PYTHON_IGNORE_WARNINGS')]) + '\\n')\n"
+    )
+    result = checkout.just("check-code")
+    assert result.returncode == 0, result.stderr
+    calls = [json.loads(line) for line in recorded.read_text().splitlines()]
+    assert calls == [
+        [["run", "--frozen", "ruff", "check", "."], None],
+        [["run", "--frozen", "ruff", "format", "--check", "."], None],
+        [["run", "--frozen", "pyright"], "1"],
+    ]
