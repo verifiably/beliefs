@@ -37,6 +37,7 @@ from beliefs.corpus import CorpusWriter, corpus_check
 from beliefs.errors import MalformedRecord, ReservationRefused
 from beliefs.permit import Authority, WritePermit
 from beliefs.projection import project_claim
+from beliefs.report import ImportedRecords, RecordImportEntry
 from beliefs.reservation import (
     OPEN,
     ExposureEvent,
@@ -570,23 +571,36 @@ def _snapshot_group(i: int) -> Group:
 def test_a_snapshot_near_the_size_estimate_round_trips(durable_root):
     writer = _writer(durable_root)
     subject = _source(writer, "GSE24080")
-    considered = tuple(
-        sorted(
-            _event_node(
-                writer,
-                _read(
-                    subjects=(subject,),
-                    units=(TermUnit(COHORT, _cohort(i % _GROUPS)),),
-                    read_class="D1",
-                    account=f"phase-2 inspection {i} — exploratory description (design 2026-10-18)",
-                    observer=RECONCILE_SESSION,
-                    observed_at=f"2026-11-{1 + i // 144:02d}T{(i // 6) % 24:02d}:{(i % 6) * 10:02d}:00Z",
-                ),
-                f"phase-2 inspection {i}",
-            ).id
-            for i in range(_EVENTS)
+    event_nodes = tuple(
+        stored.exposure_event_node(
+            _read(
+                subjects=(subject,),
+                units=(TermUnit(COHORT, _cohort(i % _GROUPS)),),
+                read_class="D1",
+                account=f"phase-2 inspection {i} — exploratory description (design 2026-10-18)",
+                observer=RECONCILE_SESSION,
+                observed_at=f"2026-11-{1 + i // 144:02d}T{(i // 6) % 24:02d}:{(i % 6) * 10:02d}:00Z",
+            ),
+            title=f"phase-2 inspection {i}",
         )
+        for i in range(_EVENTS)
     )
+    # Batch the 600 prerequisite exposure events in one durable transaction; the snapshot
+    # assignment itself is minted via `writer.add` below (and individual exposure-event
+    # adds are covered by the other tests in this module).
+    report = writer.import_bundle(
+        event_nodes,
+        observer=SESSION,
+        instrument="reservation-snapshot-fixture",
+        opened_at="2026-11-06T00:00:00Z",
+        closed_at="2026-11-06T00:00:01Z",
+    )
+    (entry,) = report.entries
+    assert isinstance(entry, RecordImportEntry)
+    assert isinstance(entry.outcome, ImportedRecords)
+    assert entry.outcome.findings == ()
+    assert len(entry.outcome.refs) == _EVENTS
+    considered = tuple(sorted(event_node.id for event_node in event_nodes))
     assert len(set(considered)) == _EVENTS
     groups = tuple(_snapshot_group(i) for i in range(_GROUPS))  # term order is index order
     value = _assignment(
