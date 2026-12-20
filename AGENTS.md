@@ -38,7 +38,7 @@ Code follows `tools/code-organization.md`. Every member uses language roots (pyt
 
 - The reference documents specify what the code must do: the two the Authority line names, and `docs/contracts.md` for contract documents. Change a reference, and any guide that describes the same behaviour, in the same change that alters that behaviour. Every public document states only what the code at its revision does.
 - Verify status and checklist claims against code, tests, history, branches, and worktrees.
-- New design specs, plans, briefs and handoffs go to beliefs's records directory (its specs, plans and notes directories), committed in the records repository; public documents never link into them.
+- Public documents never link into beliefs's records directory.
 
 Two architecture rules are tested; carry both into every plan that touches the kernel.
 

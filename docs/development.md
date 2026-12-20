@@ -119,7 +119,7 @@ python/tests/         the test suite; tests/acceptance/ is run by `just test-acc
 python/tools/         fixture generators, the acceptance runner, the mm30 reproduction driver
 ts/                   @verifiably/beliefs: the TypeScript mirror of the shared encoding
 fixtures/             the parity corpus both test suites read and neither writes
-contracts/, domains/  the normative base contract; shipped domain packs and canonical registers (`general`, `biology`)
+contracts/, domains/  the normative base contract; shipped domain packs and canonical registers (`general`, `biology`, `si-brochure`)
 tools/                vendored ops tools (tt, ops-check, ops-docs); never edited here
 ```
 
@@ -143,7 +143,7 @@ The kernel's main areas, under `python/src/beliefs/`:
 `contracts/science/CONTRACT.yaml`. `test_shipped_base.py` fails unless the pair is
 byte-identical: edit the root file, then copy it. `python/src/beliefs/domains/` holds
 the packaged copies of `domains/<namespace>/{DOMAIN.yaml,REGISTER.json}` (currently
-`general` and `biology`), verified byte-identical by `test_shipped_general.py` and
+`general`, `biology` and `si-brochure`), verified byte-identical by `test_shipped_general.py` and
 `python/tools/check_shipped_contracts.py`. The coordination contracts live only in the
 package. The names `science.identity.v1`, `science.belief.v1` and `contract: science`
 are rule and contract identities, not the package name, and stay as they are.

@@ -81,7 +81,7 @@ python/     the implementation, package `beliefs`
 ts/         the TypeScript mirror: contract succession, claim typing and shared encoding
 fixtures/   the cross-language parity corpus both test suites read
 contracts/  the Science base contract
-domains/    the packaged domain contracts and registers (`general` ships with the package)
+domains/    the packaged domain contracts and registers: `general`, `biology` and `si-brochure`
 practices/  practice packs: procedural guides read at a pinned revision, not packaged
 docs/       the guide, reference documents and glossary listed below
 tools/      vendored ops tools (timing wrapper, hygiene and docs checks)
