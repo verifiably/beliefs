@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import threading
 from dataclasses import replace
 from pathlib import Path
@@ -40,6 +41,7 @@ from beliefs.recipe import CONFINED_POLICY, RecipeInput
 from beliefs.root import init_corpus_root, init_world_root, open_corpus
 from beliefs.runrecord import GuardedCommit
 from beliefs.session import open_attended_session, open_ledger_reader, reconcile_sessions
+from beliefs.session.ledger import ledger_path
 from beliefs.session.routes import plan_records
 from beliefs.spec import SpecInput, freeze
 from beliefs.world.registry import WorldConfig
@@ -167,6 +169,87 @@ def test_a_raising_guard_commits_and_ledgers_nothing(tmp_path):
         port.execute_fulfilling_guarded(_plan(proposition("p")), fulfills, guard=guard, fallback=lambda _r: ())
     assert "execute_fulfilling" not in [kind for kind, _ in inner.calls]
     assert session.invocation_acts("A") == () and session.current_invocation == "A"
+
+
+@pytest.mark.parametrize("broken", ["zero-calls", "two-calls", "fallback-with-none-reason"])
+def test_execute_fulfilling_guarded_refuses_wrong_fallback_call_count(tmp_path, monkeypatch, broken):
+    session, _writer, port, inner = _run_port(tmp_path)
+    node, other = proposition("p"), proposition("q")
+    fulfills = port.append_intent(b"intent")
+    fallback_calls: list[str] = []
+
+    def broken_guarded(plan, fulfills_arg, *, guard, fallback):
+        if broken == "zero-calls":
+            return GuardedCommit("e" * 64, "stale")
+        if broken == "two-calls":
+            fallback("first")
+            fallback("second")
+            return GuardedCommit("e" * 64, "second")
+        fallback("unused")
+        return GuardedCommit("e" * 64, None)
+
+    monkeypatch.setattr(inner, "execute_fulfilling_guarded", broken_guarded)
+    with pytest.raises(SessionProtocolError, match="fallback"):
+        port.execute_fulfilling_guarded(
+            _plan(node),
+            fulfills,
+            guard=lambda _v: "stale",
+            fallback=lambda reason: (fallback_calls.append(reason), _plan(other))[1],
+        )
+    if broken == "two-calls":
+        assert fallback_calls == ["first"]
+    assert session.invocation_acts("A") == ()
+
+
+def test_close_waits_while_execute_fulfilling_guarded_holds_the_session_lock(tmp_path, monkeypatch):
+    session, _writer, port, inner = _run_port(tmp_path)
+    node = proposition("p")
+    fulfills = port.append_intent(b"intent")
+    committing, release, close_waiting = threading.Event(), threading.Event(), threading.Event()
+    order: list[str] = []
+
+    def on_attempt(name: str, outcome: str) -> None:
+        if name == "close" and outcome == "held-by-another":
+            close_waiting.set()
+
+    monkeypatch.setattr(session, "_lock", TracingLock(on_attempt))
+    real_guarded = inner.execute_fulfilling_guarded
+
+    def blocking_guarded(plan, fulfills_arg, *, guard, fallback):
+        committing.set()
+        assert release.wait(10)
+        commit = real_guarded(plan, fulfills_arg, guard=guard, fallback=fallback)
+        order.append("commit")
+        return commit
+
+    monkeypatch.setattr(inner, "execute_fulfilling_guarded", blocking_guarded)
+
+    def commit_guarded() -> None:
+        port.execute_fulfilling_guarded(_plan(node), fulfills, guard=lambda _v: None, fallback=lambda _r: ())
+
+    def close() -> None:
+        assert committing.wait(10)
+        session.close_invocation("A", {"done": []})
+        order.append("close")
+
+    committer = threading.Thread(target=commit_guarded, name="commit")
+    closer = threading.Thread(target=close, name="close")
+    committer.start()
+    assert committing.wait(10)
+    closer.start()
+    assert close_waiting.wait(10)
+    assert closer.is_alive()
+    release.set()
+    committer.join(10)
+    closer.join(10)
+
+    assert not committer.is_alive() and not closer.is_alive()
+    assert order == ["commit", "close"]
+    kinds = [
+        json.loads(raw)["line"]
+        for raw in ledger_path(session.operations_root, session.session_id).read_bytes().splitlines()
+    ]
+    assert kinds[-2:] == ["act", "invocation-close"]
 
 
 def durable_session(work: Path):

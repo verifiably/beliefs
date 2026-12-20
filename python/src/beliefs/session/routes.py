@@ -125,12 +125,24 @@ class LedgeredPort:
             chosen: list[tuple[tuple[str, str], ...]] = []
 
             def checked_fallback(reason: str) -> WritePlan:
+                if chosen:
+                    raise SessionProtocolError("guarded commit invoked fallback more than once")
                 fallback_plan = fallback(reason)
                 chosen.append(plan_records(fallback_plan))
                 return fallback_plan
 
             commit = self._inner.execute_fulfilling_guarded(plan, fulfills, guard=guard, fallback=checked_fallback)
-            committed = records if commit.reason is None else chosen[0]
+            if commit.reason is None:
+                if chosen:
+                    raise SessionProtocolError("guarded commit returned reason=None after invoking fallback")
+                committed = records
+            else:
+                if len(chosen) != 1:
+                    raise SessionProtocolError(
+                        f"guarded commit returned reason {commit.reason!r} with {len(chosen)} fallback call(s); "
+                        "expected exactly 1"
+                    )
+                committed = chosen[0]
             self._session._record_committed(self._invocation, intent=fulfills, entry=commit.entry, records=committed)
             if self._session._job is not None and self._session._job.intent == fulfills:
                 self._session._job = None

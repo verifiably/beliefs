@@ -873,6 +873,10 @@ crash or an `applied=None` failure left open. The writer then rebuilds its index
 before reading anything. An interrupted operation reads as `unfinished` from its
 intent. An interrupted publish resumes with `resume_publish(event_token=...)`
 under the same actor, and `pending_publishes` lists the unfinished ones.
+`ScopedWriter.resume_publish` checks session liveness, currency, the
+publication permit, the coordination resolver and the durable operation port
+without opening the session's world root, so an unopenable world root does not
+block resuming an already-frozen publish.
 
 **Sessions.** A failed ledger append or a store transaction whose failure may
 have registered an entry makes the session terminal (`SessionLedgerFailed`).
