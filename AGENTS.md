@@ -69,8 +69,10 @@ Three architecture rules are tested; carry all three into every plan that touche
 
 - Source admission uses `contracts/source-ownership/INVENTORY.json` and the checker's
   `SOURCE_INVENTORY_SHA256`. Review every coordinated update against its base for
-  reservation, alias, owner, adoption and historical-pin continuity. No runtime
-  inventory or production external source is installed. Root-only external receipt
+  reservation, alias, owner, adoption and historical-pin continuity. The
+  inventory is repository-only, with no runtime copy. One external source is admitted,
+  the SI Brochure: `domains/si-brochure/`, with its receipt under
+  `contracts/source-ownership/receipts/`. Root-only external receipt
   validation checks repository metadata without held payloads. Preserve the exact
   adopted mm30 pair and archive each preceding pair through the checked standalone
   succession procedure in `docs/development.md`.
