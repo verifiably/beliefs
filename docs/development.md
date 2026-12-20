@@ -65,19 +65,23 @@ Prepare a dedicated clean sibling layout containing beliefs, refs, atoms and nod
 Link those checkouts into beliefs's `.siblings/` by hand (`ln -s`), then run
 `uv sync --frozen` in its `python/`. Do not run `just setup` there: on a host with a
 tasks registry it links the registered checkouts instead, and admission then refuses
-the import roots. The refs sibling must be the reviewed revision, with its generated registry
-hydrated. The command verifies the actual import roots and Git revisions;
-`--refs-root` asserts that installed checkout and does not alter Python's import path.
-Every Git revision cited in a public receipt
-must be published and retrievable; verify this in the private run sheet. Python CI
-must be green at the accepted mechanism commit before freezing the run sheet.
+the import roots. After the sync, move `.siblings/` out of the beliefs checkout: the
+command refuses untracked executable paths, and it counts those links among them. The
+environment already points at the checkouts, so the commands below pass `--no-sync`.
+
+The refs sibling must be the reviewed revision, with its generated registry hydrated.
+The command verifies the actual import roots and Git revisions; `--refs-root` asserts
+that installed checkout and does not alter Python's import path. Every Git revision
+cited in a public receipt must be published and retrievable; verify this in the
+private run sheet. Python CI must be green at the accepted mechanism commit before
+freezing the run sheet.
 
 Create a separate linked beliefs worktree at exactly the mechanism checkout's
 HEAD. Prepare its domain/register pairs, package copies, inventory and inventory
 pin together, leaving the index empty. From the clean mechanism checkout:
 
 ```sh
-uv run --frozen --project python python -I python/tools/admit_external_source.py \
+uv run --frozen --no-sync --project python python -I python/tools/admit_external_source.py \
   --candidate CANDIDATE --manifest MANIFEST --bindings BINDINGS \
   --refs-root REFS --refs-commit FULL_SHA --output NEW_RECEIPT
 ```
@@ -119,7 +123,7 @@ finish the fixture/doc changes, and stage the complete admission. Before committ
 run this distinct check-only form from the clean mechanism:
 
 ```sh
-uv run --frozen --project python python -I python/tools/admit_external_source.py \
+uv run --frozen --no-sync --project python python -I python/tools/admit_external_source.py \
   --check-staged CANDIDATE --receipt CANDIDATE_RECEIPT
 ```
 
