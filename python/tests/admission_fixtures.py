@@ -300,6 +300,10 @@ def mechanism_layout(tmp_path):
     assert checkout.run("git", "add", ".").returncode == 0
     result = checkout.run("git", "commit", "-qm", "synthetic mechanism snapshot")
     assert result.returncode == 0, result.stderr
+    siblings = checkout.root / ".siblings"
+    siblings.mkdir()
+    for name in ("atoms", "nodes", "refs"):
+        (siblings / name).symlink_to(tmp_path / name, target_is_directory=True)
     # Reuse only the distributions installed by this test run's frozen uv route.
     # A new venv excludes editable .pth files; its own sibling .pth supplies the
     # four fixture checkouts. No user config, package download or shared edit.
