@@ -12,3 +12,6 @@ subsystems = ["python", "ts"]
 
 [documents]
 standard = 1
+
+[code]
+standard = 1
