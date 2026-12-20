@@ -20,16 +20,27 @@ in refs to hydrate its generated registry before running beliefs commands. Then,
 from the repository root:
 
 ```sh
-just setup                            # checks refs hydration; installs ts/ dependencies
+just setup                            # links the siblings; installs python/ and ts/ dependencies
 git config core.hooksPath .githooks   # once per clone
 ```
 
-The Python side needs no install step: every Python command in the justfile runs
-`uv run --frozen`, which builds the locked environment. In a worktree, setup links
-the main checkout's refs sibling beside the physical worktree if the sibling is
-absent. It never replaces an existing sibling or modifies its registry. A missing
-or stale registry is an explicit error; inspect the selected refs checkout before
-hydrating it. Use separate clean sibling checkouts when reproducible admission
+`just setup` does four things, and is safe to rerun after a dependency change:
+
+1. It links atoms, nodes and refs into `.siblings/` (`tools/tt link-siblings`).
+   `python/pyproject.toml` resolves all three there, so `uv run --frozen`, which every
+   Python command in the justfile uses, cannot build the environment before the links
+   exist.
+2. It checks that the refs registry is hydrated. A missing or stale registry is an
+   explicit error, and setup never modifies it; inspect the selected refs checkout
+   before hydrating it.
+3. It runs `uv sync --frozen` in `python/`, reinstalling the three siblings so that a
+   moved checkout is picked up.
+4. It runs `npm ci` in `ts/`.
+
+The links point at the checkouts registered with `tasks` when the host has a tasks
+registry, and otherwise at the directories beside the main checkout. A worktree gets
+its own links, so run setup once in each. Setup updates a link whose target has
+changed and refuses an entry in `.siblings/` that is not a link. Use separate clean sibling checkouts when reproducible admission
 requires revisions different from the shared development checkouts.
 
 Python CI checks out refs at `c098faf964b097ef0016fc9e8aa69f3292c655f3`, hydrates
@@ -49,7 +60,8 @@ runtime. The shipped inventory includes the SI Brochure time vocabulary and its
 Acquisition, semantic approval and production admission require separate authority.
 
 Prepare a dedicated clean sibling layout containing beliefs, refs, atoms and nodes,
-then run the frozen Python sync in beliefs. The refs sibling must be the reviewed
+link those checkouts into beliefs's `.siblings/`, then run the frozen Python sync in
+beliefs. The refs sibling must be the reviewed
 revision, with its generated registry hydrated. The command verifies the actual
 import roots and Git revisions; `--refs-root` asserts that installed checkout and
 does not alter Python's import path. Every Git revision cited in a public receipt
