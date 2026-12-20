@@ -326,3 +326,110 @@ def test_check_code_suppresses_only_pyright_update_notifier(tmp_path: Path) -> N
         [["run", "--frozen", "ruff", "format", "--check", "."], None],
         [["run", "--frozen", "pyright"], "1"],
     ]
+
+
+@pytest.mark.parametrize("var", ["one_cmd", "py_fast_cmd", "ts_fast_cmd", "ts_test_cmd"])
+def test_junit_commands_fail_without_tt_before_starting_runner(tmp_path: Path, var: str) -> None:
+    checkout = Checkout(tmp_path)
+    evaluated = checkout.just("--evaluate", var)
+    assert evaluated.returncode == 0, evaluated.stderr
+    command = evaluated.stdout
+    if var == "one_cmd":
+        result = checkout.run("sh", "-c", f'{command} "$@"', "test-one", "tests/a.py")
+    else:
+        result = checkout.run("sh", "-c", command)
+    assert result.returncode != 0
+    assert "TT_JUNIT_DIR" in result.stderr and "run through tt" in result.stderr
+    assert checkout.events() == []
+
+
+def _junit_writer_stub(name: str, summary: str, testcase: str, seconds: float) -> str:
+    return (
+        f"#!{sys.executable}\n"
+        "import json, os, pathlib, sys\n"
+        f"name = {name!r}\n"
+        "args = sys.argv[1:]\n"
+        "with open(os.environ['EVENTS'], 'a') as f:\n"
+        "    f.write(json.dumps([name, args, os.getcwd(), os.environ.get('GIT_DIR')]) + '\\n')\n"
+        "junit_dir = os.environ.get('TT_JUNIT_DIR')\n"
+        "assert junit_dir, 'TT_JUNIT_DIR missing'\n"
+        "xml_path = None\n"
+        "for arg in args:\n"
+        "    if arg.startswith('--junitxml='):\n"
+        "        xml_path = pathlib.Path(arg.split('=', 1)[1])\n"
+        "    elif arg.startswith('--outputFile.junit='):\n"
+        "        xml_path = pathlib.Path(arg.split('=', 1)[1])\n"
+        "assert xml_path is not None, f'missing JUnit flag in {args!r}'\n"
+        "assert xml_path.parent == pathlib.Path(junit_dir), (xml_path, junit_dir)\n"
+        f'xml_path.write_text(\'<testsuites><testsuite name="s"><testcase classname="m" name="{testcase}" time="{seconds}"/></testsuite></testsuites>\\n\')\n'
+        f"print({summary!r})\n"
+    )
+
+
+def test_default_test_one_writes_junit_and_records_slowest(tmp_path: Path) -> None:
+    checkout = Checkout(tmp_path)
+    stub = checkout.root / "bin/uv"
+    stub.write_text(_junit_writer_stub("uv", "1 passed in 0.12s", "test_one_slow", 0.12))
+    stub.chmod(0o755)
+    result = checkout.just("test-one", "tests/test_front_door.py")
+    assert result.returncode == 0, result.stdout + result.stderr
+    row = checkout.rows()[-1]
+    assert row["target"] == "test-one"
+    assert row["slowest"] == [{"test": "m › test_one_slow", "seconds": 0.12}]
+
+
+@pytest.mark.parametrize(("recipe", "ts_tool"), [("test-fast", "npx"), ("test", "npm")])
+def test_suite_recipes_pass_junit_flags_and_record_slowest(tmp_path: Path, recipe: str, ts_tool: str) -> None:
+    checkout = Checkout(tmp_path)
+    uv_stub = checkout.root / "bin/uv"
+    uv_stub.write_text(_junit_writer_stub("uv", "1 passed in 0.40s", "test_py_slow", 0.4))
+    uv_stub.chmod(0o755)
+    ts_stub = checkout.root / "bin" / ts_tool
+    ts_stub.write_text(_junit_writer_stub(ts_tool, "Tests  1 passed (1)", "ts_slow", 0.25))
+    ts_stub.chmod(0o755)
+    result = checkout.just(recipe)
+    assert result.returncode == 0, result.stdout + result.stderr
+    row = checkout.rows()[-1]
+    assert row["target"] == recipe
+    assert row["slowest"] == [
+        {"test": "m › test_py_slow", "seconds": 0.4},
+        {"test": "m › ts_slow", "seconds": 0.25},
+    ]
+    ts_args = next(event[1] for event in checkout.events() if event[0] == ts_tool)
+    if ts_tool == "npm":
+        assert ts_args[:4] == ["test", "--", "--reporter=default", "--reporter=junit"]
+    else:
+        assert "--reporter=default" in ts_args and "--reporter=junit" in ts_args
+
+
+def test_documented_vitest_one_cmd_records_slowest_and_requires_tt(tmp_path: Path) -> None:
+    import re
+
+    from route_fixtures import ROOT
+
+    pattern = re.compile(r"just --set one_cmd '([^']+)' test-one")
+    docs = ("AGENTS.md", "docs/development.md", "ts/AGENTS.md")
+    commands = {}
+    for doc in docs:
+        match = pattern.search((ROOT / doc).read_text(encoding="utf-8"))
+        assert match is not None, f"{doc} must document single-quoted Vitest one_cmd"
+        commands[doc] = match.group(1)
+    one_cmd = commands["AGENTS.md"]
+    assert all(cmd == one_cmd for cmd in commands.values()), commands
+
+    checkout = Checkout(tmp_path)
+    without_tt = checkout.run("sh", "-c", f'{one_cmd} "$@"', "test-one", "tests/a.test.ts")
+    assert without_tt.returncode != 0
+    assert "TT_JUNIT_DIR" in without_tt.stderr and "run through tt" in without_tt.stderr
+    assert checkout.events() == []
+
+    npx_stub = checkout.root / "bin/npx"
+    npx_stub.write_text(_junit_writer_stub("npx", "Tests  1 passed (1)", "vitest_one_slow", 0.33))
+    npx_stub.chmod(0o755)
+    result = checkout.just("--set", "one_cmd", one_cmd, "test-one", "tests/a.test.ts", "-t", "a case")
+    assert result.returncode == 0, result.stdout + result.stderr
+    row = checkout.rows()[-1]
+    assert row["target"] == "test-one"
+    assert row["slowest"] == [{"test": "m › vitest_one_slow", "seconds": 0.33}]
+    npx_args = checkout.events()[-1][1]
+    assert npx_args[-3:] == ["tests/a.test.ts", "-t", "a case"]

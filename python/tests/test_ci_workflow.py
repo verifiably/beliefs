@@ -242,10 +242,10 @@ def test_ci_suites_are_the_local_suites(tmp_path: Path) -> None:
 
     # `test` itself is exactly the two package suites the CI jobs carry.
     assert evaluate("test_cmd") == evaluate("py_test_cmd") + " && " + evaluate("ts_test_cmd")
-    junit = r' --junitxml="\$BELIEFS_CI_EVIDENCE_DIR/[^"/]+\.xml"'
-    assert re.sub(junit, "", evaluate("ci_py_test_cmd")) == evaluate("py_test_cmd")
-    reporters = ' -- --reporter=default --reporter=junit --outputFile.junit="$BELIEFS_CI_EVIDENCE_DIR/vitest.xml"'
-    assert evaluate("ci_ts_test_cmd").replace(reporters, "") == evaluate("ts_test_cmd")
+    for ci_name, local_name in (("ci_py_test_cmd", "py_test_cmd"), ("ci_ts_test_cmd", "ts_test_cmd")):
+        ci_cmd = evaluate(ci_name)
+        assert "$BELIEFS_CI_EVIDENCE_DIR" in ci_cmd
+        assert ci_cmd.replace("$BELIEFS_CI_EVIDENCE_DIR", "${TT_JUNIT_DIR:?run through tt}") == evaluate(local_name)
 
 
 def test_refs_checkout_and_hydration_precede_python_sync() -> None:

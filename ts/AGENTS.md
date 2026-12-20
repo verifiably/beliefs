@@ -15,7 +15,7 @@ Run every check and test through `just` from the repository root (which wraps `t
 never call `vitest`, `tsc`, or `biome` directly.
 
 - Focused tests:
-  `just --set one_cmd "cd ts && npx --no-install vitest run" test-one <file-filter> -t "<test-name>"`
+  `just --set one_cmd 'cd ts && npx --no-install vitest run --reporter=default --reporter=junit --outputFile.junit="${TT_JUNIT_DIR:?run through tt}/vitest.xml"' test-one <file-filter> -t "<test-name>"`
   (filters relative to `ts/`).
 - Code checks (`tsc --noEmit` and `biome check .`): `just check-code` or `just check`.
 

@@ -33,21 +33,21 @@ tt := "python3 tools/tt"
 # once already. The gate is the whole project or it is not the gate.
 # `PYRIGHT_PYTHON_IGNORE_WARNINGS=1` suppresses only pyright-python's available-version
 # notice without hiding pyright type diagnostics.
-py_fast_cmd := "(cd python && uv run --frozen pytest -n auto --dist=loadgroup)"
+py_fast_cmd := "(cd python && uv run --frozen pytest -n auto --dist=loadgroup --junitxml=\"${TT_JUNIT_DIR:?run through tt}/pytest.xml\")"
 py_test_cmd := py_fast_cmd
 py_check_cmd := "(cd python && uv run --frozen ruff check . && uv run --frozen ruff format --check . && PYRIGHT_PYTHON_IGNORE_WARNINGS=1 uv run --frozen pyright)"
 
 # `npm ci` is installation, not a gate, so it stays out of the gate recipes and lives in
 # `setup` below. `npx --no-install` so that a missing install fails here and says so,
 # instead of silently fetching vitest from the network mid-test-run.
-ts_fast_cmd := "(cd ts && npx --no-install vitest run --changed --passWithNoTests)"
-ts_test_cmd := "(cd ts && npm test)"
+ts_fast_cmd := "(cd ts && npx --no-install vitest run --changed --passWithNoTests --reporter=default --reporter=junit --outputFile.junit=\"${TT_JUNIT_DIR:?run through tt}/vitest.xml\")"
+ts_test_cmd := "(cd ts && npm test -- --reporter=default --reporter=junit --outputFile.junit=\"${TT_JUNIT_DIR:?run through tt}/vitest.xml\")"
 ts_check_cmd := "(cd ts && npm run typecheck && npm run check)"
 
 fast_cmd := py_fast_cmd + " && " + ts_fast_cmd
 test_cmd := py_test_cmd + " && " + ts_test_cmd
 # Focused pytest selection, relative to python/. Override one_cmd for Vitest (AGENTS.md).
-one_cmd := "cd python && uv run --frozen pytest"
+one_cmd := "cd python && uv run --frozen pytest --junitxml=\"${TT_JUNIT_DIR:?run through tt}/pytest.xml\""
 hygiene_cmd := "python3 tools/ops-check && python3 tools/ops-docs check && python3 python/tools/check_doc_links.py && (cd python && uv run --frozen python tools/check_shipped_contracts.py)"
 # The always-run checks: hygiene (protected under tt policy) and the code checks (not a broad target).
 check_hygiene_cmd := hygiene_cmd + " && tasks check"
