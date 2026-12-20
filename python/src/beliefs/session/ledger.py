@@ -538,12 +538,13 @@ class LedgerReader:
 
     By the time a line reaches this constructor, `_parse` has already refused
     any line the writer's protocol cannot produce (an `act` or
-    `invocation-close` naming an invocation never opened or already closed, a
-    repeated `invocation-open`, a `select` naming anything but the current
-    invocation, a second `select` in one invocation, a sharing event naming
-    anything but the current invocation, or any line after `session-close`) — so every
-    `act`/`invocation-close` here targets an invocation this loop has already
-    recorded, and no salvaging is needed."""
+    `invocation-close` naming an invocation never opened, already closed, or
+    not the current invocation, a repeated `invocation-open`, a `select`
+    naming anything but the current invocation, a second `select` in one
+    invocation, a sharing event naming anything but the current invocation, or
+    any line after `session-close`) — so every `act`/`invocation-close` here
+    targets an invocation this loop has already recorded, and no salvaging is
+    needed."""
 
     def __init__(self, session_id: str, lines: list[dict[str, object]], torn_tail: bool) -> None:
         self.session_id = session_id

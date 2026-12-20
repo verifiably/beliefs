@@ -37,11 +37,13 @@ from beliefs.errors import (
     SessionLedgerFailed,
     SessionProtocolError,
     SessionRefused,
+    SessionSealed,
 )
 from beliefs.permit import Authority, RequiredCapabilities, WritePermit
 from beliefs.profile import compile_profile, shipped_base_contract, shipped_coordination
 from beliefs.projection import project_claim
 from beliefs.session import (
+    ArtifactEvidence,
     Claim,
     ClaimDone,
     ClaimFresh,
@@ -1104,9 +1106,88 @@ def test_record_sharing_is_held_to_the_current_invocation(tmp_path):
     session.close_invocation("A", {"done": []})
     with pytest.raises(SessionProtocolError):
         writer.record_sharing(EVIDENCE, transition="bound", verdict="validated")
+    session.claim_invocation("B", "bind", DIGEST)
+    with pytest.raises(SessionProtocolError):
+        writer.record_sharing(EVIDENCE, transition="bound", verdict="validated")
     session.close()
     with pytest.raises(SessionClosed):
         writer.record_sharing(EVIDENCE, transition="bound", verdict="validated")
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [
+        ("closed", SessionClosed),
+        ("failed", SessionLedgerFailed),
+        ("sealed", SessionSealed),
+        ("stale-closed", SessionProtocolError),
+        ("stale-other", SessionProtocolError),
+    ],
+)
+def test_record_sharing_checks_liveness_and_currency_before_permit_transition_and_arguments(
+    tmp_path, monkeypatch, state, expected
+):
+    session, _ = make_session(tmp_path)
+    session.claim_invocation("A", "bind", DIGEST)
+    under_permitted = session.scoped(RequiredCapabilities.coordination(), "A")
+    permitted = session.scoped(SHARING, "A")
+    if state == "closed":
+        session.close()
+    elif state == "failed":
+        session._ledger.fail("injected")
+    elif state == "sealed":
+        session._sealed = True
+    elif state == "stale-closed":
+        session.close_invocation("A", {"done": []})
+    elif state == "stale-other":
+        session.close_invocation("A", {"done": []})
+        session.claim_invocation("B", "bind", DIGEST)
+
+    for call in (
+        lambda: under_permitted.record_sharing(EVIDENCE, transition="bound", verdict="validated"),
+        lambda: permitted.record_sharing(EVIDENCE, transition="fetched", verdict="validated"),
+        lambda: permitted.record_sharing("not-evidence", transition="bound", verdict="validated"),  # type: ignore[arg-type]
+        lambda: permitted.record_sharing(EVIDENCE, transition="bound", verdict=""),
+        lambda: session._record_sharing("A", "not-evidence", transition="bad", verdict=""),  # type: ignore[arg-type]
+    ):
+        with pytest.raises(expected):
+            call()
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [
+        ("closed", SessionClosed),
+        ("failed", SessionLedgerFailed),
+        ("sealed", SessionSealed),
+        ("stale-closed", SessionProtocolError),
+        ("stale-other", SessionProtocolError),
+    ],
+)
+def test_record_artifact_checks_liveness_and_currency_before_permit_and_arguments(tmp_path, state, expected):
+    session, _ = make_session(tmp_path)
+    session.claim_invocation("A", "export", DIGEST)
+    under_permitted = session.scoped(RequiredCapabilities.coordination(), "A")
+    permitted = session.scoped(SHARING, "A")
+    evidence = ArtifactEvidence("catalog", DIGEST, 12, "https://remote.test/a", None, None)
+    if state == "closed":
+        session.close()
+    elif state == "failed":
+        session._ledger.fail("injected")
+    elif state == "sealed":
+        session._sealed = True
+    elif state == "stale-closed":
+        session.close_invocation("A", {"done": []})
+    elif state == "stale-other":
+        session.close_invocation("A", {"done": []})
+        session.claim_invocation("B", "export", DIGEST)
+
+    for call in (
+        lambda: under_permitted.record_artifact(evidence, transition="prepared"),
+        lambda: permitted.record_artifact("not-evidence", transition="prepared"),  # type: ignore[arg-type]
+    ):
+        with pytest.raises(expected):
+            call()
 
 
 def test_record_sharing_refuses_an_empty_verdict(tmp_path):
