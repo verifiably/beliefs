@@ -351,8 +351,8 @@ and a list of them may not repeat a value.
   `bridge:<name>` in the same document. Its required fields are `forms`, a nonempty
   subset of the six kernel forms, and `conditioning_sorts`, possibly empty. An
   optional `description` is prose: admission ignores it and the schema projection
-  leaves it out. References resolve at compile. Admission requires one whole row to admit both
-  the form and every conditioning sort. The old level, measure and identification
+  leaves it out. References resolve at compile. Admission requires one whole row to
+  admit both the form and every conditioning sort. The old level, measure and identification
   sort fields are refused. Compiled declarations retain their explicit `kind`.
   Every row admitting `event-locked` must resolve an instantiation or bridge whose
   template declares `event_anchor`; bridges inherit the template association.

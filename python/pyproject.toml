@@ -24,9 +24,10 @@ dependencies = [
 
 # beliefs needs atoms changes that its published release does not have yet, is developed
 # against current nodes, and refs (dev group only) has no release, so all three come from
-# the sibling checkouts that `just setup` links into `.siblings/`. Publishing beliefs removes these entries and adds
-# released-version bounds above; nothing else about the dependency changes. override-dependencies keeps transitive verifiably-nodes (from verifiably-refs)
-# routed through this checkout's `.siblings/nodes`.
+# the sibling checkouts that `just setup` links into `.siblings/`. Publishing beliefs
+# removes these entries and adds released-version bounds above; nothing else about the
+# dependency changes. override-dependencies keeps transitive verifiably-nodes (from
+# verifiably-refs) routed through this checkout's `.siblings/nodes`.
 [tool.uv]
 override-dependencies = ["verifiably-nodes"]
 

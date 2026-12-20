@@ -35,9 +35,10 @@ Member of the verifiably family (https://github.com/verifiably/docs/blob/main/ov
   in beliefs's records directory, committed in the records repository.
 - Deviation from principle 3 of `tools/code-organization.md`: eight existing publication
   and target modules stay flat in `python/src/beliefs/`, because regrouping them would
-  change imports here and in science only to group filenames: `publication.py`, `publication_arrival.py`,
-  `publication_doors.py`, `publish.py`, `publish_request.py`, `target.py`,
-  `target_comparison.py` and `target_validity.py`. A new subsystem gets its own directory.
+  change imports here and in science only to group filenames: `publication.py`,
+  `publication_arrival.py`, `publication_doors.py`, `publish.py`, `publish_request.py`,
+  `target.py`, `target_comparison.py` and `target_validity.py`. A new subsystem gets its
+  own directory.
 
 ## Rules
 

@@ -36,8 +36,8 @@ directions without a design yet (see the overview's
 `python/pyproject.toml` takes all three from sibling checkouts (`[tool.uv.sources]`):
 beliefs needs atoms changes that its published release does not have yet, is developed
 against current nodes, and refs has no release. A lone clone therefore cannot install.
-Clone the four side by side, then let `just setup` link the siblings into `.siblings/` and install both
-packages' dependencies:
+Clone the four side by side, then let `just setup` link the siblings into `.siblings/`
+and install both packages' dependencies:
 
 ```sh
 git clone https://github.com/verifiably/atoms

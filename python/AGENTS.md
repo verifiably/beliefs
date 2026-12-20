@@ -46,6 +46,8 @@ and `host-budget run`); never call `pytest`, `ruff`, or `pyright` directly.
 - **Closed write-primitive inventory.** Every caller of a write primitive must appear in
   `WRITE_ENTRY_POINTS` (`tests/test_permit_boundary.py`) and `CASES`
   (`tests/test_permit_entry_points.py`).
+- **Effects follow a pin recheck.** Run `tests/test_pin_recheck_inventory.py` after editing
+  any module in its `MODULES`; `../AGENTS.md` (Rules) says what it checks.
 - **Packaged contract copies stay byte-identical.** Edit `../contracts/science/CONTRACT.yaml`
   and `../domains/<namespace>/{DOMAIN.yaml,REGISTER.json}` first, then copy to
   `src/beliefs/contracts/science/` and `src/beliefs/domains/` (`check_shipped_contracts.py`

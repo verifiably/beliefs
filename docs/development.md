@@ -4,7 +4,7 @@ Type: guide; document types 1. This guide is for people and agents changing
 beliefs or upgrading a corpus's contracts. It covers setup and offline
 external-source admission; the layout and package map; the gates, the certified host
 and the acceptance runner; the mm30 recreation, series evidence and dataset
-comparisons; the claim-identity parity fixture and the two architecture rules the
+comparisons; the claim-identity parity fixture and the three architecture rules the
 tests hold closed; reader changes that keep the base, and pinning and upgrading
 contracts; adding a record kind or a domain contract; and what to do when a check
 fails. What the code must do is specified in [records.md](records.md),
@@ -40,8 +40,9 @@ git config core.hooksPath .githooks   # once per clone
 The links point at the checkouts registered with `tasks` when the host has a tasks
 registry, and otherwise at the directories beside the main checkout. A worktree gets
 its own links, so run setup once in each. Setup updates a link whose target has
-changed and refuses an entry in `.siblings/` that is not a link. Use separate clean sibling checkouts when reproducible admission
-requires revisions different from the shared development checkouts.
+changed and refuses an entry in `.siblings/` that is not a link. Use separate clean
+sibling checkouts when reproducible admission requires revisions different from the
+shared development checkouts.
 
 Python CI checks out refs at `c098faf964b097ef0016fc9e8aa69f3292c655f3`, hydrates
 its registry and records its revision alongside atoms and nodes. The beliefs
@@ -61,10 +62,10 @@ Acquisition, semantic approval and production admission require separate authori
 
 Prepare a dedicated clean sibling layout containing beliefs, refs, atoms and nodes,
 link those checkouts into beliefs's `.siblings/`, then run the frozen Python sync in
-beliefs. The refs sibling must be the reviewed
-revision, with its generated registry hydrated. The command verifies the actual
-import roots and Git revisions; `--refs-root` asserts that installed checkout and
-does not alter Python's import path. Every Git revision cited in a public receipt
+beliefs. The refs sibling must be the reviewed revision, with its generated registry
+hydrated. The command verifies the actual import roots and Git revisions;
+`--refs-root` asserts that installed checkout and does not alter Python's import path.
+Every Git revision cited in a public receipt
 must be published and retrievable; verify this in the private run sheet. Python CI
 must be green at the accepted mechanism commit before freezing the run sheet.
 
@@ -473,7 +474,7 @@ also enforces exact reachable inventory and byte equality. Tests use temporary
 resource trees rather than replacing installed resources. General v2 preserves its
 original v1 bytes in that archive; loading alone never changes a corpus pin.
 
-## Two rules the tests hold closed
+## Three rules the tests hold closed
 
 - **`root.py` is the one module that imports `atoms`.**
   `test_capability_boundary.py` (`TestTheCompositionRootIsTheOneAtomsImporter`)
@@ -486,6 +487,13 @@ original v1 bytes in that archive; loading alone never changes a corpus pin.
   `Case` in `test_permit_entry_points.py`'s `CASES`. The inventory is closed in both
   directions: an uninventoried caller and an inventoried function that no longer
   calls a primitive both fail, and the failure message names them.
+- **Effects follow a pin recheck.** `test_pin_recheck_inventory.py` reads the source of
+  `corpus.py`, `relocation.py`, `root.py`, `holdings/boundary.py` and
+  `world/_base_repin.py`, and fails where a call named like an effect (`add`, `execute`,
+  `_settle` and others) does not come after `_require_pins_agree()` or
+  `require_pins_agree()` under the owner lock. It matches names, so an ordinary set
+  insertion with `.add` in those modules also fails unless the variable is named in the
+  test's `READ_ONLY`; build the set by union instead.
 
 ## Reproducing dataset comparisons
 
@@ -694,7 +702,7 @@ and historical-pin continuity. Run `just check-hygiene` against the resulting tr
 - **`test_project_root.py` fails.** A run left a directory at the top of the
   checkout; move its default under `.work/`.
 - **The permit inventory tests fail.** Their message names each uninventoried
-  caller or stale entry; see [Two rules the tests hold closed](#two-rules-the-tests-hold-closed).
+  caller or stale entry; see [Three rules the tests hold closed](#three-rules-the-tests-hold-closed).
 - **A shipped-copy test fails.** A root contract and its packaged copy differ; copy
   the root file over the packaged one.
 
