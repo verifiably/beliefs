@@ -172,24 +172,37 @@ def test_smallest_full_path_reaches_terminal_verdict_and_fresh_readback():
         assert tracked.read_bytes() == before
         from beliefs.identity import v1
 
-        # A stale selection sidecar cannot reinterpret the frozen computation.
+        # Stale sidecar edits (selection, applicability, provenance labels, or missing applicability)
+        # cannot pass readback as authored_identities=True.
         target = parent / "first/target.yaml"
         original_target = target.read_bytes()
-        altered = v1.decode(original_target)
-        assert isinstance(altered, dict)
-        altered["value_row"] = "another-feature"
-        target.write_bytes(v1.encode(altered))
-        result = subprocess.run(
-            [sys.executable, "-m", "reproduction.phf19", "--readback", str(parent / "first")],
-            env=env,
-            cwd=REPO_ROOT / "python",
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=120,
-        )
-        assert result.returncode != 0 and "authored_identities" in result.stderr
-        target.write_bytes(original_target)
+        base_target = v1.decode(original_target)
+        assert isinstance(base_target, dict)
+        stale_edits = [
+            {**base_target, "value_row": "another-feature"},
+            {**base_target, "applicability": {}},
+            {k: v for k, v in base_target.items() if k != "applicability"},
+            {**base_target, "source_proposition": "proposition:stale-source"},
+            {**base_target, "source_dataset": "dataset:stale-source"},
+        ]
+        try:
+            for altered in stale_edits:
+                target.write_bytes(v1.encode(altered))
+                result = subprocess.run(
+                    [sys.executable, "-m", "reproduction.phf19", "--readback", str(parent / "first")],
+                    env=env,
+                    cwd=REPO_ROOT / "python",
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=120,
+                )
+                assert result.returncode == 1 and "authored_identities" in result.stderr, (
+                    result.returncode,
+                    result.stderr,
+                )
+        finally:
+            target.write_bytes(original_target)
         # Omitting a required stored procedure fails independently of sidecars.
         from fixtures_cut4 import path_for
 

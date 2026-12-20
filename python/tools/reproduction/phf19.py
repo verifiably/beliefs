@@ -135,9 +135,13 @@ def _readback() -> tuple[dict[str, object], _StoredTarget]:
         frozen.identity == st["spec_identity"]
         and frozen.target == st["proposition_ref"] == "proposition:phf19-rna-pd-vs-ndmm"
         and claim_identity(claim) == st["claim_identity"]
+        and isinstance(declarations, Mapping)
         and v1.encode(estimand_projection(rebuilt)) == v1.encode(estimand_projection(frozen.estimand))
+        and "estimand" in declarations
         and v1.encode(declarations["estimand"]) == v1.encode(estimand_projection(rebuilt))
         and v1.encode(applicability_projection(app)) == v1.encode(applicability_projection(frozen.applicability))
+        and "applicability" in declarations
+        and v1.encode(declarations["applicability"]) == v1.encode(applicability_projection(app))
         and world.open_writer().manifest_pins() == vocabulary.pins()
     )
     expected = {st["assay_ref"], st["estimator_ref"], st["grouping_rule_ref"], st["mapping_ref"], *st["registers"]}
@@ -207,12 +211,15 @@ def _readback() -> tuple[dict[str, object], _StoredTarget]:
     estimator_ref = procedure_identity(expected_estimator)
     code_identity = bundle_identity(spec.code_root().parent)
     authored = authored and (
-        st["estimator_ref"] == estimator_ref
+        isinstance(declarations, Mapping)
+        and st["estimator_ref"] == estimator_ref
         and any(b.rule == spec.INTERPRETATION_RULE and b.procedure == estimator_ref for b in frozen.rule_bindings)
         and declarations.get("estimator_procedure") == estimator_ref
         and declarations.get("value_row") == inputs.feature
         and declarations.get("group_separator") == inputs.separator
         and declarations.get("positive_level") == "PD"
+        and declarations.get("source_proposition") == inputs.source_proposition
+        and declarations.get("source_dataset") == inputs.source_dataset
         and original.recipe.spec_identity == replayed.recipe.spec_identity == frozen.identity
         and original.recipe.code_identity == replayed.recipe.code_identity == code_identity
         and (spec.code_root() / "workflow/Snakefile").read_bytes()
