@@ -31,17 +31,28 @@ directions without a design yet (see the overview's
 
 ## Install
 
-`verifiably-beliefs` is not yet published, and neither are `verifiably-atoms` and
-`verifiably-nodes`, which it builds on. `python/pyproject.toml` takes both from sibling
-checkouts (`[tool.uv.sources]`), so a lone clone cannot install: clone the three side by
-side.
+`verifiably-beliefs` is not yet published. It builds on `verifiably-atoms` and
+`verifiably-nodes`, and its development environment adds `verifiably-refs`.
+`python/pyproject.toml` takes all three from sibling checkouts (`[tool.uv.sources]`):
+beliefs needs atoms changes that its published release does not have yet, is developed
+against current nodes, and refs has no release. A lone clone therefore cannot install.
+Clone the four side by side, then let `just setup` link the siblings into `.siblings/` and install both
+packages' dependencies:
 
 ```sh
 git clone https://github.com/verifiably/atoms
 git clone https://github.com/verifiably/nodes
+git clone https://github.com/verifiably/refs
 git clone https://github.com/verifiably/beliefs
-cd beliefs/python && uv sync --frozen
-cd ../ts && npm ci
+(cd refs && just registry-sync)   # writes the registry copies that setup checks
+cd beliefs && just setup
+```
+
+To install only the library, without refs, replace the last two lines with:
+
+```sh
+cd beliefs && python3 tools/tt link-siblings atoms nodes
+cd python && uv sync --frozen --no-dev
 ```
 
 ## Usage
@@ -95,8 +106,8 @@ tools/      vendored ops tools (timing wrapper, hygiene and docs checks)
    decoding rejects.
 3. [Contracts](docs/contracts.md) — the base contract, domain contracts and profiles.
 4. [Writes](docs/writes.md) — how a write reaches a corpus, and how it fails.
-5. [Development](docs/development.md) — layout, gates, the certified host, and adding a
-   record kind or a domain contract.
+5. [Development](docs/development.md) — layout, gates, the certified host, pinning and
+   upgrading a corpus's contracts, and adding a record kind or a domain contract.
 6. [Glossary](docs/glossary.md) — the terms these documents use.
 
 For day-to-day work — stating claims, holding data, running and verifying analyses —
