@@ -430,8 +430,10 @@ def test_a_held_root_with_an_unreadable_record_file_refuses_capture_damaged_dura
         with pytest.raises(PublicationReadingRefused) as refused:
             publication_tip((root,), remote.view, REMOTE)
         assert refused.value.reason == "capture-damaged" and refused.value.corpus_id == outcome.corpus_id
-        with pytest.raises(PermissionError):
+        with pytest.raises(PublicationReadingRefused) as arrival:
             admit_publication(recipient_world(remote, (root,)), root, observers)
+        assert arrival.value.reason == "capture-damaged" and arrival.value.corpus_id == outcome.corpus_id
+        assert isinstance(arrival.value.__cause__, PermissionError)
     finally:
         path.chmod(0o644)
 

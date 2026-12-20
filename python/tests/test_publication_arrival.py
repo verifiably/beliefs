@@ -104,7 +104,7 @@ from nodes.core.frontmatter import node_to_markdown
 from nodes.core.paths import path_for_node_id
 
 from beliefs.coordination import CoordinationAddress
-from beliefs.errors import PublicationReadingRefused
+from beliefs.errors import ManifestMalformed, ManifestMissing, PublicationReadingRefused
 from beliefs.intents.publish import Destination
 from beliefs.publication import marker_uid
 from beliefs.publication_arrival import CurrentPublication, DivergentPublication, publication_tip
@@ -292,3 +292,48 @@ def test_a_root_named_twice_is_a_value_error(tmp_path):
         publication_tip((root, tmp_path / "link"), VIEW, REMOTE)
     with pytest.raises(TypeError):
         publication_tip([root], VIEW, REMOTE)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("damage", ["unreadable", "undecodable", "misplaced", "collision"])
+def test_admit_publication_refuses_capture_damaged_on_corrupt_record(arriving, damage):
+    if damage == "unreadable" and os.geteuid() == 0:
+        pytest.skip("root reads mode-0 files")
+    writer, run, calls = arriving
+    writer._stage_marker(_marker((run.id,)))
+    extra = stored.run_node("zz", title="zz", spec="s", produces=[])
+    raw_add(writer.root, extra)
+    path = writer.root / path_for_node_id(extra.id)
+    if damage == "unreadable":
+        path.chmod(0)
+    elif damage == "undecodable":
+        path.write_bytes(b"\x00\xffnot a record")
+    elif damage == "misplaced":
+        other = stored.run_node("yy", title="yy", spec="s", produces=[])
+        path.write_text(node_to_markdown(other), encoding="utf-8")
+    else:
+        extra.uid = run.uid
+        path.write_text(node_to_markdown(extra), encoding="utf-8")
+    try:
+        with pytest.raises(PublicationReadingRefused) as caught:
+            admit_publication("world", writer.root, "observers")
+        assert caught.value.reason == "capture-damaged"
+        assert caught.value.corpus_id == writer.corpus_id
+        assert caught.value.refs == ()
+        assert caught.value.__cause__ is not None
+        assert str(caught.value.__cause__) in str(caught.value)
+        assert calls == []
+    finally:
+        path.chmod(0o644)
+
+
+def test_admit_publication_keeps_manifest_missing_and_malformed(arriving):
+    writer, run, calls = arriving
+    writer._stage_marker(_marker((run.id,)))
+    manifest_path = writer.root / "corpus.yaml"
+    manifest_path.write_text("not: [valid\n", encoding="utf-8")
+    with pytest.raises(ManifestMalformed):
+        admit_publication("world", writer.root, "observers")
+    manifest_path.unlink()
+    with pytest.raises(ManifestMissing):
+        admit_publication("world", writer.root, "observers")
+    assert calls == []

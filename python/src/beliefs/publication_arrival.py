@@ -74,9 +74,9 @@ def require_publication_layout(records: tuple[Node, ...]) -> None:
 def admit_publication(world, root: Path, observers):
     """Check publication layout before admitting a replica of the same root."""
     root = Path(root).resolve()
-    records = tuple(ReadView.opened_at(root).iter_stored())
-    require_publication_layout(records)
     manifest = load_manifest(root)
+    records = _held_records(root, manifest.corpus_id)
+    require_publication_layout(records)
     (marker,) = (node for node in records if node.kind == MARKER_KIND)
     if _marker_release_malformed(marker, manifest.profile.domains.get("coordination")):
         raise PublicationArrivalRefused("marker-malformed")
