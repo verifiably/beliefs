@@ -417,8 +417,13 @@ class TestCoordinationCapture:
 
         world, mounts, roots = _setup(tmp_path)
         raw_write(roots[ALPHA], _view(R2, V, clauses=[[{"addresses": [dataset_ref("d-a")]}]]))
-        with pytest.raises(ResolutionRefused, match="uid"):
+        with pytest.raises(ResolutionRefused, match="uid") as caught:
             capture_coordination(world, mounts, KINDS)
+        message = str(caught.value)
+        assert (
+            "world uid uniqueness is enforced and its violation is corruption, not a record with two homes" in message
+        )
+        assert "rebuild" not in message
 
     def test_an_unadmitted_mount_supplies_history_but_never_world_records(self, tmp_path):
         """A known kind's only record held by a never-admitted mount: the view is in the

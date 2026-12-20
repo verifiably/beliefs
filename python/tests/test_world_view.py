@@ -1248,8 +1248,13 @@ class TestServedSurface:
         assert open_world_view(world, published).holders_of(shared.id) == (ALPHA, BETA)
         twin = reopen(roots[ALPHA]).get(shared.id).model_copy(deep=True, update={"id": "dataset:twin"})
         raw_write(roots[GAMMA], twin)
-        with pytest.raises(ResolutionRefused, match="uid uniqueness"):
+        with pytest.raises(ResolutionRefused, match="uid uniqueness") as caught:
             open_world_view(world, published)
+        message = str(caught.value)
+        assert (
+            "world uid uniqueness is enforced and its violation is corruption, not a record with two homes" in message
+        )
+        assert "rebuild to publish the new holder" in message
 
     def test_damaged_holder_rule(self, tmp_path):
         from beliefs.errors import CorpusDamaged

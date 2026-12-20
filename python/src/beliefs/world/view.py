@@ -470,7 +470,7 @@ def open_world_view(
         if not established or not set(corpora) <= set(cast(derive.AddressEntry, next(iter(entries))).holders):
             raise ResolutionRefused(
                 f"uid {uid!r} is held by both {corpora[0]} and {corpora[1]}; world uid uniqueness is enforced "
-                "and its violation is corruption, not a record with two homes"
+                "and its violation is corruption, not a record with two homes (rebuild to publish the new holder)"
             )
 
     drift: list[DriftReport] = []
