@@ -278,7 +278,11 @@ def check_verification(
         return _unchecked(str(unbound))
     stored_value = stored.verification_value(node)
     disagreements: list[str] = []
-    if (derived.series_unchecked is None or derived.verdict == "failed") and derived.verdict != stored_value.verdict:
+    if (
+        derived.series_unchecked is None
+        or derived.verdict == "failed"
+        or (derived.evaluator_verdict == "inconclusive" and stored_value.verdict == "passed")
+    ) and derived.verdict != stored_value.verdict:
         disagreements.append(f"verdict stored={stored_value.verdict!r} recomputed={derived.verdict!r}")
     if derived.assessment is not None and derived.assessment != stored_value.assessment:
         disagreements.append("assessment identity differs from the original run's derivation")

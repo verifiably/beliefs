@@ -9,7 +9,7 @@ from test_world_receipts import hold_shipped, publish, world_over
 from beliefs import audit, stored
 from beliefs.errors import SemanticHashMissing, SemanticHashStale
 from beliefs.estimand import MeasuredBinding
-from beliefs.replay import CONTENT_EQUALITY
+from beliefs.replay import CONTENT_EQUALITY, EquivalenceImplementation
 from beliefs.verify import AssessmentVerification, build_verification, publication_node
 from beliefs.world.view import open_world_view
 
@@ -287,3 +287,53 @@ def test_missing_series_bytes_preserve_independent_full_report_checks(portable, 
     )
     assert result.checked and result.contradiction is not None
     assert mismatch in result.contradiction.detail
+
+
+@pytest.mark.parametrize("published", [False, True])
+@pytest.mark.parametrize(
+    ("evaluator_verdict", "stored_verdict", "expect_contradiction"),
+    [
+        ("inconclusive", "passed", True),
+        ("passed", "passed", False),
+        ("inconclusive", "inconclusive", False),
+        ("inconclusive", "failed", False),
+    ],
+)
+def test_evaluator_inconclusive_without_series_bytes_contradicts_stored_passed(
+    portable, published, evaluator_verdict, stored_verdict, expect_contradiction
+):
+    if published and stored_verdict != "passed":
+        return
+    p = portable
+    replayed = replace(p.closure, occurrence=replace(p.closure.occurrence, event_token="eval-inconclusive-replay"))
+    evaluator = EquivalenceImplementation(CONTENT_EQUALITY.identity, lambda _a, _b: evaluator_verdict, ())
+    complete = replace(
+        p.evidence, held_rules={CONTENT_EQUALITY.identity: CONTENT_EQUALITY}, series_evidence=p.case.evidence()
+    )
+    passed = verification(p.closure, replayed, complete, p.profile, p.case.records)
+    node = (
+        publication_node(passed, assessment_ref=p.assessment.id)
+        if published
+        else stored.verification_node(
+            f"eval-{evaluator_verdict}-stored-{stored_verdict}",
+            title="Claimed verdict",
+            assessment=passed.assessment,
+            assessment_ref=p.assessment.id,
+            scope=passed.scope,
+            verdict=stored_verdict,
+            derivation=(stored.typed_ref("run", p.closure.address()), stored.typed_ref("run", replayed.address())),
+        )
+    )
+    p.writer.add(run_publication(replayed))
+    result = audit.check_verification(
+        p.writer.read_view,
+        node,
+        evidence=replace(p.evidence, held_rules={evaluator.identity: evaluator}, series_evidence=None),
+        profile=p.profile,
+    )
+    if expect_contradiction:
+        assert result.checked and result.contradiction is not None
+        assert result.contradiction.code == "verification-derivation-contradicted"
+        assert "verdict stored='passed' recomputed='inconclusive'" in result.contradiction.detail
+    else:
+        assert not result.checked and result.contradiction is None
