@@ -45,7 +45,7 @@ Member of the verifiably family (https://github.com/verifiably/docs/blob/main/ov
 - Verify status and checklist claims against code, tests, history, branches, and worktrees.
 - Public documents never link into beliefs's records directory.
 
-Two architecture rules are tested; carry both into every plan that touches the kernel.
+Three architecture rules are tested; carry all three into every plan that touches the kernel.
 
 - **`root.py` is the one `atoms` importer** (`test_capability_boundary.py`,
   `TestTheCompositionRootIsTheOneAtomsImporter`). A classification over engine
@@ -56,6 +56,16 @@ Two architecture rules are tested; carry both into every plan that touches the k
   `WRITE_ENTRY_POINTS` in `test_permit_boundary.py` and gains a `Case` in
   `test_permit_entry_points.py`'s `CASES`; the inventory is closed in both
   directions.
+- **Effects follow a pin recheck** (`test_pin_recheck_inventory.py`). The test reads the
+  source of `corpus.py`, `relocation.py`, `root.py`,
+  `python/src/beliefs/holdings/boundary.py` and
+  `python/src/beliefs/world/_base_repin.py`, and requires every call named like an
+  effect (`add`, `execute`, `_settle` and the rest of its `EFFECTS` and `HELPERS`) to
+  come after `_require_pins_agree()` or `require_pins_agree()` under the owner lock. It
+  matches names, so inserting into a set there (`retired.setdefault(k, set()).add(v)`)
+  fails: build the set by union, or insert through a variable named in the test's
+  `READ_ONLY`. After editing any of the five, include
+  `just test-one tests/test_pin_recheck_inventory.py` in the focused checks.
 
 - Source admission uses `contracts/source-ownership/INVENTORY.json` and the checker's
   `SOURCE_INVENTORY_SHA256`. Review every coordinated update against its base for
