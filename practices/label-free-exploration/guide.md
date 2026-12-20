@@ -50,7 +50,10 @@ type describe how a value was made: open them when a check needs them, and say s
 ## 2. First pass: measurements, then latent structure
 
 1. **Confirm that the data are open to you.** A look without labels is still a look,
-   and it exposes the units it reads. Leave reserved units alone.
+   and it exposes the units it reads. Leave reserved units alone. If this is your only
+   dataset, decide now: split it by the true unit (patient, donor, site) before reading
+   values, or record that a later test will need new data
+   ([Explore](https://github.com/verifiably/science/blob/main/docs/research-stages.md#explore)).
 2. **Separate labels from values.** Put the measurements in one file and the labels in
    another. Replace row and column names with arbitrary tokens, shuffle the order, and
    keep the key where the analysis does not read it. When masking is impractical, at
@@ -65,6 +68,7 @@ type describe how a value was made: open them when a check needs them, and say s
    structure survives.
 7. **Describe what stands out in the data's own terms:** "a tight group of six
    features", "a direction that splits the units in two", with its size and strength.
+   Write down groups as well as the single pairs or features behind them.
 
 ## 3. Freeze, then open the labels
 
@@ -115,7 +119,7 @@ open. The pass before the labels and the pass after them make two entries. In fi
 keep this account with the task. In a world, each batch is an exposure event
 ([fields](../../docs/records.md#exposure-events)).
 
-Then return to the data when the comparison gives a reason to: drop the duplicated
+Then return to the data when the comparison gives a reason to: drop duplicated
 features and decompose again, try the scale that might have hidden a known class,
 follow an unmatched group. That round starts from what the labels taught you, so say
 so. New labels cannot be unseen, and masking the same data again does not restore the
@@ -161,27 +165,41 @@ stayed closed until the findings were frozen.
 | Spearman correlation; principal components; average-linkage clusters | which relations and directions count as structure |
 | Earlier looks | the program had studied this disease and this cohort before, so masking hid names but did not make the look a first one |
 
-**First pass.** The strongest of the 499,500 pairwise correlations formed a few tight
-groups, the largest a clique of six probe sets. On the masked data alone, this could be
-one program of co-regulated genes or one thing measured six times. The masked findings
-could not say which, and the finding list was frozen with the question open.
+**First pass.** The frozen list held single findings: the 20 most variable probe sets,
+the 20 most correlated of the 499,500 pairs, and the 20 largest loadings on each of ten
+principal components. Ten of the 20 pairs joined the same six tokens, and those six also
+led the second component. The masked report listed these entries without joining them
+into a group; that happened only after the names were revealed. The masked values could
+have shown the group, but not whether it was one program of co-regulated genes or one
+thing measured six times.
 
 **Second pass.** With the names revealed and the platform annotation opened, the six
 were all probe sets for `HBA2///HBA1`, of the `_x_at` type whose probes cross-hybridize
-to similar sequences. All 20 of the most correlated pairs were one gene measured twice
-or the overlapping immunoglobulin heavy-chain locus.
+to similar sequences. All 20 pairs were one gene measured twice or the overlapping
+immunoglobulin heavy-chain locus.
 
-**What the comparison changed.** The strongest structure in the first pass was a
-property of the platform, not a discovery about myeloma. The label-free pass was right
-that the group was real and wrong if read as a module; only the annotation could
-separate the two. The annotation also has limits: it says what a probe set was designed
-to measure, under the gene models of its release.
+**What the comparison changed.** It separated two things the masked values ran together:
 
-**Going round again.** The reason to return is specific: several probe sets for one gene
-can dominate a correlation list or a principal component. A next round would keep one
-probe set per gene, or at most one pair per clique, and look again. It would no longer
-be label-free, because the annotation now chooses the features, and its account would
-say so.
+- *Why the six agree with each other.* They measure one pair of near-identical genes.
+  Read as a module of six genes, the group would have been a mistake, and only the
+  annotation could show it.
+- *Why they vary across the arrays.* Repeated measurement does not explain that. Two
+  probe sets for a different hemoglobin gene, `HBB`, were among the same component's
+  20 largest loadings, so red-cell material in the samples is a likely reason. The
+  repeated probe sets inflate that component; they do not create it. This is a
+  question for quality control, not a finding about myeloma.
+
+**Going round again.** The analysis was repeated on the same arrays, masked again.
+It now recorded groups of probe sets correlated at |ρ| ≥ 0.95 and kept at most two pairs
+from each group. The 20 pairs covered 17 loci instead of 8, and all 20 were again one
+gene measured twice or the heavy-chain locus. The six probe sets were still among the
+second component's 20 largest loadings, because a cap on pairs does not change the
+decomposition.
+
+That round used no labels, but the labels had prompted it, so its account has to say
+that it followed the reveal. Keeping one probe set per gene would go further and change the
+components. It would also no longer be label-free, because the annotation would choose
+the features.
 
 **How it would be declared.** This analysis was kept in files, with its account beside
 them; it minted no spec. Carried into one:
@@ -195,7 +213,7 @@ them; it minted no spec. Carried into one:
 | principal-component scores, used as values | `derivation` | computed from the matrix |
 
 The spec's assumptions would name the annotation release, say that the clusters came
-from these arrays, and point to the two accounts of looking. Testing the lead would take
+from these arrays, and point to the accounts of each look. Testing the lead would take
 other patients.
 
 ## Stop and resolve before going on
