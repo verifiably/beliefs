@@ -571,6 +571,7 @@ class _Derived:
     report: ComparisonReport
     scope: str
     verdict: str
+    evaluator_verdict: str
     assessment: str | None
     series_unchecked: str | None
 
@@ -597,6 +598,7 @@ def _derive(
         # audit path `audit_corpus` names the record itself — `ref=node.id` and a
         # `{node.id}:` message on the `derivation-malformed` finding.
         raise MalformedRecord(f"equivalence evaluator returned {verdict!r}, outside {VERDICTS}")
+    evaluator_verdict = verdict
     from beliefs.errors import DependencyNotHeld, UnfreezableSpec
     from beliefs.estimand import check_series
     from beliefs.series.transport import check_event_parameters
@@ -657,7 +659,9 @@ def _derive(
             {"spec": spec.identity, "run": original.address(), "proposition": spec.target},
         )
     scope = derive_scope(original, replayed, certification=certification)
-    return _Derived(rule, implementation_identity, report, scope, verdict, assessment, series_unchecked)
+    return _Derived(
+        rule, implementation_identity, report, scope, verdict, evaluator_verdict, assessment, series_unchecked
+    )
 
 
 def build_verification(

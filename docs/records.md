@@ -701,7 +701,13 @@ existing file/resource-map folds.
 | New series verification | Check both frozen targets, input commitments and local bytes before report/verdict minting; missing evidence cannot produce passed, while an otherwise passing comparison becomes inconclusive; contradiction fails |
 
 Missing series bytes do not erase an independently established outcome, output,
-assessment-identity, rule or scope contradiction. An unavailable geometry check
+assessment-identity, rule or scope contradiction: when the equivalence evaluator
+itself returns `failed`, it contradicts any other stored verdict; when it returns
+`inconclusive`, it still contradicts a stored `passed` (whereas a stored
+`inconclusive` or `failed` remains unchecked because the missing series bytes
+could have agreed or contradicted); and when the evaluator returns `passed` and
+the check is `inconclusive` only because series bytes are unavailable, a stored
+`passed` remains unchecked rather than contradicted. An unavailable geometry check
 is not itself contradictory, and its new diagnostics do not invalidate an
 otherwise agreeing stored report. Native-table verification uses strict captured
 record reads for standing, including ancestors, producing runs and the route-
