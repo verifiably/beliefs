@@ -769,7 +769,8 @@ observation of that digest, which a store-tree location supplies.
 
 The `empirical-observation` facet has three fields:
 
-- `locator` (required) uses the `accession`, `url` or `instrument` scheme;
+- `locator` (required) uses the `accession`, `url` or `instrument` scheme. There is no
+  `doi` scheme: write a deposit's DOI as `url:https://doi.org/<doi>`;
 - `attested_by` (required) must equal the writer's actor, except on import, where
   an arriving record keeps its attestation;
 - `retrieval` (optional) is an `act-report:` reference.
