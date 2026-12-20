@@ -12,13 +12,6 @@ pair; there is no separate `edges:` table.
 The shipped base contract is read through `importlib.resources`, i.e. from the
 **package** copy, because that is the copy a package-patching test would mutate; the
 repo-root copy is the same bytes and the parity fixture holds them equal.
-
-The reproduction test is the exception by design: the mm30 reproduction's re-run is the driver's,
-executed once against the corpus on the certified volume beside the main
-checkout, and this row reads what it recorded (`state.json`).
-It asserts nothing the record does
-not carry, and skips — naming the recorded refusal — if the driver's `compose`
-step refused.
 """
 
 from __future__ import annotations
