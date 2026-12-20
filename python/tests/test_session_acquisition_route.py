@@ -398,6 +398,78 @@ def test_the_close_takes_the_session_lock_before_the_root_lock_and_a_concurrent_
     )  # the add, the look, the close
 
 
+@pytest.mark.parametrize("advance", [False, True], ids=["closed", "advanced"])
+def test_closing_an_acquisition_refuses_a_non_current_invocation_before_step_four(
+    certified_work, tmp_path, monkeypatch, advance
+):
+    """Closing (or advancing) the invocation before step 4 makes `_closing_hold`
+    refuse with `SessionProtocolError` before `writer._operation`,
+    `writer._reconstruct()`, or `writer._refuse_acquired_dataset()` run — even
+    though `LedgeredPort.execute_fulfilling` would also refuse at the end of
+    step 4."""
+    from beliefs import corpus as corpus_module
+    from beliefs.holdings import acquire as acquire_module
+
+    session = _durable_session(certified_work)
+    session.claim_invocation("A", "acquire", DIGEST)
+    scoped = session.scoped(ACQUIRES, "A")
+    transport, _ = scripted_seam({"/a": Scripted(200, {"Content-Length": "1"}, (b"x",))})
+
+    after_look = False
+    step4_calls: list[str] = []
+    real_look = acquire_module.look
+    real_enter = corpus_module._SettlingHold.__enter__
+    real_reconstruct = corpus_module.CorpusWriter._reconstruct
+    real_refuse = corpus_module.CorpusWriter._refuse_acquired_dataset
+
+    def close_after_look(*args, **kwargs):
+        nonlocal after_look
+        result = real_look(*args, **kwargs)
+        # Step 2 opened the intent and step 3 published the look while A was current;
+        # now make A non-current right before step 4 enters `_closing_hold`.
+        session.close_invocation("A", {"done": []})
+        if advance:
+            session.claim_invocation("B", "acquire", DIGEST)
+        after_look = True
+        return result
+
+    def spy_enter(self):
+        if after_look:
+            step4_calls.append("_operation")
+        return real_enter(self)
+
+    def spy_reconstruct(self):
+        if after_look:
+            step4_calls.append("_reconstruct")
+        return real_reconstruct(self)
+
+    def spy_refuse(self, dataset, report_node):
+        if after_look:
+            step4_calls.append("_refuse_acquired_dataset")
+        return real_refuse(self, dataset, report_node)
+
+    monkeypatch.setattr(acquire_module, "look", close_after_look)
+    monkeypatch.setattr(corpus_module._SettlingHold, "__enter__", spy_enter)
+    monkeypatch.setattr(corpus_module.CorpusWriter, "_reconstruct", spy_reconstruct)
+    monkeypatch.setattr(corpus_module.CorpusWriter, "_refuse_acquired_dataset", spy_refuse)
+
+    try:
+        with pytest.raises(SessionProtocolError):
+            scoped.acquire(
+                _acquisition_request(),
+                instrument="inst",
+                scratch=tmp_path / "scratch",
+                seam=transport,
+            )
+        assert after_look
+        assert step4_calls == []
+        if advance:
+            session.close_invocation("B", {"done": []})
+    finally:
+        session.close()
+    assert len(open_ledger_reader(session.operations_root, session.session_id).acts()) == 1  # only step 3's look
+
+
 def test_acquire_on_a_store_less_session_refuses_before_any_intent(tmp_path):
     session, ports = make_session(tmp_path)
     session.claim_invocation("A", "acquire", DIGEST)
