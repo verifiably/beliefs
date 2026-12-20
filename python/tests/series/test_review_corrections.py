@@ -289,21 +289,20 @@ def test_missing_series_bytes_preserve_independent_full_report_checks(portable, 
     assert mismatch in result.contradiction.detail
 
 
-@pytest.mark.parametrize("published", [False, True])
 @pytest.mark.parametrize(
-    ("evaluator_verdict", "stored_verdict", "expect_contradiction"),
+    ("published", "evaluator_verdict", "stored_verdict", "expect_contradiction"),
     [
-        ("inconclusive", "passed", True),
-        ("passed", "passed", False),
-        ("inconclusive", "inconclusive", False),
-        ("inconclusive", "failed", False),
+        (False, "inconclusive", "passed", True),
+        (False, "passed", "passed", False),
+        (False, "inconclusive", "inconclusive", False),
+        (False, "inconclusive", "failed", False),
+        (True, "inconclusive", "passed", True),
+        (True, "passed", "passed", False),
     ],
 )
 def test_evaluator_inconclusive_without_series_bytes_contradicts_stored_passed(
     portable, published, evaluator_verdict, stored_verdict, expect_contradiction
 ):
-    if published and stored_verdict != "passed":
-        return
     p = portable
     replayed = replace(p.closure, occurrence=replace(p.closure.occurrence, event_token="eval-inconclusive-replay"))
     evaluator = EquivalenceImplementation(CONTENT_EQUALITY.identity, lambda _a, _b: evaluator_verdict, ())
