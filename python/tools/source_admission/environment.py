@@ -17,6 +17,7 @@ __all__ = ["check_registry", "git", "normalize_checker", "tracked_bytes", "verif
 CHECKER = "python/tools/check_shipped_contracts.py"
 INVENTORY = "contracts/source-ownership/INVENTORY.json"
 PINS = {"SOURCE_INVENTORY_SHA256", "RECEIPT_SHA256"}
+SIBLINGS = frozenset({"atoms", "nodes", "refs"})
 
 
 def git(root: Path, *args: str) -> bytes:
@@ -123,16 +124,38 @@ def tracked_bytes(root: Path, *, index: bool = False) -> dict[str, bytes]:
     return result
 
 
+def _check_siblings(root: Path) -> None:
+    siblings = root / ".siblings"
+    if not siblings.is_symlink() and not siblings.exists():
+        return
+    if siblings.is_symlink() or not siblings.is_dir():
+        raise ValueError("untracked sibling override: .siblings")
+    resolved_root = root.resolve()
+    for entry in sorted(siblings.iterdir()):
+        relative = f".siblings/{entry.name}"
+        if entry.name not in SIBLINGS or not entry.is_symlink():
+            raise ValueError(f"untracked sibling override: {relative}")
+        try:
+            target = entry.resolve(strict=True)
+        except OSError as exc:
+            raise ValueError(f"unresolvable sibling link: {relative}") from exc
+        if not target.is_dir() or target == resolved_root or target != import_root(entry.name):
+            raise ValueError(f"sibling link does not match imported {entry.name} root: {relative}")
+
+
 def clean(root: Path) -> str:
     if Path(git(root, "rev-parse", "--show-toplevel").decode().strip()).resolve() != root.resolve():
         raise ValueError("expected checkout root")
     if git(root, "status", "--porcelain", "--untracked-files=no").strip():
         raise ValueError("dirty tracked mechanism/dependency files")
+    _check_siblings(root)
     # Include ignored import overrides: ordinary --others --exclude-standard misses them.
     for relative in git(root, "ls-files", "--others", "-z").decode().split("\0")[:-1]:
         parts = Path(relative).parts
         if any(p in {".venv", "node_modules", "__pycache__", ".git"} for p in parts):
             continue
+        if parts and parts[0] == ".siblings":
+            continue  # exact sibling-link set verified above
         if relative.startswith("python/src/refs/data/"):
             continue  # exact equality checked separately
         if Path(relative).suffix in {".py", ".pyc", ".so", ".pth", ".pyd", ".toml"} or os.access(

@@ -190,3 +190,163 @@ def test_actual_namespace_dependencies_have_one_resolved_root():
 def test_malformed_checker_is_a_validation_refusal():
     with pytest.raises(ValueError, match="syntax"):
         environment().normalize_checker(b"this is not valid Python !!!")
+
+
+@pytest.mark.parametrize(
+    ("case", "expected_match"),
+    [
+        ("valid", None),
+        ("valid-relative", None),
+        ("wrong-target", r"does not match imported atoms root: \.siblings/atoms"),
+        ("broken-symlink", r"unresolvable sibling link: \.siblings/atoms"),
+        ("symlink-to-file", r"does not match imported atoms root: \.siblings/atoms"),
+        ("extra-symlink", r"untracked sibling override: \.siblings/extra"),
+        ("extra-file", r"untracked sibling override: \.siblings/extra"),
+        ("extra-empty-dir", r"untracked sibling override: \.siblings/extra"),
+        ("regular-file", r"untracked sibling override: \.siblings/atoms"),
+        ("executable-file", r"untracked sibling override: \.siblings/atoms"),
+        ("real-empty-dir", r"untracked sibling override: \.siblings/atoms"),
+        ("real-dir-with-file", r"untracked sibling override: \.siblings/atoms"),
+        ("siblings-is-symlink", r"untracked sibling override: \.siblings$"),
+        ("siblings-is-file", r"untracked sibling override: \.siblings$"),
+        ("self-symlink", r"does not match imported atoms root: \.siblings/atoms"),
+    ],
+)
+def test_clean_validates_siblings_symlink_layout(tmp_path, monkeypatch, case, expected_match):
+    module = environment()
+    checkout, candidate = fixture_layout(tmp_path)
+    (checkout.root / ".gitignore").write_text(".siblings/\n")
+    assert checkout.run("git", "add", ".gitignore").returncode == 0
+    assert checkout.run("git", "commit", "-qm", "ignore siblings").returncode == 0
+    assert checkout.run("git", "reset", "--hard", "master", cwd=candidate).returncode == 0
+
+    sibling_roots = {}
+    for name in ("atoms", "nodes", "refs"):
+        target = tmp_path / name
+        target.mkdir()
+        sibling_roots[name] = target.resolve()
+    monkeypatch.setattr(module, "import_root", lambda name: sibling_roots[name])
+
+    siblings = checkout.root / ".siblings"
+    if case == "siblings-is-symlink":
+        backing = tmp_path / "external-siblings"
+        backing.mkdir()
+        for name, target in sibling_roots.items():
+            (backing / name).symlink_to(target, target_is_directory=True)
+        siblings.symlink_to(backing, target_is_directory=True)
+    elif case == "siblings-is-file":
+        siblings.write_text("not a directory")
+    else:
+        siblings.mkdir()
+        if case == "valid-relative":
+            for name, target in sibling_roots.items():
+                rel = Path("..", "..", target.name)
+                (siblings / name).symlink_to(rel, target_is_directory=True)
+        else:
+            for name, target in sibling_roots.items():
+                (siblings / name).symlink_to(target, target_is_directory=True)
+
+    if case == "wrong-target":
+        (siblings / "atoms").unlink()
+        other = tmp_path / "other-atoms"
+        other.mkdir()
+        (siblings / "atoms").symlink_to(other, target_is_directory=True)
+    elif case == "broken-symlink":
+        (siblings / "atoms").unlink()
+        (siblings / "atoms").symlink_to(tmp_path / "missing-atoms", target_is_directory=True)
+    elif case == "symlink-to-file":
+        (siblings / "atoms").unlink()
+        file_target = tmp_path / "atoms-file"
+        file_target.write_text("file")
+        (siblings / "atoms").symlink_to(file_target)
+    elif case == "extra-symlink":
+        (siblings / "extra").symlink_to(sibling_roots["atoms"], target_is_directory=True)
+    elif case == "extra-file":
+        (siblings / "extra").write_text("extra")
+    elif case == "extra-empty-dir":
+        (siblings / "extra").mkdir()
+    elif case == "regular-file":
+        (siblings / "atoms").unlink()
+        (siblings / "atoms").write_text("not a symlink")
+        (siblings / "atoms").chmod(0o644)
+    elif case == "executable-file":
+        (siblings / "atoms").unlink()
+        (siblings / "atoms").write_text("#!/bin/sh\n")
+        (siblings / "atoms").chmod(0o755)
+    elif case == "real-empty-dir":
+        (siblings / "atoms").unlink()
+        (siblings / "atoms").mkdir()
+    elif case == "real-dir-with-file":
+        (siblings / "atoms").unlink()
+        (siblings / "atoms").mkdir()
+        (siblings / "atoms" / "override.py").write_text("bad = True")
+    elif case == "self-symlink":
+        (siblings / "atoms").unlink()
+        monkeypatch.setattr(
+            module, "import_root", lambda name: checkout.root.resolve() if name == "atoms" else sibling_roots[name]
+        )
+        (siblings / "atoms").symlink_to(checkout.root, target_is_directory=True)
+
+    if expected_match is None:
+        head = module.clean(checkout.root)
+        assert head == checkout.run("git", "rev-parse", "HEAD").stdout.strip()
+        assert module.verify_staged(checkout.root, candidate)["head"] == head
+    else:
+        with pytest.raises(ValueError, match=expected_match):
+            module.clean(checkout.root)
+        with pytest.raises(ValueError, match=expected_match):
+            module.verify_staged(checkout.root, candidate)
+
+
+def test_verify_accepts_siblings_links_in_beliefs_and_refs(tmp_path, monkeypatch):
+    import shutil
+
+    from admission_fixtures import digest
+    from route_fixtures import init_repo
+
+    module = environment()
+    checkout, candidate = fixture_layout(tmp_path)
+    (checkout.root / ".gitignore").write_text(".siblings/\n")
+    inv = b'{"version":1,"sources":{},"lineages":{}}\n'
+    path = checkout.root / module.INVENTORY
+    path.parent.mkdir(parents=True)
+    path.write_bytes(inv)
+    checker = checkout.root / CHECKER
+    checker.write_text(checker.read_text().replace("a" * 64, digest(inv)))
+    assert checkout.run("git", "add", ".").returncode == 0
+    assert checkout.run("git", "commit", "-qm", "baseline").returncode == 0
+    assert checkout.run("git", "reset", "--hard", "master", cwd=candidate).returncode == 0
+
+    roots = {"beliefs": checkout.root.resolve()}
+    for name in ("refs", "atoms", "nodes"):
+        root = tmp_path / name
+        root.mkdir()
+        init_repo(root, checkout.env)
+        (root / "code.py").write_text("fixture = True")
+        if name == "refs":
+            (root / "registry").mkdir()
+            (root / "registry/grammars.toml").write_text("fixture")
+            (root / ".gitignore").write_text("python/src/refs/data/\n.siblings/\n")
+        assert checkout.run("git", "add", ".", cwd=root).returncode == 0
+        assert checkout.run("git", "commit", "-qm", "dependency", cwd=root).returncode == 0
+        roots[name] = root.resolve()
+    (roots["refs"] / "python/src/refs").mkdir(parents=True)
+    shutil.copytree(roots["refs"] / "registry", roots["refs"] / "python/src/refs/data")
+
+    (checkout.root / ".siblings").mkdir()
+    for name in ("atoms", "nodes", "refs"):
+        (checkout.root / ".siblings" / name).symlink_to(roots[name], target_is_directory=True)
+    (roots["refs"] / ".siblings").mkdir()
+    (roots["refs"] / ".siblings" / "nodes").symlink_to(roots["nodes"], target_is_directory=True)
+
+    monkeypatch.setattr(module, "import_root", lambda name: roots[name])
+    monkeypatch.setattr(module.importlib.metadata, "version", lambda name: "fixture-version")
+    refs_sha = checkout.run("git", "rev-parse", "HEAD", cwd=roots["refs"]).stdout.strip()
+    result = module.verify(checkout.root, candidate, roots["refs"], refs_sha)
+    assert result["baseline"]["sha256"] == digest(inv)
+
+    # Candidate worktree still refuses any .siblings entry.
+    (candidate / ".siblings").mkdir()
+    (candidate / ".siblings" / "atoms").symlink_to(roots["atoms"], target_is_directory=True)
+    with pytest.raises(ValueError, match="candidate path"):
+        module.verify_candidate(checkout.root, candidate)
