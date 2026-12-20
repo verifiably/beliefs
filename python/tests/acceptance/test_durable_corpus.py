@@ -244,6 +244,15 @@ class TestTheUncertifiedTupleFailsClosed:
             for forbidden in ("DurabilityAllowlist", "AllowlistEntry", "ext4"):
                 assert forbidden not in source
             tree = ast.parse(source)
+            pep695_types = tuple(
+                cls
+                for cls in (
+                    getattr(ast, "TypeVar", None),
+                    getattr(ast, "ParamSpec", None),
+                    getattr(ast, "TypeVarTuple", None),
+                )
+                if isinstance(cls, type)
+            )
             # `root.py` may forward `atoms.fs.volume.CERTIFIED_ALLOWLIST` (e.g.
             # to `classify_carrier_under_lock`), but must never define, bind,
             # reassign, or import `CERTIFIED_ALLOWLIST` from anywhere else.
@@ -259,25 +268,57 @@ class TestTheUncertifiedTupleFailsClosed:
                             )
                 elif isinstance(node, ast.Import):
                     for alias in node.names:
-                        assert alias.name != "CERTIFIED_ALLOWLIST" and alias.asname != "CERTIFIED_ALLOWLIST"
+                        assert (
+                            alias.name != "CERTIFIED_ALLOWLIST"
+                            and alias.asname != "CERTIFIED_ALLOWLIST"
+                            and alias.name.split(".", 1)[0] != "CERTIFIED_ALLOWLIST"
+                        )
                 elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
                     assert node.name != "CERTIFIED_ALLOWLIST"
                 elif isinstance(node, ast.arg):
                     assert node.arg != "CERTIFIED_ALLOWLIST"
+                elif isinstance(node, (ast.ExceptHandler, ast.MatchAs, ast.MatchStar)):
+                    assert node.name != "CERTIFIED_ALLOWLIST"
+                elif isinstance(node, ast.MatchMapping):
+                    assert node.rest != "CERTIFIED_ALLOWLIST"
+                elif pep695_types and isinstance(node, pep695_types):
+                    assert getattr(node, "name", None) != "CERTIFIED_ALLOWLIST"
                 elif isinstance(node, ast.Name) and node.id == "CERTIFIED_ALLOWLIST":
                     assert isinstance(node.ctx, ast.Load)
 
         source = Path(composition_root.__file__).read_text(encoding="utf-8")
         check_no_local_tuple_data(source)
         assert "CERTIFIED_ALLOWLIST" not in composition_root.__all__
-        for bad in (
+        bad_snippets = [
             "CERTIFIED_ALLOWLIST = ()\n",
             "from other.module import CERTIFIED_ALLOWLIST\n",
             "from atoms.fs.volume import CERTIFIED_ALLOWLIST as ALIAS\n",
+            "import CERTIFIED_ALLOWLIST\n",
+            "import CERTIFIED_ALLOWLIST.sub\n",
+            "import CERTIFIED_ALLOWLIST.sub as ALIAS\n",
+            "import other as CERTIFIED_ALLOWLIST\n",
             "def CERTIFIED_ALLOWLIST(): pass\n",
+            "def f(CERTIFIED_ALLOWLIST): pass\n",
+            "try:\n    pass\nexcept Exception as CERTIFIED_ALLOWLIST:\n    pass\n",
+            "match x:\n    case CERTIFIED_ALLOWLIST:\n        pass\n",
+            "match x:\n    case int() as CERTIFIED_ALLOWLIST:\n        pass\n",
+            "match x:\n    case [*CERTIFIED_ALLOWLIST]:\n        pass\n",
+            "match x:\n    case {**CERTIFIED_ALLOWLIST}:\n        pass\n",
             "x = DurabilityAllowlist()\n",
             "fs = 'ext4'\n",
-        ):
+        ]
+        import sys
+
+        if sys.version_info >= (3, 12):
+            bad_snippets.extend(
+                [
+                    "def f[CERTIFIED_ALLOWLIST](): pass\n",
+                    "def f[**CERTIFIED_ALLOWLIST](): pass\n",
+                    "def f[*CERTIFIED_ALLOWLIST](): pass\n",
+                    "class C[CERTIFIED_ALLOWLIST]: pass\n",
+                ]
+            )
+        for bad in bad_snippets:
             with pytest.raises(AssertionError):
                 check_no_local_tuple_data(bad)
 
