@@ -274,6 +274,69 @@ def test_derived_dataset_standing_fails_on_unobserving_ancestor_or_divergent_pro
     assert f"{d2.id}: lineage-basis-malformed:" in outcome.reason
 
 
+def test_multihop_chain_fails_on_intermediate_divergent_producer_or_unresolved_producing_run(tmp_path):
+    """Multi-hop D_2 -> D_1 -> D_0: a divergent second producer or an unresolved
+    producing run on the intermediate dataset D_1 propagates cleanly to D_2."""
+    d0, d1, d2, p1, p2 = _chain()
+    other = lineage.production("other", lineage.ref("elsewhere"), d1.id)
+    divergent = _outcome(tmp_path / "mid-divergent", d2.id, d0, d1, d2, p1, p2, other)
+    assert divergent is not None and divergent.unresolved == ()
+    assert f"{d2.id}: lineage-divergent" in divergent.reason
+
+    incomplete = _outcome(tmp_path / "mid-missing-run", d2.id, d0, d1, d2, p2)
+    assert incomplete is not None and incomplete.unresolved == ("run:p1",)
+    assert f"{d2.id}: lineage-incomplete" in incomplete.reason
+
+
+def test_writer_add_refuses_retraction_unreadable_on_route_identitied_basis(tmp_path):
+    """`retraction-unreadable` exercised through `CorpusWriter.add` (`w.add`)
+    rather than only `eligibility_outcome` over a seeded `ReadView`."""
+    from authority import FULL
+    from nodes.core.write_plan import DefaultExecutor
+    from test_local_standing import raw_retraction
+    from test_read_side import TESTING_PROFILE, admissible_corpus
+
+    from beliefs.corpus import CorpusWriter
+    from beliefs.errors import EligibilityUnmet
+
+    d0 = lineage.acquired("d0")
+    identitied = _identitied(d0, ("route:1", "run:p1"))
+    p1 = lineage.production("p1", d0.id, identitied.id)
+
+    def second_assessment(view):
+        value = stored.assessment_value(view.get("assessment:a1"), profile=TESTING_PROFILE)
+        return stored.assessment_node(
+            "a2",
+            title="a2",
+            spec=value.spec,
+            run=f"run:{value.run}",
+            proposition=value.proposition,
+            outcome=value.outcome,
+            interpretation_rule=value.interpretation_rule,
+            target=value.target,
+        )
+
+    clean_root = tmp_path / "clean"
+    clean_view = admissible_corpus(clean_root, observes=(identitied.id,), extra=(d0, identitied, p1))
+    clean_writer = CorpusWriter(clean_root, DefaultExecutor, authority=FULL, profile=TESTING_PROFILE)
+    assert clean_writer.add(second_assessment(clean_view)).id == "assessment:a2"
+
+    stale = lineage.node_retraction(lineage.assessment_over("other", "run:other"), "s1")
+    stale.facets[stored.RETRACTION_FACET]["rationale"] = "changed after stamping"
+    stale_root = tmp_path / "stale"
+    stale_view = admissible_corpus(stale_root, observes=(identitied.id,), extra=(d0, identitied, p1, stale))
+    stale_writer = CorpusWriter(stale_root, DefaultExecutor, authority=FULL, profile=TESTING_PROFILE)
+    with pytest.raises(EligibilityUnmet, match="retraction-unreadable"):
+        stale_writer.add(second_assessment(stale_view))
+
+    cycle = (raw_retraction("retraction:r1", "retraction:r2"), raw_retraction("retraction:r2", "retraction:r1"))
+    cycle_root = tmp_path / "cycle"
+    cycle_view = admissible_corpus(cycle_root, observes=(identitied.id,), extra=(d0, identitied, p1, *cycle))
+    cycle_writer = CorpusWriter(cycle_root, DefaultExecutor, authority=FULL, profile=TESTING_PROFILE)
+    with pytest.raises(EligibilityUnmet, match="retraction-unreadable"):
+        cycle_writer.add(second_assessment(cycle_view))
+
+
 def test_a_cycle_refuses_as_incomplete_with_nothing_unresolved(tmp_path):
     a_ref, b_ref = lineage.ref("a"), lineage.ref("b")
     a = lineage.derived("a", lineage.route("run:pa", b_ref))
