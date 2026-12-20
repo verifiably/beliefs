@@ -7,7 +7,8 @@ worlds and change, and writes as a user meets them. It ends with one walk from h
 data to a belief and a map of where each contract is specified. The contracts
 themselves are in [records.md](records.md), [contracts.md](contracts.md) and
 [writes.md](writes.md); [development.md](development.md) is for people changing
-beliefs, and [glossary.md](glossary.md) defines the terms.
+beliefs or upgrading a corpus's contracts, and [glossary.md](glossary.md) defines
+the terms.
 
 ## Where beliefs sits
 
@@ -146,11 +147,9 @@ A non-freezing diagnostic can explain an all-excluded result. Linked templates a
 require each claim class to retain an event. Raw extraction and catalogue completeness
 remain consumer assertions.
 
-An event workflow receives the author-supplied `event_retained_keys` string through
-ordinary config. The author helper in `beliefs.series.transport` encodes the ordered
-retained keys; freeze and execution check that exact string against the report.
-Require `event-keys.v1.`, remove the prefix, restore base64 padding, URL-safe-base64
-decode and JSON-decode UTF-8 to obtain the key array. The value is limited to 64 KiB.
+An event workflow receives the retained keys in the author-supplied config string
+`event_retained_keys`, which freeze and execution check against the report.
+[Series bindings](records.md#series-bindings) specifies how to build and decode it.
 The estimator must apply the declared windows to those events. A repeatable program
 that ignores the keys can still pass structural/replay checks: procedure review and
 numerical verification establish compliance with the exclusions.
@@ -303,46 +302,14 @@ successful demonstration certifies independence or biological interpretation.
 | The TypeScript mirror and parity fixtures | [records.md](records.md#encoding-and-parity) |
 | Contract documents and profiles | [contracts.md](contracts.md#documents), [contracts.md](contracts.md#profiles) |
 | Domain contracts and succession | [contracts.md](contracts.md#domain-contracts), [contracts.md](contracts.md#succession-and-retirement) |
+| Selecting pinned contracts and upgrading a corpus | [development.md](development.md#pinning-and-upgrading-a-corpuss-contracts) |
 | Permits, ordinary writes and sessions | [writes.md](writes.md#authority-and-permits), [writes.md](writes.md#an-ordinary-write), [writes.md](writes.md#writer-sessions) |
 | Operations, publication and failures | [writes.md](writes.md#operations), [writes.md](writes.md#publication), [writes.md](writes.md#failure) |
-
 
 Domain source ownership is checked at repository admission over a pinned inventory,
 including histories and reproduction contracts. Each admitted definitions source
 has one owning lineage; aliases cannot supply a second owner. Contract/register
 pairs provide authored definitions and justified-use limits. Local compilation
 and a corpus manifest do not certify that admission verdict. Unshipped candidates
-and semantic equivalence require review; external defining sources remain
-unsupported. See [source ownership admission](contracts.md#source-ownership-admission).
-
-
-## Exact domain pins
-
-`compile_mount_profile(root, available=...)` compiles the domain revisions named
-by the corpus manifest, including ancestors retained in shipped history. For a
-specific checked domain/register pair, pass the same `content_identity=` to
-`shipped_domain_contract(namespace, ...)` and
-`shipped_assumptions_register(namespace, ...)`. Omitting the keyword selects the
-current shipped pair. Supplied contracts resolve absent namespaces or revisions;
-they do not conceal corrupt shipped history. These reads do not change a corpus
-pin. See [the contract history rules](contracts.md) for the checks and limits.
-
-
-### Moving a corpus to a domain successor
-
-Load the parsed predecessor and immediate successor, compile the target profile,
-and call `repin_domain` through a lifecycle-authorized writer bound to the old
-profile. Then reopen the writer with the target profile. Stored records remain
-unchanged; separately admit the successor assumptions register. Repeat one hop at
-a time for a longer chain. Review scientific meaning before selecting a successor.
-See the [recovery and provenance limits](writes.md#re-pinning-a-domain), especially
-before retrying a call whose outcome was not observed.
-
-### Moving an offline world to Science v7
-
-An ordinary reader or writer refuses a mismatched base. For a v6 world, first
-finish outstanding publications with their original software, preserve that
-software and back up the whole world including metadata. Take every reader,
-writer, build and service offline across hosts. Keep them offline until the
-[base transition](writes.md#offline-base-transition) is verified or the complete
-backup is restored. Reopen from scratch with the matching profiles.
+and semantic equivalence require review; an external defining source also needs a
+checked admission receipt. See [source ownership admission](contracts.md#source-ownership-admission).

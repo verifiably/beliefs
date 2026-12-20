@@ -1,10 +1,13 @@
 # Development
 
 Type: guide; document types 1. This guide is for people and agents changing
-beliefs: the layout and package map, the gates and focused test runs, the certified
-host the real-engine tests need, the acceptance runner, the mm30 recreation, the two
-architecture rules the tests hold closed, and how to add a record kind or a domain
-contract. What the code must do is specified in [records.md](records.md),
+beliefs or upgrading a corpus's contracts. It covers setup and offline
+external-source admission; the layout and package map; the gates, the certified host
+and the acceptance runner; the mm30 recreation, series evidence and dataset
+comparisons; the claim-identity parity fixture and the two architecture rules the
+tests hold closed; reader changes that keep the base, and pinning and upgrading
+contracts; adding a record kind or a domain contract; and what to do when a check
+fails. What the code must do is specified in [records.md](records.md),
 [contracts.md](contracts.md) and [writes.md](writes.md); [guide.md](guide.md)
 explains the model, and `AGENTS.md` carries the same gates in the form agents follow.
 
@@ -530,6 +533,38 @@ Use a science version that reads a route retraction's dataset from its facet.
 3. After a changed write, rollback requires a reader that accepts the new
    shapes or a separately authorized restore of a consistent backup.
    Reverting the binary alone can leave the world unreadable.
+
+## Pinning and upgrading a corpus's contracts
+
+### Exact domain pins
+
+`compile_mount_profile(root, available=...)` compiles the domain revisions named
+by the corpus manifest, including ancestors retained in shipped history. For a
+specific checked domain/register pair, pass the same `content_identity=` to
+`shipped_domain_contract(namespace, ...)` and
+`shipped_assumptions_register(namespace, ...)`. Omitting the keyword selects the
+current shipped pair. Supplied contracts resolve absent namespaces or revisions;
+they do not conceal corrupt shipped history. These reads do not change a corpus
+pin. See [the contract history rules](contracts.md) for the checks and limits.
+
+### Moving a corpus to a domain successor
+
+Load the parsed predecessor and immediate successor, compile the target profile,
+and call `repin_domain` through a lifecycle-authorized writer bound to the old
+profile. Then reopen the writer with the target profile. Stored records remain
+unchanged; separately admit the successor assumptions register. Repeat one hop at
+a time for a longer chain. Review scientific meaning before selecting a successor.
+See the [recovery and provenance limits](writes.md#re-pinning-a-domain), especially
+before retrying a call whose outcome was not observed.
+
+### Moving an offline world to Science v7
+
+An ordinary reader or writer refuses a mismatched base. For a v6 world, first
+finish outstanding publications with their original software, preserve that
+software and back up the whole world including metadata. Take every reader,
+writer, build and service offline across hosts. Keep them offline until the
+[base transition](writes.md#offline-base-transition) is verified or the complete
+backup is restored. Reopen from scratch with the matching profiles.
 
 ## Adding a record kind
 
