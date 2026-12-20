@@ -4562,9 +4562,9 @@ class CorpusWriter:
         for record in records:
             if record.kind == "retraction":
                 try:
-                    self._validated_retraction(record)
+                    facet = self._validated_retraction(record)
                     self._resolve_retraction_target(record, union)
-                    if self._validated_retraction(record)["target"]["arm"] == "snapshot":
+                    if facet["target"]["arm"] == "snapshot":
                         self._resolve_snapshot_target(record, self.corpus_id)
                 except ScienceError as caught:
                     raise ImportRefused(str(caught), member=record.id) from caught
