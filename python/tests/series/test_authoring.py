@@ -6,9 +6,9 @@ from dataclasses import replace
 import pytest
 from fixtures_cut3 import (
     ESTIMATOR_PROCEDURE,
-    MEASUREMENT_RECORDS,
     RESPONSE,
     TESTING_CLAIM,
+    base_measurement_records,
     spec_draft,
     spec_rules,
     typed_estimand,
@@ -27,7 +27,7 @@ from .fixtures import SeriesCase, raw_object
 
 def author_case(profile, *, with_series=True, functional="testing/series-contrast", **kwargs):
     case = SeriesCase()
-    case.records.nodes.update(MEASUREMENT_RECORDS.nodes)
+    case.records.nodes.update(base_measurement_records().nodes)
     table = case.table(
         ["0", "0.01", "0.02"],
         channels={
@@ -226,7 +226,7 @@ def event_case(profile):
     from .test_geometry import h_case
 
     case, ref = h_case()
-    case.records.nodes.update(MEASUREMENT_RECORDS.nodes)
+    case.records.nodes.update(base_measurement_records().nodes)
     view = raw_object(case.buffers[ref["resource"].split(":")[1]])
     table = case.rewrite(
         view["table"],
@@ -388,3 +388,33 @@ def test_anchors_on_non_event_form_refuse(context):
             },
             series_evidence=case.evidence(),
         )
+
+
+def test_series_case_records_stay_isolated_from_biology_fixture_helpers(author_profile, context, tmp_path):
+    from domain_facet_fixtures import BIOLOGY_CLAIM, _claim_of, estimand_for
+    from fixtures_cut3 import MEASUREMENT_RECORDS, YIELDING_PROCEDURE, mint_fixture_spec
+    from profiles import WITH_BIOLOGY
+
+    from beliefs import stored
+
+    from .test_portability import writer_at
+
+    bio_estimand = estimand_for(BIOLOGY_CLAIM)
+    after_estimand_ids = set(MEASUREMENT_RECORDS.nodes)
+
+    bio_writer = writer_at(tmp_path / "bio-corpus", WITH_BIOLOGY)
+    prop = bio_writer.add(stored.proposition_node("bio-p", title="bio", claim=BIOLOGY_CLAIM))
+    mint_fixture_spec(bio_writer, prop.id, (), claim=_claim_of(BIOLOGY_CLAIM), estimand=bio_estimand)
+    assert set(MEASUREMENT_RECORDS.nodes) == after_estimand_ids
+
+    assert set(base_measurement_records().nodes) == {YIELDING_PROCEDURE, ESTIMATOR_PROCEDURE}
+
+    case, value = author_case(author_profile)
+    event, _bindings = event_case(context)
+    writer = writer_at(tmp_path / "series-corpus", author_profile)
+    for node in case.records.nodes.values():
+        writer.add(node)
+    for node in event.records.nodes.values():
+        if not writer.read_view.holds(node.id):
+            writer.add(node)
+    assert value.functional == "testing/series-contrast"

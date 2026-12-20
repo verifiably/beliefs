@@ -298,10 +298,11 @@ def seed_assessed_proposition(writer, proposition_ref: str, *, slug: str, outcom
     )
     from beliefs.procedure import procedure_from_stored
 
+    records = MEASUREMENT_RECORDS.copy()
     estimator = ESTIMATOR_PROCEDURE
     if "testing/estimator" not in writer.profile.procedure_kinds:
-        declaration = procedure_from_stored(MEASUREMENT_RECORDS.read(ESTIMATOR_PROCEDURE))
-        estimator = MEASUREMENT_RECORDS.put_procedure(
+        declaration = procedure_from_stored(records.read(ESTIMATOR_PROCEDURE))
+        estimator = records.put_procedure(
             replace(
                 declaration, kind=next(k for k, v in writer.profile.procedure_kinds.items() if not v.fills_within_model)
             )
@@ -316,12 +317,12 @@ def seed_assessed_proposition(writer, proposition_ref: str, *, slug: str, outcom
         held_rules=spec_rules(),
         profile=writer.profile,
         claim=claim,
-        records=MEASUREMENT_RECORDS,
+        records=records,
         rule_procedures={"median-difference/v1": estimator},
     )
     for dependency in frozen.assessed_target.dependencies:
         if not writer.read_view.holds(dependency.id):
-            writer.add(MEASUREMENT_RECORDS.read(dependency.id))
+            writer.add(records.read(dependency.id))
     spec_node = stored.analysis_spec_node(frozen)
     if not writer.read_view.holds(spec_node.id):
         writer.add(spec_node)
