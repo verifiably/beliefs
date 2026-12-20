@@ -376,8 +376,9 @@ class TestTheSeamEffects:
         assert corrected.id == ADDR_C and sorted(corrected.deprecated_ids) == sorted([ADDR_A, ADDR_B])
 
     def test_referrers_are_byte_unchanged(self, writer):
-        # A retraction's `grounded-in` edge is the reference a record may hold to a source
-        # (a source is not an eligible retraction NodeTarget). No source-assertion builder exists.
+        # A retraction holds its reference to a source as a `grounded-in` edge (a source is
+        # not an eligible retraction NodeTarget). It stands here for every referrer,
+        # source assertions (`anchored_in`) included.
         from test_retract import content_identity, mint_eligible_assessment
 
         minted = minted_a(writer)

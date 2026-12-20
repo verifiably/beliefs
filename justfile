@@ -1,15 +1,16 @@
 # Front door for tests. Full suite: `just test`. Gates: `just check` (hygiene, then lint
 # and typecheck) and `just gate` (check plus the suite). `just test-fast` is the
 # documented fast local loop; `just test-one <runner args>` is the focused loop.
-# A `.tt.toml` (absent: enabled) may skip the broad targets; `just test-full` and
-# `TT_FORCE=1 just gate` are the deliberate suite and full-gate routes (AGENTS.md).
+# A `.tt.toml` (absent: the project's stage decides) may skip the broad targets;
+# `just test-full` and `TT_FORCE=1 just gate` are the deliberate suite and full-gate
+# routes (AGENTS.md).
 # CI runs the full suites on every branch push; the push hook treats ci_suite_refs as
 # covered, and other pushes take the full local route, which tt policy may skip.
 #
 # Every recipe runs through the vendored timing wrapper tools/tt and the shared hygiene
 # check tools/ops-check (source of truth: ops bin/tt and ops bin/ops-check), so each run
-# is recorded and every project checks the same things first. Design:
-# ops docs/specs/2026-09-04-test-ci-audit-design.md.
+# is recorded and every project checks the same things first. Reference:
+# ops docs/tooling.md.
 #
 # The git hooks in .githooks/ are installed (core.hooksPath); AGENTS.md says what each
 # costs. What is left of the audit is step 4, the after-week comparison (beliefs-f253a1).
@@ -62,7 +63,7 @@ docs_paths := "AGENTS.md README.md docs/*.md"
 ci_suite_refs := "refs/heads/*"
 ci_remote := "origin"
 
-# Fixed fast set (ops test-ci-act design, form 3): all Python tests plus all TS tests.
+# Fixed push set (ops docs/test-execution-policy.md): all Python tests plus all TS tests.
 # Vitest's unbased --changed selection sees no committed push changes in a clean tree.
 push_fast_cmd := py_fast_cmd + " && " + ts_test_cmd
 
@@ -79,8 +80,8 @@ setup_cmd := "python3 tools/tt link-siblings atoms nodes refs && python3 python/
 # An empty vitest selection is a result, not a failure.
 #
 # `test`, `test-fast`, `test-push` and `test-one` run under ops' `host-budget run`, which sizes
-# them to this host's CPU budget: `-n auto` reads PYTEST_XDIST_AUTO_NUM_WORKERS (ops
-# docs/specs/2026-09-24-host-budget-design.md). `tt` stays outside so it times the run.
+# them to this host's CPU budget: `-n auto` reads PYTEST_XDIST_AUTO_NUM_WORKERS (hostkit
+# docs/host-budget.md). `tt` stays outside so it times the run.
 #
 # The documented fast local loop: xdist over the Python tests, plus the affected TS tests.
 test-fast:
@@ -163,7 +164,7 @@ hook-pre-push-fast:
 # CI keeps a two-job matrix (Python 3.11/3.13, Node 20/24); each job runs the recipe for
 # its package, so the whole job is one recorded number. These run exactly what `test` and
 # `check` run for that package. `tasks check` is not in them: the tasks binary is not on
-# a runner, which is why CI runs these rather than `just gate` (ops test-ci-audit design §4.6).
+# a runner, which is why CI runs these rather than `just gate`.
 # A runner has no host-budget, so ci.yml sets the xdist worker variable.
 #
 # Each also writes JUnit into BELIEFS_CI_EVIDENCE_DIR, which ci.yml uploads; the
