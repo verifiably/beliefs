@@ -328,6 +328,52 @@ def _absent(s):
     return {}
 
 
+def _old_shape_retraction_nodes() -> tuple[Node, Node, Node, Node]:
+    """A dataset, a ground source, a valid retraction, and an old-shape retraction carrying `succeeded-by`."""
+    target = stored.dataset_node(
+        title="retract-target",
+        resources=[{"name": "data.csv", "digest": "sha256:" + "9" * 64}],
+    )
+    target_digest = stored.stored_semantic_hash(target)
+    assert target_digest is not None
+    ground = stored.source_node(title="retract-ground", identifiers={"doi": "10.1234/retract-ground"})
+    route = stored.RouteTarget(target.id, target.id, target_digest, "route:old-shape")
+    successor = stored.retraction_node(
+        title="successor retraction",
+        target=route,
+        reason="authored-error",
+        rationale="corrected retraction",
+        grounds=(ground.id,),
+        actor=ACTOR,
+        event_token="old-shape-succ",
+    )
+    old = stored.retraction_node(
+        title="old-shape retraction",
+        target=route,
+        reason="authored-error",
+        rationale="superseded retraction",
+        grounds=(ground.id,),
+        actor=ACTOR,
+        event_token="old-shape-prev",
+        successor=successor.id,
+    )
+    old.relations.append(Relation(source=old.id, predicate=stored.SUCCEEDED_BY, target=successor.id))
+    return target, ground, successor, old
+
+
+def _old_shape_retraction(s):
+    """One more covered corpus holding a raw-written old-shape retraction whose `succeeded-by`
+    edge satisfies relation signatures because its successor is also a retraction."""
+    target, ground, successor, old = _old_shape_retraction_nodes()
+    corpus_id, root, _ = s.corpus(nodes=(target, ground))
+    raw_write(root, successor)
+    raw_write(root, old)
+    _admit_root(s, root)
+    epoch.build_epoch(s.setup_world, coverage=frozenset({s.a, s.b, corpus_id}), bindings=hold_shipped(s.setup_world))
+    _revise_query(s, _query("dataset", "run", "source", "retraction"))
+    return {}
+
+
 STEP_0 = {
     "empty-selection": (lambda s: _revise_query(s, _query("verification")) or {}, PublicationRefused, ()),
     "closure-incomplete": (
@@ -336,6 +382,11 @@ STEP_0 = {
         tuple(sorted((dataset_ref("d-a"), dataset_ref("d-b")))),
     ),
     "signature-refused": (_signature_refused, PublicationRefused, (_faulty_run().id,)),
+    "retraction-shape-refused": (
+        _old_shape_retraction,
+        PublicationRefused,
+        (_old_shape_retraction_nodes()[3].id,),
+    ),
     "pins-disagree": (_pins_disagree, PublicationRefused, ()),
     "coordination-unpinned": (_coordination_v1, PublicationRefused, ()),
     "selection-incomplete": (_absent, PublicationRefused, ()),

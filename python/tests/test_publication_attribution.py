@@ -1013,3 +1013,76 @@ def test_conforming_selection_previews_cleanly(tmp_path, monkeypatch):
         own_pins=load_manifest(s.writer.root).profile,
     )
     assert preview.selected == ("run:a", "run:b")
+
+
+@pytest.mark.parametrize("shape", ["valid", "succeeded-by", "reordered-edges"])
+def test_publication_preview_enforces_controlled_retraction_shape(tmp_path, monkeypatch, shape):
+    from authority import ACTOR
+    from nodes.core.relations import Relation
+
+    import beliefs.publish as act
+    from beliefs.world import load_manifest
+
+    s = wrapper_fixture(tmp_path, monkeypatch, writer_version=3)
+    route = stored.RouteTarget("dataset:d", "dataset:d", "1" * 64, "route:1")
+    successor = stored.retraction_node(
+        title="successor",
+        target=route,
+        reason="authored-error",
+        rationale="corrected",
+        grounds=("source:g1", "source:g2"),
+        actor=ACTOR,
+        event_token="ret-succ",
+    )
+    retraction = stored.retraction_node(
+        title="retraction",
+        target=route,
+        reason="authored-error",
+        rationale="superseded",
+        grounds=("source:g2", "source:g1"),
+        actor=ACTOR,
+        event_token="ret-prev",
+        successor=successor.id,
+    )
+    if shape == "succeeded-by":
+        retraction.relations.append(Relation(source=retraction.id, predicate=stored.SUCCEEDED_BY, target=successor.id))
+    elif shape == "reordered-edges":
+        retraction.relations.reverse()
+
+    extra = {successor.id: successor, retraction.id: retraction}
+    s.captures[s.b] = (successor, retraction, *s.captures[s.b])
+    orig_get = s.read.get
+    s.read.get = lambda ref: extra[ref] if ref in extra else orig_get(ref)
+    orig_holders = s.read.holders_of
+    s.read.holders_of = lambda ref: (s.b,) if ref in extra else orig_holders(ref)
+    orig_resolve = s.read.resolve
+    s.read.resolve = lambda ref: ref if ref in extra else orig_resolve(ref)
+    sel = SimpleNamespace(
+        complete=True,
+        selected=tuple(sorted(("run:a", "run:b", successor.id, retraction.id))),
+        contributing=(s.a, s.b),
+        absent=(),
+        unresolved=(),
+    )
+    monkeypatch.setattr(act, "evaluate_query", lambda read, query: sel)
+    monkeypatch.setattr(act, "closure_missing", lambda read, selected: ())
+    monkeypatch.setattr(act, "_selected_attributions", lambda *args, **kwargs: ())
+
+    if shape == "valid":
+        preview = act.publication_preview(
+            cast(Any, s.world),
+            cast(Any, s.resolver),
+            s.view,
+            own_pins=load_manifest(s.writer.root).profile,
+        )
+        assert retraction.id in preview.selected
+    else:
+        with pytest.raises(PublicationRefused) as caught:
+            act.publication_preview(
+                cast(Any, s.world),
+                cast(Any, s.resolver),
+                s.view,
+                own_pins=load_manifest(s.writer.root).profile,
+            )
+        assert caught.value.reason == "retraction-shape-refused"
+        assert caught.value.refs == (retraction.id,)
