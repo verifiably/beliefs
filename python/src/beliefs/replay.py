@@ -145,7 +145,7 @@ def replay(
     observer: str,
     started_at: str,
     host_realization: str,
-    scratch_base: Path,
+    scratch_base: Path | None = None,
     cores: int = 1,
     series_evidence: SeriesEvidence | None = None,
     profile: ProfileSpec | None = None,

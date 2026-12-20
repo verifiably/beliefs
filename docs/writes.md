@@ -473,8 +473,8 @@ starts the verified snapshot interpreter with `-I -S /science/probe.py`, and
 requires the child report's probe digest and the independently observed read-only
 mount before sending `GO`. After both planning and execution exit, the boundary
 rechecks that the staged probe is still a regular file matching its pinned digest,
-refusing with `closure-mutated` otherwise. `execute_assessment_run` and
-`execute_production_run` take `scratch_base` as an optional keyword. Through a run
+refusing with `closure-mutated` otherwise. `execute_assessment_run`,
+`execute_production_run` and `replay` take `scratch_base` as an optional keyword. Through a run
 session's operation port, after the permit check and before any intent, they return
 `RunRefused` with no report, intent or registration when:
 

@@ -1523,3 +1523,178 @@ def test_replay_rejects_invalid_timeouts_before_intent(tmp_path, shape, param, b
             **{param: bad},
         )
     assert port.appended == []
+
+
+def _confined_replay_args(tmp_path: Path, shape: str, *, boundary_policy):
+    from fixtures_cut3 import (
+        DATA_ADDRESS,
+        READS_ADDRESS,
+        SNAKEFILE_DETERMINISTIC,
+        SNAKEFILE_PRODUCTION,
+        definition,
+        freeze_context,
+        spec_draft,
+        spec_rules,
+        stage,
+    )
+    from fixtures_cut3 import closure as make_closure
+
+    from beliefs.spec import freeze
+
+    snakefile = SNAKEFILE_DETERMINISTIC if shape == "assessment" else SNAKEFILE_PRODUCTION
+    code, held = stage(tmp_path, snakefile=snakefile)
+    supplied = {DATA_ADDRESS: held / "data.txt", READS_ADDRESS: held / "palette.txt"}
+    frozen = freeze(spec_draft(), held_rules=spec_rules(), **freeze_context()) if shape == "assessment" else None
+    base = make_closure()
+    recipe = dataclasses.replace(
+        base.recipe,
+        shape=shape,
+        spec_identity=base.recipe.spec_identity if shape == "assessment" else None,
+        inputs=() if shape == "dataset-production" else base.recipe.inputs,
+        boundary_policy=boundary_policy,
+    )
+    target = dataclasses.replace(base, recipe=recipe)
+    return target, {
+        "spec": frozen,
+        "definition": definition(snakefile=snakefile),
+        "code_roots": (code,),
+        "held_inputs": supplied,
+        "entrypoint": "code/workflow/Snakefile",
+        "targets": ("outputs/result.txt",),
+        "declared_outputs": ("outputs/result.txt",),
+        "observer": "observer-1",
+        "started_at": "2026-08-12T00:00:00Z",
+        "host_realization": "host-a",
+    }
+
+
+@pytest.mark.parametrize("shape", ["assessment", "dataset-production"])
+@pytest.mark.parametrize("pass_scratch", [True, False], ids=["caller-scratch", "unconfined-policy"])
+def test_replay_under_run_session_refuses_caller_scratch_and_unconfined_policy_before_intent(
+    tmp_path: Path, shape: str, pass_scratch: bool
+) -> None:
+    from session_route_fixtures import _run_session_port
+
+    from beliefs.recipe import CONFINED_POLICY, MINIMAL_POLICY
+    from beliefs.replay import replay
+    from beliefs.session import open_ledger_reader
+
+    sess_dir = tmp_path / "sess"
+    sess_dir.mkdir()
+    session, port, inner = _run_session_port(sess_dir)
+    policy = CONFINED_POLICY if pass_scratch else MINIMAL_POLICY
+    target, kwargs = _confined_replay_args(tmp_path / "stage", shape, boundary_policy=policy)
+    if pass_scratch:
+        kwargs["scratch_base"] = tmp_path / "caller-scratch"
+    refused = replay(target, port=port, **kwargs)
+    expected = "scratch-not-staging" if pass_scratch else "policy-unconfined"
+    assert type(refused) is RunRefused and refused.reason == expected
+    assert refused.report is None and refused.intent is None and refused.registration is None
+    assert inner.calls == []
+    assert session.invocation_acts("A") == ()
+    session.close()
+    assert open_ledger_reader(session.operations_root, session.session_id).acts() == ()
+    assert not (session.operations_root / "scratch").exists()
+
+
+@pytest.mark.parametrize("shape", ["assessment", "dataset-production"])
+def test_replay_outside_run_session_requires_scratch_base(tmp_path: Path, shape: str) -> None:
+    from fixtures_cut3 import MEMORY_PORT
+    from session_route_fixtures import _run_session_port
+
+    from beliefs.recipe import CONFINED_POLICY
+    from beliefs.replay import replay
+
+    target, kwargs = _confined_replay_args(tmp_path / "stage", shape, boundary_policy=CONFINED_POLICY)
+    with pytest.raises(TypeError, match="needs a scratch_base outside a run session"):
+        replay(target, port=MEMORY_PORT, **kwargs)
+    attended_dir = tmp_path / "attended"
+    attended_dir.mkdir()
+    session, port, _inner = _run_session_port(attended_dir, run=False)
+    try:
+        with pytest.raises(TypeError, match="needs a scratch_base outside a run session"):
+            replay(target, port=port, **kwargs)
+    finally:
+        session.close()
+
+
+def test_replay_under_run_session_stages_confined_replay_in_kernel_scratch(certified_work: Path) -> None:
+    from authority import FULL
+    from fixtures_cut3 import DATA_ADDRESS, READS_ADDRESS, SNAKEFILE_PRODUCTION, definition, run_production, stage
+    from profiles import BASE, pins_for
+    from session_route_fixtures import DIGEST, RUNS
+
+    from beliefs.confinement import DEVICES, host_prerequisites
+    from beliefs.permit import WritePermit
+    from beliefs.recipe import CONFINED_POLICY
+    from beliefs.replay import replay
+    from beliefs.root import init_corpus_root, init_world_root, open_corpus
+    from beliefs.session import open_run_session
+    from beliefs.world.registry import WorldConfig
+
+    root = certified_work / "corpus"
+    init_corpus_root(root, authority=FULL)
+    open_corpus(root, authority=FULL, profile=BASE).adopt_manifest(profile=pins_for(BASE))
+    config = WorldConfig(certified_work / "world", "e" * 32, (root,))
+    init_world_root(config, authority=FULL)
+    ceiling = WritePermit(frozenset({"run", "dataset", "act-report"}), frozenset({"corpus-write", "run"}))
+    session = open_run_session(
+        config, certified_work / "ops", write_root=root, profile=BASE, ceiling=ceiling, mounts={root: BASE}
+    )
+    reason = host_prerequisites()
+    if reason is not None:
+        session.close()
+        raise AssertionError(f"the confined run-session replay test needs bubblewrap and user namespaces: {reason}")
+    try:
+        session.claim_invocation("i1", "run", DIGEST)
+        port1 = session.scoped(RUNS, "i1").operation_port()
+        original = run_production(
+            certified_work / "i1", port=port1, boundary_policy=CONFINED_POLICY, data="hello", kernel_scratch=True
+        )
+        assert type(original) is RunMinted, original
+        (act1,) = session.invocation_acts("i1")
+        session.close_invocation("i1", {"done": [list(pair) for pair in act1.record_ids]})
+
+        session.claim_invocation("i2", "run", DIGEST)
+        port2 = session.scoped(RUNS, "i2").operation_port()
+        code, held = stage(certified_work / "i2-stage", snakefile=SNAKEFILE_PRODUCTION, data="hello")
+        replayed = replay(
+            original,
+            port=port2,
+            spec=None,
+            definition=definition(snakefile=SNAKEFILE_PRODUCTION, family_streams={}),
+            code_roots=(code,),
+            held_inputs={DATA_ADDRESS: held / "data.txt", READS_ADDRESS: held / "palette.txt"},
+            entrypoint="code/workflow/Snakefile",
+            targets=original.run.recipe.invocation.targets,
+            declared_outputs=original.run.recipe.invocation.declared_outputs,
+            observer="observer-1",
+            started_at="2026-08-12T00:00:00Z",
+            host_realization="host-a",
+        )
+        assert type(replayed) is RunMinted, replayed
+        (act2,) = session.invocation_acts("i2")
+        session.close_invocation("i2", {"done": [list(pair) for pair in act2.record_ids]})
+
+        ops = certified_work / "ops"
+        cache = ops / "scratch" / "environments"
+        inv1 = ops / "scratch" / session.session_id / "i1"
+        inv2 = ops / "scratch" / session.session_id / "i2"
+        receipt = replayed.run.occurrence.receipt
+        assert receipt.confined
+        assert Path(receipt.execution.scratch_mapping).parent == inv2
+        sources: list[str] = []
+        for launch in (receipt.planning, receipt.execution):
+            assert launch.mounts is not None
+            sources.extend(host for _sandbox, host in launch.mounts if host not in DEVICES)
+        assert len(sources) == 12
+        assert all(
+            (Path(s).is_relative_to(inv2) and Path(s) != inv2) or (Path(s).is_relative_to(cache) and Path(s) != cache)
+            for s in sources
+        ), sources
+        assert not any(Path(s).is_relative_to(inv1) for s in sources)
+        assert replayed.run.recipe.identity() == original.run.recipe.identity()
+        assert replayed.run.result == original.run.result
+        assert conformance(replayed.run) == CONFORMING
+    finally:
+        session.close()
