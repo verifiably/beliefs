@@ -1,0 +1,7 @@
+practice: label-free-exploration
+version: 1
+description: >-
+  Exploring measurements and their latent structure before applying assigned labels,
+  then comparing what was found with community annotations.
+guidance:
+  - guide.md
