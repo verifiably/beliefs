@@ -179,7 +179,7 @@ records each run.
 | Command | What it runs |
 |---|---|
 | `just test-one <args>` | A focused pytest selection, paths relative to `python/`: a file, `file::test`, or `-k "expr"` |
-| `just --set one_cmd "cd ts && npx --no-install vitest run" test-one <filter> -t "<name>"` | A focused Vitest selection, filters relative to `ts/` |
+| `just --set one_cmd 'cd ts && npx --no-install vitest run --reporter=default --reporter=junit --outputFile.junit="${TT_JUNIT_DIR:?run through tt}/vitest.xml"' test-one <filter> -t "<name>"` | A focused Vitest selection, filters relative to `ts/` |
 | `just check-hygiene` | ops-check, `ops-docs check`, the document link and anchor check, the shipped-contract and register check, and `tasks check` |
 | `just check-code` | ruff check, ruff format --check, pyright, tsc and biome |
 | `just check` | `check-hygiene`, then `check-code` |
