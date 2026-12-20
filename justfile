@@ -13,7 +13,7 @@
 # ops docs/tooling.md.
 #
 # The git hooks in .githooks/ are installed (core.hooksPath); AGENTS.md says what each
-# costs. What is left of the audit is step 4, the after-week comparison (beliefs-f253a1).
+# costs.
 
 set quiet
 set positional-arguments
@@ -63,7 +63,7 @@ docs_paths := "AGENTS.md README.md docs/*.md"
 ci_suite_refs := "refs/heads/*"
 ci_remote := "origin"
 
-# Fixed push set (ops docs/test-execution-policy.md): all Python tests plus all TS tests.
+# Fixed push set: all Python tests plus all TS tests.
 # Vitest's unbased --changed selection sees no committed push changes in a clean tree.
 push_fast_cmd := py_fast_cmd + " && " + ts_test_cmd
 
@@ -79,9 +79,10 @@ setup_cmd := "python3 tools/tt link-siblings atoms nodes refs && python3 python/
 # Scoped fixture consumers share a file or class group; other tests schedule separately.
 # An empty vitest selection is a result, not a failure.
 #
-# `test`, `test-fast`, `test-push` and `test-one` run under ops' `host-budget run`, which sizes
-# them to this host's CPU budget: `-n auto` reads PYTEST_XDIST_AUTO_NUM_WORKERS (hostkit
-# docs/host-budget.md). `tt` stays outside so it times the run.
+# `test`, `test-fast`, `test-push` and `test-one` run under hostkit's `host-budget run`,
+# which sizes them to this host's CPU budget: `-n auto` reads
+# PYTEST_XDIST_AUTO_NUM_WORKERS (hostkit docs/host-budget.md). `tt` stays outside so it
+# times the run.
 #
 # The documented fast local loop: xdist over the Python tests, plus the affected TS tests.
 test-fast:

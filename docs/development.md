@@ -35,7 +35,8 @@ git config core.hooksPath .githooks   # once per clone
    before hydrating it.
 3. It runs `uv sync --frozen` in `python/`, reinstalling the three siblings so that a
    moved checkout is picked up.
-4. It runs `npm ci` in `ts/`.
+4. It runs `npm ci` in `ts/`, then marks `ts/node_modules` with `attr` so that Dropbox
+   does not sync it. Without the `attr` command, setup fails at this last step.
 
 The links point at the checkouts registered with `tasks` when the host has a tasks
 registry, and otherwise at the directories beside the main checkout. A worktree gets
@@ -60,9 +61,11 @@ runtime. The shipped inventory includes the SI Brochure time vocabulary and its
 [provisional register and admission receipt](contracts.md#source-ownership-admission).
 Acquisition, semantic approval and production admission require separate authority.
 
-Prepare a dedicated clean sibling layout containing beliefs, refs, atoms and nodes,
-link those checkouts into beliefs's `.siblings/`, then run the frozen Python sync in
-beliefs. The refs sibling must be the reviewed revision, with its generated registry
+Prepare a dedicated clean sibling layout containing beliefs, refs, atoms and nodes.
+Link those checkouts into beliefs's `.siblings/` by hand (`ln -s`), then run
+`uv sync --frozen` in its `python/`. Do not run `just setup` there: on a host with a
+tasks registry it links the registered checkouts instead, and admission then refuses
+the import roots. The refs sibling must be the reviewed revision, with its generated registry
 hydrated. The command verifies the actual import roots and Git revisions;
 `--refs-root` asserts that installed checkout and does not alter Python's import path.
 Every Git revision cited in a public receipt
@@ -491,9 +494,11 @@ original v1 bytes in that archive; loading alone never changes a corpus pin.
   `corpus.py`, `relocation.py`, `root.py`, `holdings/boundary.py` and
   `world/_base_repin.py`, and fails where a call named like an effect (`add`, `execute`,
   `_settle` and others) does not come after `_require_pins_agree()` or
-  `require_pins_agree()` under the owner lock. It matches names, so an ordinary set
-  insertion with `.add` in those modules also fails unless the variable is named in the
-  test's `READ_ONLY`; build the set by union instead.
+  `require_pins_agree()` under the owner lock. It exempts the primitives it lists and
+  checks a few named functions, such as `apply_base_repin`, by their own shape. It
+  matches names, so an ordinary set insertion with `.add` outside a guarded lock also
+  fails unless the variable is named in the test's `READ_ONLY`; build the set by union
+  instead.
 
 ## Reproducing dataset comparisons
 

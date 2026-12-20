@@ -37,7 +37,8 @@ directions without a design yet (see the overview's
 beliefs needs atoms changes that its published release does not have yet, is developed
 against current nodes, and refs has no release. A lone clone therefore cannot install.
 Clone the four side by side, then let `just setup` link the siblings into `.siblings/`
-and install both packages' dependencies:
+and install both packages' dependencies. It needs `just`, `uv`, Node.js with `npm`, and
+`attr`:
 
 ```sh
 git clone https://github.com/verifiably/atoms

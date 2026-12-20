@@ -29,8 +29,7 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.11", "3.13"]
-    # A runner has no host-budget: bound xdist to the standard runner's 4 vCPUs (ops
-    # host-budget design).
+    # A runner has no host-budget: bound xdist to the standard runner's 4 vCPUs.
     # Hosted verification is deliberate: force every tt wrapper, nested ones included,
     # past a checkout policy that would skip it locally.
     env:
