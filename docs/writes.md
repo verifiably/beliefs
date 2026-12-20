@@ -220,8 +220,8 @@ required-facet checks), whereas `import_bundle` writes a failure act report and
 wraps any per-member `SourceAssertionRefused` (as well as document and
 required-facet `ValidationRefused`) in `ImportRefused`, with `member` naming the
 record and `__cause__` holding the inner refusal. `SourceAssertionRefused` sets
-`code` to `source-assertion-malformed` (malformed facet, non-NFC text, bad id or
-missing/doubled `anchored_in` edge), `source-assertion-edge-mismatch` (any edge
+`code` to `source-assertion-malformed` (malformed facet, non-NFC text, bad id, or
+zero or more than one `anchored_in` edge), `source-assertion-edge-mismatch` (any edge
 set other than the single `anchored_in` edge, `assesses` included) or
 `source-assertion-ref-unresolved` (`source` or `bears_on.proposition` absent or
 resolving to another kind in the citation view, including read mounts or the

@@ -1003,8 +1003,8 @@ the record and `__cause__` holding the inner refusal:
 - `source-assertion-malformed`: non-canonical or malformed facet, non-NFC text,
   bad id, or zero or more than one `anchored_in` edge;
 - `source-assertion-edge-mismatch`: the record's relations differ from its single
-  `anchored_in` edge as a duplicate-free set (including any doubled edge or
-  extra edge such as `assesses`);
+  `anchored_in` edge as a duplicate-free set (including any extra edge
+  such as `assesses`);
 - `source-assertion-ref-unresolved`: `source` or `bears_on.proposition` does not
   resolve in the citation view (including read mounts or the same import
   bundle) to a held `source` or `proposition` record.
@@ -1023,7 +1023,7 @@ while uniting `deprecated_ids`.
 
 **Audit.** `corpus_check` (and both audits) decodes `source-assertion` records
 via `stored.source_assertion_value`, reporting any malformed facet, non-NFC
-text, bad id, or missing/doubled `anchored_in` edge as
+text, bad id, or zero or more than one `anchored_in` edge as
 `facet-payload-malformed` without raising. `audit_corpus` and `audit_world` run
 `check_source_assertion` (`source_assertion_refusal`), reporting
 `source-assertion-edge-mismatch` and `source-assertion-ref-unresolved` (both in

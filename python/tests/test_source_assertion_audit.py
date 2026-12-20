@@ -357,6 +357,33 @@ def test_world_audit_reports_a_dangling_reference(tmp_path):
     assert "the proposition" in beta_findings[0].detail
 
 
+@pytest.mark.parametrize("predicate", ["frobs", "member_of"])
+def test_world_audit_reports_a_raw_extra_edge_beside_a_dangling_reference(predicate, tmp_path):
+    source = stored.source_node(title="s", identifiers={"doi": "10.1000/xyz"})
+    proposition = _proposition_node()
+    valid = stored.source_assertion_node(_assertion(source.id, proposition.id, locator="valid"), title="valid")
+    dangling = stored.source_assertion_node(
+        _assertion(source.id, "proposition:nowhere", locator="dangling"), title="dangling"
+    )
+    node = stored.source_assertion_node(_assertion(source.id, proposition.id, locator="extra-edge"), title="extra-edge")
+    with_extra = node.model_copy(
+        update={"relations": [*node.relations, Relation(source=node.id, predicate=predicate, target=proposition.id)]}
+    )
+
+    world, _roots, published = _world_of(tmp_path, {ALPHA: (source, proposition), BETA: (valid, dangling, with_extra)})
+    found = audit.audit_world(world, published, evidence=NO_EVIDENCE, profile=WITH_BIOLOGY)
+
+    relation_code = "relation-undeclared-predicate" if predicate == "frobs" else "relation-source-kind"
+    assert _owing_a_register(found.corpora[ALPHA]) == ()
+    assert sorted((f.code, f.ref) for f in _owing_a_register(found.corpora[BETA])) == sorted(
+        [
+            (relation_code, with_extra.id),
+            ("source-assertion-edge-mismatch", with_extra.id),
+            ("source-assertion-ref-unresolved", dangling.id),
+        ]
+    )
+
+
 def test_the_codes_are_world_audit_codes():
     assert {"source-assertion-edge-mismatch", "source-assertion-ref-unresolved"} <= audit.WORLD_AUDIT_CODES
     assert not {"source-assertion-edge-mismatch", "source-assertion-ref-unresolved"} & audit.MALFORMEDNESS_CODES
