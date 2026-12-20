@@ -1113,6 +1113,23 @@ def test_world_audit_admits_cross_corpus_derived_lineage_and_reports_unmapped_an
         assert "lineage-incomplete" in finding.message
 
 
+def test_world_audit_refuses_derived_standing_when_terminal_retrieval_report_is_in_another_corpus(tmp_path):
+    """Negative arm for `reports(terminal)`: the terminal ancestor `d0` lives in
+    BETA while its `retrieval` `act-report` lives only in readable corpus ALPHA."""
+    import lineage_fixtures as lineage
+
+    d0 = _observed("d0")
+    d1 = lineage.derived("d1", lineage.route("run:p1", d0.id))
+    p1 = lineage.production("p1", d0.id, d1.id)
+    p = stored.proposition_node("p", title="p", claim={"operator": "affects"})
+    world, _roots, published = _derived_world(tmp_path, alpha=(d1, REPORT, *_over(d1)), beta=(d0, p1, p))
+    audit = _audited(world, published)
+    (finding,) = _findings(audit)
+    assert (finding.severity, finding.code, finding.ref) == ("error", "eligibility-unmet", "assessment:a")
+    assert "facet-retrieval-unresolved" in finding.message
+    assert [f.code for f in audit.corpora[BETA] if f.ref == d0.id] == ["facet-retrieval-unresolved"]
+
+
 def test_world_audit_reports_unresolved_for_unreadable_producer_and_refuses_a_deleted_published_producer(tmp_path):
     """An unreadable holder makes the producer absent, so standing is unresolved. A
     published producer deleted from a readable holder never reaches the judgment:
@@ -1220,6 +1237,25 @@ def test_an_unmapped_derived_dataset_reached_by_alias_while_a_corpus_is_absent_i
     (finding,) = _findings(_audited(world, published))
     assert (finding.severity, finding.code) == ("warning", "eligibility-unresolved")
     assert "producers-incomplete" in finding.detail
+
+
+def test_unmapped_identitied_derived_dataset_reached_by_alias_while_absent_is_producers_incomplete(tmp_path):
+    """Pins `_CapturedCitations.note_retractions_incomplete`'s canonical check
+    (`(self._own.resolve(ref) or ref) in self._judging_incomplete`): an unmapped
+    route-identitied dataset observed via an alias while a corpus is absent must
+    report `producers-incomplete` rather than `retractions-incomplete` (N2)."""
+    import lineage_fixtures as lineage
+
+    d0 = _observed("d0")
+    d1 = lineage.derived("d1", lineage.route("run:p1", d0.id, identity="route:1"))
+    d1.deprecated_ids = ["dataset:old-d1"]
+    d1 = stored.stamp_semantic_identity(d1)
+    p1 = lineage.production("p1", d0.id, d1.id)
+    _d0, world, published = _unmapped_while_absent(tmp_path, d1, p1, observed="dataset:old-d1")
+    (finding,) = _findings(_audited(world, published))
+    assert (finding.severity, finding.code) == ("warning", "eligibility-unresolved")
+    assert "producers-incomplete" in finding.detail
+    assert "retractions-incomplete" not in finding.detail
 
 
 def test_an_unmapped_chain_is_judged_once_per_dataset_while_a_corpus_is_absent(tmp_path, monkeypatch):
