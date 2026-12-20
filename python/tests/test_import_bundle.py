@@ -464,6 +464,111 @@ def test_retraction_target_can_resolve_from_the_same_bundle(writer_with_port):
     assert writer_with_port.read_view.holds(retracted.id)
 
 
+def test_import_validates_bundled_retraction_once_in_refusal_order(writer_with_port, monkeypatch):
+    from beliefs.corpus import CorpusWriter
+
+    verification = stored.verification_node(
+        "target-once",
+        title="target",
+        assessment="assessment-identity",
+        assessment_ref="assessment:elsewhere",
+        scope="clean-environment",
+        verdict="passed",
+    )
+    content_identity = stored.stored_semantic_hash(verification)
+    assert content_identity is not None
+    retracted = stored.retraction_node(
+        title="withdraw target once",
+        target=stored.NodeTarget(
+            ref=verification.id,
+            resolved=verification.id,
+            content_identity=content_identity,
+        ),
+        reason="authored-error",
+        rationale="the verification is wrong",
+        grounds=["source:grounds"],
+        actor="k",
+        event_token="retract-once",
+    )
+    order: list[str] = []
+    orig_validate = CorpusWriter._validated_retraction
+    orig_resolve_target = CorpusWriter._resolve_retraction_target
+    orig_cycle_edges = CorpusWriter._import_cycle_edges
+
+    def spy_validate(record):
+        order.append(f"validate:{record.id}")
+        return orig_validate(record)
+
+    def spy_resolve_target(record, view):
+        order.append(f"resolve-target:{record.id}")
+        return orig_resolve_target(record, view)
+
+    def spy_cycle_edges(self, records):
+        order.append("cycle-check")
+        return orig_cycle_edges(self, records)
+
+    monkeypatch.setattr(CorpusWriter, "_validated_retraction", staticmethod(spy_validate))
+    monkeypatch.setattr(CorpusWriter, "_resolve_retraction_target", staticmethod(spy_resolve_target))
+    monkeypatch.setattr(CorpusWriter, "_import_cycle_edges", spy_cycle_edges)
+
+    import_records(writer_with_port, [verification, retracted])
+
+    assert order == [
+        f"validate:{retracted.id}",
+        f"resolve-target:{retracted.id}",
+        "cycle-check",
+        f"validate:{retracted.id}",
+    ]
+
+
+def test_import_snapshot_retraction_validates_once_then_resolves_snapshot(tmp_path, monkeypatch):
+    from nodes.core.write_plan import DefaultExecutor
+    from profiles import pins_for
+
+    from beliefs.corpus import CorpusWriter
+    from beliefs.errors import RetractionTargetUnresolvable
+
+    writer = CorpusWriter(tmp_path, DefaultExecutor, authority=FULL, operation_port=FakePort(tmp_path), profile=BASE)
+    writer.adopt_manifest(profile=pins_for(BASE))
+
+    snap = stored.retraction_node(
+        title="withdraw snapshot",
+        target=stored.SnapshotTarget("producer", "a" * 64),
+        reason="authored-error",
+        rationale="snapshot target missing",
+        grounds=("source:grounds",),
+        actor="k",
+        event_token="retract-snapshot-once",
+    )
+    order: list[str] = []
+    orig_validate = CorpusWriter._validated_retraction
+    orig_resolve_target = CorpusWriter._resolve_retraction_target
+    orig_resolve_snapshot = CorpusWriter._resolve_snapshot_target
+
+    def spy_validate(record):
+        order.append("validate")
+        return orig_validate(record)
+
+    def spy_resolve_target(record, view):
+        order.append("resolve-target")
+        return orig_resolve_target(record, view)
+
+    def spy_resolve_snapshot(self, record, corpus_id):
+        order.append("resolve-snapshot")
+        return orig_resolve_snapshot(self, record, corpus_id)
+
+    monkeypatch.setattr(CorpusWriter, "_validated_retraction", staticmethod(spy_validate))
+    monkeypatch.setattr(CorpusWriter, "_resolve_retraction_target", staticmethod(spy_resolve_target))
+    monkeypatch.setattr(CorpusWriter, "_resolve_snapshot_target", spy_resolve_snapshot)
+
+    with pytest.raises(ImportRefused) as caught:
+        import_records(writer, [snap])
+
+    assert caught.value.member == snap.id
+    assert isinstance(caught.value.__cause__, RetractionTargetUnresolvable)
+    assert order == ["validate", "resolve-target", "resolve-snapshot"]
+
+
 def test_stale_stamp_member_refuses(writer_with_port):
     stale = prop("stale")
     stale.facets[stored.PROPOSITION_FACET]["operator"] = "forged"
