@@ -175,6 +175,27 @@ class TestTheSeam:
         with pytest.raises(ActorMismatch):
             writer.attest_coreference(node)
 
+    @pytest.mark.parametrize(
+        "bad_alias",
+        ["source:wrong-kind", "untyped", "coreference-attestation:"],
+        ids=["wrong-kind", "untyped", "empty-slug"],
+    )
+    def test_deprecated_id_must_carry_the_coreference_attestation_kind(self, writer, bad_alias):
+        node = attestation(token=f"event-{bad_alias}").model_copy(update={"deprecated_ids": [bad_alias]})
+        with pytest.raises(ValidationRefused) as caught:
+            writer.attest_coreference(node)
+        assert node.id in str(caught.value) and repr(bad_alias) in str(caught.value)
+        assert not writer.read_view.holds(node.id)
+        assert writer.read_view.resolve(bad_alias) is None
+
+    def test_same_kind_deprecated_id_is_admitted(self, writer):
+        node = attestation(token="event-same-kind").model_copy(
+            update={"deprecated_ids": ["coreference-attestation:old"]}
+        )
+        admitted = writer.attest_coreference(node)
+        assert admitted.deprecated_ids == ["coreference-attestation:old"]
+        assert writer.read_view.resolve("coreference-attestation:old") == admitted.id
+
 
 class TestTheSeamOverAWorldView:
     def test_a_pair_split_across_corpora_resolves_and_a_not_present_endpoint_names_its_corpus(self, tmp_path):

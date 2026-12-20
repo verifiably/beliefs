@@ -269,6 +269,13 @@ The kernel checks the reference without fetching the document. Readers
 accept all holders by default. Apply an acceptance policy to limit whose
 comparisons can affect a belief.
 
+Every write route that accepts caller-written records (`add`, `revise`,
+`supersede`, `retract`, `attest_coreference`, `import_bundle`, `relocation.move`
+and `relocation.consolidate`) also requires every entry in `deprecated_ids` to
+parse as `<kind>:<local>` with its record's `kind`, refusing a cross-kind or
+untyped alias with `ValidationRefused` naming the record and the alias (wrapped
+in `ImportRefused` on `import_bundle`).
+
 Every world or prose write through `add`, `supersede`, `retract`,
 `attest_coreference`, `import_bundle`, acquisition, a `move`'s destination
 preflight or `relocation.consolidate` also checks each edge of the record

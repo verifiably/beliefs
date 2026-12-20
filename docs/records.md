@@ -30,9 +30,13 @@ effect, and a read through a `ReadView` is refused when the pinned base is not t
 one the runtime ships.
 
 Each record is a `nodes` node. The fields this document uses are `id`, written
-`<kind>:<local>`; `uid`; `kind`; `title`; `body`; `relations`; and `facets`, a
-mapping from facet key to payload. A record must render to Markdown and parse back
-to an equal node, and one that does not is refused.
+`<kind>:<local>`; `uid`; `kind`; `title`; `body`; `relations`; `deprecated_ids`;
+and `facets`, a mapping from facet key to payload. Each entry in `deprecated_ids`
+must be a valid `<kind>:<local>` identifier carrying its record's `kind`; a
+deprecated id with another kind prefix or without a valid kind prefix is refused
+at the write boundary (`ValidationRefused`, wrapped in `ImportRefused` on
+import). A record must render to Markdown and parse back to an equal node, and
+one that does not is refused.
 
 ## Record kinds
 

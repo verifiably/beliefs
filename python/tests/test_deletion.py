@@ -146,8 +146,8 @@ def test_delete_refuses_a_missing_target(writer):
 
 def test_delete_resolves_a_deprecated_id_to_the_live_record(writer):
     # A ref that resolves through `deprecated_ids` deletes the record it resolves to.
-    node = writer.add(_node().model_copy(update={"deprecated_ids": ["note:old-name"]}))
-    writer.delete("note:old-name")
+    node = writer.add(_node().model_copy(update={"deprecated_ids": ["discussion:old-name"]}))
+    writer.delete("discussion:old-name")
     assert writer.read_view.resolve(node.id) is None
 
 

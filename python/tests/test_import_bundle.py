@@ -297,6 +297,25 @@ def test_bundle_member_cannot_repeat_a_deprecated_id(writer_with_port):
     assert not writer_with_port.read_view.holds(malformed.id)
 
 
+@pytest.mark.parametrize(
+    "bad_alias",
+    ["dataset:other", "untyped", "proposition:"],
+    ids=["wrong-kind", "untyped", "empty-slug"],
+)
+def test_bundle_member_deprecated_id_must_carry_its_records_kind(writer_with_port, bad_alias):
+    malformed = prop("wrong-alias").model_copy(update={"deprecated_ids": [bad_alias]})
+
+    with pytest.raises(ImportRefused) as caught:
+        import_records(writer_with_port, [malformed])
+
+    assert caught.value.member == malformed.id
+    assert isinstance(caught.value.__cause__, ValidationRefused)
+    assert malformed.id in str(caught.value) and repr(bad_alias) in str(caught.value)
+    assert caught.value.report_ref is not None
+    assert Recorder.plans == []
+    assert not writer_with_port.read_view.holds(malformed.id)
+
+
 def test_bundle_relation_resolves_through_an_arriving_deprecated_id(writer_with_port):
     dataset = stored.dataset_node(
         title="current",

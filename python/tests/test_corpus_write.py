@@ -1508,7 +1508,11 @@ class TestTheAssumptionsRegister:
         else:
             dataset = stored.dataset_node(title="aliased", resources=pinned("aliased"))
             dataset.deprecated_ids.append(register.id)
-            receiver.add(dataset)
+            with pytest.raises(ValidationRefused, match=register.id):
+                receiver.add(dataset)
+            # Raw-written wrong-kind aliases on disk still refuse at spec add.
+            raw_write(receiver.root, dataset)
+            receiver._reconstruct()
             reason = "not a register"
         with pytest.raises(RegisterNotCurrent, match=reason):
             receiver.add(stored.analysis_spec_node(spec))
@@ -1667,3 +1671,46 @@ def test_measurement_kind_mints_through_add(tmp_path, kind, index):
     writer = _testing_writer(tmp_path)
     node = build(kind, values()[index])
     assert writer.add(node).id == node.id
+
+
+@pytest.mark.parametrize(
+    "bad_alias",
+    ["proposition:other", "untyped", "dataset:", "", ":no-kind", "dataset: bad slug"],
+    ids=["wrong-kind", "untyped", "empty-slug", "empty", "missing-kind", "bad-slug"],
+)
+def test_add_refuses_deprecated_id_whose_kind_disagrees_or_lacks_prefix(writer, bad_alias):
+    dataset = stored.dataset_node(title="d", resources=pinned("d")).model_copy(update={"deprecated_ids": [bad_alias]})
+    with pytest.raises(ValidationRefused) as caught:
+        writer.add(dataset)
+    assert dataset.id in str(caught.value)
+    assert repr(bad_alias) in str(caught.value)
+    assert not writer.read_view.holds(dataset.id)
+
+
+@pytest.mark.parametrize("bad_alias", ["dataset:other", "untyped"], ids=["wrong-kind", "untyped"])
+def test_supersede_and_revise_refuse_cross_kind_or_untyped_deprecated_ids(writer, bad_alias):
+    from fixtures_cut4 import raw_write
+
+    first = writer.add(stored.proposition_node("p1", title="p1", claim={"operator": "affects"}))
+    successor = stored.proposition_node("p2", title="p2", claim={"operator": "affects"}).model_copy(
+        update={"deprecated_ids": [bad_alias]}
+    )
+    with pytest.raises(ValidationRefused) as caught:
+        writer.supersede(successor, of=first.id)
+    assert successor.id in str(caught.value) and repr(bad_alias) in str(caught.value)
+    assert not writer.read_view.holds(successor.id)
+
+    bad_candidate = first.model_copy(update={"title": "updated", "deprecated_ids": [bad_alias]})
+    with pytest.raises(ValidationRefused) as caught:
+        writer.revise(bad_candidate)
+    assert first.id in str(caught.value) and repr(bad_alias) in str(caught.value)
+
+    raw_dataset = stored.dataset_node(title="raw", resources=pinned("raw")).model_copy(
+        update={"deprecated_ids": [bad_alias if bad_alias == "untyped" else "proposition:other"]}
+    )
+    raw_write(writer.root, stored.stamp_semantic_identity(raw_dataset))
+    writer._reconstruct()
+    revised_dataset = writer.read_view.get(raw_dataset.id).model_copy(update={"title": "revised"})
+    with pytest.raises(ValidationRefused) as caught:
+        writer.revise(revised_dataset)
+    assert raw_dataset.id in str(caught.value)
