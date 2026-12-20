@@ -168,10 +168,8 @@ def test_open_invocations_lists_every_unclosed_one_in_order(tmp_path):
     path.parent.mkdir(parents=True)
     writer = LedgerWriter(path)
     writer.append(open_line())
-    for name in ("A", "B", "C"):
-        writer.append(
-            {"line": "invocation-open", "invocation": name, "command": "mint", "input_digest": DIGEST, "at": AT}
-        )
+    writer.append(invocation_open("A"))
+    writer.append(invocation_open("B"))
     writer.append(
         {
             "line": "invocation-close",
@@ -179,6 +177,7 @@ def test_open_invocations_lists_every_unclosed_one_in_order(tmp_path):
             "outcome": {"refusal": {"code": "x", "message": "m", "data": {}}},
         }
     )
+    writer.append(invocation_open("C"))
     writer.close()
     reader = open_ledger_reader(tmp_path, SESSION)
     assert reader.open_invocations == ("A", "C") and reader.closed is False
@@ -935,6 +934,43 @@ def test_sharing_event_must_name_the_current_invocation(tmp_path, line):
     write_ledger(tmp_path, open_line(), invocation_open("A"), invocation_open("B"), line())
     with pytest.raises(LedgerMalformed, match="line 4.*not the current invocation"):
         open_ledger_reader(tmp_path, SESSION)
+
+
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        pytest.param(
+            ledger_bytes(open_line(), invocation_open("A"), invocation_open("B"), act("A")),
+            "line 4",
+            id="act-for-abandoned-invocation-while-another-is-current",
+        ),
+        pytest.param(
+            ledger_bytes(open_line(), invocation_open("A"), invocation_open("B"), invocation_close("A")),
+            "line 4",
+            id="invocation-close-for-abandoned-invocation-while-another-is-current",
+        ),
+        pytest.param(
+            ledger_bytes(open_line(), invocation_open("A"), invocation_open("B"), invocation_close("B"), act("A")),
+            "line 5",
+            id="act-for-abandoned-invocation-after-current-closed",
+        ),
+        pytest.param(
+            ledger_bytes(
+                open_line(), invocation_open("A"), invocation_open("B"), invocation_close("B"), invocation_close("A")
+            ),
+            "line 5",
+            id="invocation-close-for-abandoned-invocation-after-current-closed",
+        ),
+    ],
+)
+def test_act_and_invocation_close_must_name_the_current_invocation(tmp_path, raw, message):
+    path = ledger_path(tmp_path, SESSION)
+    path.parent.mkdir(parents=True)
+    path.write_bytes(raw)
+    with pytest.raises(LedgerMalformed, match=f"{message}.*not the current invocation"):
+        open_ledger_reader(tmp_path, SESSION)
+    evidence = read_ledger_evidence(tmp_path, SESSION)
+    assert type(evidence) is LedgerUnreadable and message in evidence.error
 
 
 @pytest.mark.parametrize("line", [artifact, confirmation])
