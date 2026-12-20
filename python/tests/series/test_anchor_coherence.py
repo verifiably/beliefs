@@ -1,5 +1,6 @@
 """Linked claim classes and retained classes are checked with their own evidence."""
 
+import re
 from copy import deepcopy
 from dataclasses import replace
 from fractions import Fraction as F
@@ -317,3 +318,24 @@ def test_diagnostic_refuses_canonical_duplicate_classes(profiles):
     bindings["anchor"] = RuleAnchor(anchor.rule, (canonical, Referent(A.sort, "EX:e\u0301")))
     with pytest.raises(SeriesRefused, match="classes must be distinct"):
         diagnose(case, bindings, profile)
+
+
+@pytest.mark.parametrize("route", ["diagnostic", "build"])
+def test_anchor_row_class_matching_uses_identifier_class_dotall(profiles, route):
+    from .test_coverage import diagnose
+
+    profile = profiles(unicode_classes=True)
+    identifier_class = profile.sorts[A.sort].identifier_class
+    assert identifier_class is not None
+    multiline = Referent(A.sort, "EX:line1\nline2")
+    assert re.fullmatch(identifier_class.pattern, multiline.term) is None
+    assert identifier_class.matches(multiline.term)
+
+    case, bindings = linked_case(profile, classes=(multiline,))
+    if route == "diagnostic":
+        result = diagnose(case, bindings, profile)
+        assert result.retained_keys == ("0", "1")
+    else:
+        value = build(case, bindings, profile, claim_for(profile, classes=(multiline,)))
+        assert value.event_coverage is not None
+        assert tuple(row.key for row in value.event_coverage.report) == ("0", "1")
