@@ -115,8 +115,12 @@ def _shipped_practice_errors(practices: Path) -> list[str]:
     return errors
 
 
+@pytest.mark.parametrize("name", ["label-free-exploration", "microarray-qa"])
+def test_each_named_practice_ships(name):
+    assert (PRACTICES / name / "PRACTICE.yaml").is_file()
+
+
 def test_the_shipped_practices_are_well_formed():
-    assert (PRACTICES / "microarray-qa" / "PRACTICE.yaml").is_file()
     assert _shipped_practice_errors(PRACTICES) == []
 
 

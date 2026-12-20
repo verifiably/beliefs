@@ -828,7 +828,9 @@ A practice carries procedure only. It never compiles into a profile.
 
 This repository ships its practices under `practices/<name>/`, outside the `beliefs`
 package: each directory holds a `PRACTICE.yaml` whose `practice` equals the directory
-name, and its `guidance` paths are relative to that directory. The shipped practice is
+name, and its `guidance` paths are relative to that directory. The shipped practices
+are `label-free-exploration`, a guide to exploring measurements before applying
+assigned labels and comparing the result with community annotations, and
 `microarray-qa`, a guide to quality-assessing expression microarray data. A consumer
 cites a practice by repository revision and path, for example
 `practices/microarray-qa/guide.md` at a full commit, and reads it at that revision
