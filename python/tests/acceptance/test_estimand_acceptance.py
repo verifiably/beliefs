@@ -1,7 +1,8 @@
 """V2 estimand authoring, frozen records and refusals on the certified volume.
 
-The final case retains the historical mm30 report as transition evidence;
-it does not claim a base-v2 recreation before the biology genesis exists.
+Includes a synthetic pre-grammar reader and audit refusal case over raw-written
+pre-grammar spec and assessment records, and a durable general-consumer
+estimand and assumptions-register round-trip case.
 """
 
 from __future__ import annotations
