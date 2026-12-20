@@ -1,8 +1,9 @@
 # Front door for tests. Full suite: `just test`. Gates: `just check` (hygiene, then lint
 # and typecheck) and `just gate` (check plus the suite). `just test-fast` is the
 # documented fast local loop; `just test-one <runner args>` is the focused loop.
-# A `.tt.toml` (absent: enabled) may skip the broad targets; `just test-full` and
-# `TT_FORCE=1 just gate` are the deliberate suite and full-gate routes (AGENTS.md).
+# A `.tt.toml` (absent: the project's stage decides) may skip the broad targets;
+# `just test-full` and `TT_FORCE=1 just gate` are the deliberate suite and full-gate
+# routes (AGENTS.md).
 # CI runs the full suites on every branch push; the push hook treats ci_suite_refs as
 # covered, and other pushes take the full local route, which tt policy may skip.
 #
