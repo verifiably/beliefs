@@ -90,7 +90,7 @@ if TYPE_CHECKING:
     from beliefs.world.epoch import Epoch
     from beliefs.world.read import BoundStamp
     from beliefs.world.registry import World
-    from beliefs.world.view import WorldReadView
+    from beliefs.world.view import DamageReport, WorldReadView
 
 __all__ = [
     "MALFORMEDNESS_CODES",
@@ -1147,6 +1147,24 @@ class _CapturedCitations:
         )
 
 
+def _append_construction_damage(
+    findings: list[Finding], corpus_id: str, report: DamageReport, *, remainder_audited: bool
+) -> None:
+    findings.extend(report.findings)
+    excluded_count = len({finding.ref for finding in report.findings})
+    remainder = "the remainder was audited" if remainder_audited else "the remainder was not audited"
+    findings.append(
+        Finding(
+            "error",
+            "corpus-damaged",
+            corpus_id,
+            f"construction:{excluded_count}",
+            f"{corpus_id}: {excluded_count} file(s) failed construction; {remainder}, "
+            "nothing was recomputed and no drift comparison was made",
+        )
+    )
+
+
 def audit_world(
     world: World,
     published: Epoch,
@@ -1199,6 +1217,8 @@ def audit_world(
             )
             continue
         if scope in ("base", "malformed"):
+            if report is not None:
+                _append_construction_damage(findings, corpus_id, report, remainder_audited=False)
             excluded.add(corpus_id)
             excluded_scope[corpus_id] = scope
             continue
@@ -1210,18 +1230,7 @@ def audit_world(
         malformed[corpus_id] = {finding.ref for finding in findings if finding.code in MALFORMEDNESS_CODES}
         malformed_codes[corpus_id] = {f.ref: f.code for f in findings if f.code in MALFORMEDNESS_CODES}
         if report is not None:
-            findings.extend(report.findings)
-            excluded_count = len({finding.ref for finding in report.findings})
-            findings.append(
-                Finding(
-                    "error",
-                    "corpus-damaged",
-                    corpus_id,
-                    f"construction:{excluded_count}",
-                    f"{corpus_id}: {excluded_count} file(s) failed construction; the remainder was audited, "
-                    "nothing was recomputed and no drift comparison was made",
-                )
-            )
+            _append_construction_damage(findings, corpus_id, report, remainder_audited=True)
             continue
         moved = drift.get(corpus_id)
         if moved is not None:

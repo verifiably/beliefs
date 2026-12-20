@@ -788,6 +788,59 @@ def test_an_excluded_holder_is_unresolved(tmp_path):
     assert f"({BETA} excluded:base)" in finding.detail
 
 
+def test_construction_damaged_corpus_excluded_at_base_scope_reports_both(tmp_path):
+    """A corpus failing construction that also pins a non-shipped base reports its
+    construction findings, `corpus-damaged`, and `profile-mismatch` (`base`), while
+    remaining excluded at scope `base` (remainder unaudited, `excluded:base` cause)."""
+    from dataclasses import replace
+
+    from beliefs.world import registry
+
+    world, roots, published, _d = _cross_world(tmp_path)
+    damage(roots[BETA], "parse-error")
+    raw_write(roots[BETA], stale("m-late"))
+    manifest = registry.load_manifest(roots[BETA])
+    pins = replace(manifest.profile, science_contract="science:" + "0" * 64)
+    (roots[BETA] / "corpus.yaml").write_bytes(registry.manifest_bytes(replace(manifest, profile=pins)))
+
+    audit = audit_world(world, published, evidence=NO_EVIDENCE, profile=WITH_BIOLOGY)
+
+    beta_findings = audit.corpora[BETA]
+    beta_codes = codes(beta_findings)
+    assert ("profile-mismatch", "base") in beta_codes
+    assert any(code == "parse-error" for code, _detail in beta_codes)
+    (damaged_finding,) = [f for f in beta_findings if f.code == "corpus-damaged"]
+    assert damaged_finding.severity == "error"
+    assert damaged_finding.ref == BETA
+    assert damaged_finding.detail == "construction:1"
+    assert "remainder was not audited" in damaged_finding.message
+    assert not any(code in ("semantic-hash-stale", "drift") for code, _detail in beta_codes)
+    (alpha_finding,) = [f for f in audit.corpora[ALPHA] if f.code.startswith("eligibility")]
+    assert (alpha_finding.severity, alpha_finding.code, alpha_finding.ref) == (
+        "warning",
+        "eligibility-unresolved",
+        "assessment:a",
+    )
+    assert f"({BETA} excluded:base)" in alpha_finding.detail
+
+
+def test_undamaged_corpus_excluded_at_base_scope_emits_no_corpus_damaged(tmp_path):
+    """When the supplied profile disagrees on base for an undamaged corpus, scope is
+    `base` with `report is None`: `profile-mismatch` is reported without `corpus-damaged`."""
+    from pathlib import Path
+
+    from beliefs.contract import load_base_contract
+    from beliefs.profile import compile_profile
+
+    world, _roots, published, _d = _cross_world(tmp_path)
+    old_base = load_base_contract(Path(__file__).resolve().parent / "fixtures/science-v6.yaml")
+    other_base_profile = compile_profile(old_base, ())
+
+    audit = audit_world(world, published, evidence=NO_EVIDENCE, profile=other_base_profile)
+
+    assert codes(audit.corpora[BETA]) == [("profile-mismatch", "base")]
+
+
 def test_an_absent_producer_keeps_the_dataset_produced(tmp_path):
     d = _observed("own")
     p = stored.proposition_node("p", title="p", claim={"operator": "affects"})
