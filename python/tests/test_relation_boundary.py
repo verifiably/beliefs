@@ -199,32 +199,66 @@ class TestOwnAliasAndIdentifierCorrection:
         ]
         assert rel_findings == []
 
-    def test_run_with_source_deprecated_id_owns_alias_under_run_kind_only(self, tmp_path):
+    def test_run_with_deprecated_id_owns_alias_under_run_kind_and_refuses_cross_kind_alias(self, tmp_path):
+        from fixtures_cut4 import raw_write
+
+        from beliefs.errors import ValidationRefused
+
         w_ok = _open_writer(tmp_path / "ok")
         run_ok = stored.run_node("r-ok", title="r-ok", spec="analysis-spec:s1").model_copy(
             update={
-                "deprecated_ids": ["source:old"],
-                "relations": [Relation(source="source:old", predicate=stored.OBSERVES, target="dataset:d1")],
+                "deprecated_ids": ["run:old"],
+                "relations": [Relation(source="run:old", predicate=stored.OBSERVES, target="dataset:d1")],
             }
         )
         run_ok = stored.stamp_semantic_identity(run_ok)
         admitted = w_ok.add(run_ok)
         assert admitted.id == run_ok.id
         assert [(r.source, r.predicate, r.target) for r in admitted.relations] == [
-            ("source:old", stored.OBSERVES, "dataset:d1")
+            ("run:old", stored.OBSERVES, "dataset:d1")
         ]
 
         w_bad = _open_writer(tmp_path / "bad")
         run_bad = stored.run_node("r-bad", title="r-bad", spec="analysis-spec:s1").model_copy(
             update={
-                "deprecated_ids": ["source:old"],
-                "relations": [Relation(source="source:old", predicate=stored.MEMBER_OF, target="dataset:d1")],
+                "deprecated_ids": ["run:old"],
+                "relations": [Relation(source="run:old", predicate=stored.MEMBER_OF, target="dataset:d1")],
             }
         )
         run_bad = stored.stamp_semantic_identity(run_bad)
         with pytest.raises(RelationSignatureRefused) as caught:
             w_bad.add(run_bad)
         assert caught.value.reason == "source-kind"
+
+        w_cross = _open_writer(tmp_path / "cross")
+        cross_ok = stored.stamp_semantic_identity(
+            stored.run_node("r-cross", title="r-cross", spec="analysis-spec:s1").model_copy(
+                update={
+                    "deprecated_ids": ["source:old"],
+                    "relations": [Relation(source="source:old", predicate=stored.OBSERVES, target="dataset:d1")],
+                }
+            )
+        )
+        with pytest.raises(ValidationRefused, match="source:old"):
+            w_cross.add(cross_ok)
+        cross_bad = stored.stamp_semantic_identity(
+            stored.run_node("r-cross-bad", title="r-cross-bad", spec="analysis-spec:s1").model_copy(
+                update={
+                    "deprecated_ids": ["source:old-bad"],
+                    "relations": [Relation(source="source:old-bad", predicate=stored.MEMBER_OF, target="dataset:d1")],
+                }
+            )
+        )
+        with pytest.raises(ValidationRefused, match="source:old-bad"):
+            w_cross.add(cross_bad)
+        raw_write(w_cross.root, cross_ok)
+        raw_write(w_cross.root, cross_bad)
+        findings = [
+            (f.ref, f.code)
+            for f in corpus.corpus_check(ReadView.opened_at(w_cross.root), WITH_BIOLOGY)
+            if f.code.startswith("relation-")
+        ]
+        assert findings == [(cross_bad.id, "relation-source-kind")]
 
 
 class TestProseConsolidateAssessmentAndRetraction:

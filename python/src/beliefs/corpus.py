@@ -45,9 +45,18 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Literal, Protocol, cast, final
 
 from nodes.core.corpus import Corpus
-from nodes.core.errors import CollisionError, ExecutionError, FacetError, PlanRefusedError, RefError, UnknownKindError
+from nodes.core.errors import (
+    CollisionError,
+    ExecutionError,
+    FacetError,
+    IdError,
+    PlanRefusedError,
+    RefError,
+    UnknownKindError,
+)
 from nodes.core.errors import ValidationError as NodesValidationError
 from nodes.core.frontmatter import node_from_markdown, node_to_markdown
+from nodes.core.ids import NodeId
 from nodes.core.node import Node
 from nodes.core.relations import Relation
 from nodes.core.structural_index import Index, ResolvedEdge
@@ -4180,7 +4189,7 @@ class CorpusWriter:
                 raise ValidationRefused(f"{record.id}: refused by coreference shape validation: {caught}") from caught
             self._controlled_coreference(record, attestation)
             self._resolve_coreference_endpoints(record, attestation, self._view if view is None else view)
-            self._refuse(record, document_validated=True)
+            self._refuse(record)
             return self._corpus.add(record)
 
     def correct_identifier(self, ref: str, identifiers: Mapping[str, object], *, grounds: str) -> Node:
@@ -5574,11 +5583,24 @@ class CorpusWriter:
     @staticmethod
     def _refuse_invalid(node: Node) -> None:
         """`nodes`' document validation, wrapped so no `nodes` exception escapes
-        raw. The held profile validates registry membership separately."""
+        raw, plus the kernel's kind-agreement check on `deprecated_ids`. The
+        held profile validates registry membership separately."""
         try:
             Node.model_validate(node.model_dump(warnings="error"))
         except (NodesValidationError, PydanticValidationError, PydanticSerializationError) as caught:
             raise ValidationRefused(f"{node.id}: refused by document validation: {caught}") from caught
+        for deprecated_id in node.deprecated_ids:
+            try:
+                parsed = NodeId.parse(deprecated_id)
+            except IdError as caught:
+                raise ValidationRefused(
+                    f"{node.id}: deprecated id {deprecated_id!r} is not a valid typed id: {caught}"
+                ) from caught
+            if parsed.kind != node.kind:
+                raise ValidationRefused(
+                    f"{node.id}: deprecated id {deprecated_id!r} carries kind {parsed.kind!r}, "
+                    f"not the record's kind {node.kind!r}"
+                )
 
     def _refuse_collision(self, node: Node) -> None:
         try:

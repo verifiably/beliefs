@@ -412,6 +412,44 @@ def test_consolidate_unions_relations_on_prose_replicas(tmp_path):
     ]
 
 
+@pytest.mark.parametrize("bad_alias", ["proposition:wrong", "untyped"], ids=["wrong-kind", "untyped"])
+def test_move_and_consolidate_refuse_raw_written_cross_kind_deprecated_ids(tmp_path, bad_alias):
+    from dataset_fixtures import pinned
+    from fixtures_cut4 import raw_write
+
+    from beliefs.errors import ValidationRefused
+
+    src = _writer(tmp_path / "move-src", domains=PINS.domains)
+    dst = _writer(tmp_path / "move-dst", domains=PINS.domains)
+    raw = stored.stamp_semantic_identity(
+        stored.dataset_node(title="raw", resources=pinned("raw")).model_copy(update={"deprecated_ids": [bad_alias]})
+    )
+    raw_write(src.root, raw)
+    src._reconstruct()
+    with pytest.raises(ValidationRefused) as caught:
+        relocation.move(src, dst, raw.id, **MOVE_FIELDS)
+    assert raw.id in str(caught.value) and repr(bad_alias) in str(caught.value)
+    assert src.read_view.holds(raw.id) and not dst.read_view.holds(raw.id)
+
+    for corrupt_side in ("keep", "other"):
+        keep_writer = _writer(tmp_path / f"cons-{corrupt_side}-keep", domains=PINS.domains)
+        other_writer = _writer(tmp_path / f"cons-{corrupt_side}-other", domains=PINS.domains)
+        clean = stored.stamp_semantic_identity(stored.dataset_node(title="dup", resources=pinned("dup")))
+        corrupt = stored.stamp_semantic_identity(clean.model_copy(update={"deprecated_ids": [bad_alias]}))
+        if corrupt_side == "keep":
+            raw_write(keep_writer.root, corrupt)
+            keep_writer._reconstruct()
+            other_writer.add(clean)
+        else:
+            keep_writer.add(clean)
+            raw_write(other_writer.root, corrupt)
+            other_writer._reconstruct()
+        with pytest.raises(ValidationRefused) as caught:
+            relocation.consolidate((keep_writer, clean.id), (other_writer, clean.id), **CONSOLIDATE_FIELDS)
+        assert clean.id in str(caught.value) and repr(bad_alias) in str(caught.value)
+        assert keep_writer.read_view.holds(clean.id) and other_writer.read_view.holds(clean.id)
+
+
 def test_consolidate_refuses_a_domain_facet_across_identities(tmp_path):
     keep_writer = _writer(
         tmp_path / "domain" / "keep",
