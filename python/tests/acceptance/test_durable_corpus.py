@@ -236,11 +236,50 @@ class TestTheUncertifiedTupleFailsClosed:
             shutil.rmtree(metadata_root_for(root), ignore_errors=True)
 
     def test_science_holds_no_tuple_data_of_its_own(self):
+        import ast
+
         import beliefs.root as composition_root
 
+        def check_no_local_tuple_data(source: str) -> None:
+            for forbidden in ("DurabilityAllowlist", "AllowlistEntry", "ext4"):
+                assert forbidden not in source
+            tree = ast.parse(source)
+            # `root.py` may forward `atoms.fs.volume.CERTIFIED_ALLOWLIST` (e.g.
+            # to `classify_carrier_under_lock`), but must never define, bind,
+            # reassign, or import `CERTIFIED_ALLOWLIST` from anywhere else.
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom):
+                    for alias in node.names:
+                        if alias.name == "CERTIFIED_ALLOWLIST" or alias.asname == "CERTIFIED_ALLOWLIST":
+                            assert (
+                                node.level == 0
+                                and node.module == "atoms.fs.volume"
+                                and alias.name == "CERTIFIED_ALLOWLIST"
+                                and alias.asname is None
+                            )
+                elif isinstance(node, ast.Import):
+                    for alias in node.names:
+                        assert alias.name != "CERTIFIED_ALLOWLIST" and alias.asname != "CERTIFIED_ALLOWLIST"
+                elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    assert node.name != "CERTIFIED_ALLOWLIST"
+                elif isinstance(node, ast.arg):
+                    assert node.arg != "CERTIFIED_ALLOWLIST"
+                elif isinstance(node, ast.Name) and node.id == "CERTIFIED_ALLOWLIST":
+                    assert isinstance(node.ctx, ast.Load)
+
         source = Path(composition_root.__file__).read_text(encoding="utf-8")
-        for forbidden in ("CERTIFIED_ALLOWLIST", "DurabilityAllowlist", "AllowlistEntry", "ext4"):
-            assert forbidden not in source
+        check_no_local_tuple_data(source)
+        assert "CERTIFIED_ALLOWLIST" not in composition_root.__all__
+        for bad in (
+            "CERTIFIED_ALLOWLIST = ()\n",
+            "from other.module import CERTIFIED_ALLOWLIST\n",
+            "from atoms.fs.volume import CERTIFIED_ALLOWLIST as ALIAS\n",
+            "def CERTIFIED_ALLOWLIST(): pass\n",
+            "x = DurabilityAllowlist()\n",
+            "fs = 'ext4'\n",
+        ):
+            with pytest.raises(AssertionError):
+                check_no_local_tuple_data(bad)
 
 
 class TestTheMintedRecordsReadBack:

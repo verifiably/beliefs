@@ -473,6 +473,7 @@ def test_every_builder_facet_is_declared(corpora, acquisition_report):
 
     from beliefs.composite import CompositeNode, build_composite
     from beliefs.corpus import CoordinationResolver
+    from beliefs.dataset_overlap import dataset_overlap
     from beliefs.register import AssumptionsRegister, RegisterEntry
     from beliefs.resolution import build_snapshot
     from beliefs.runrecord import projection_text
@@ -501,6 +502,23 @@ def test_every_builder_facet_is_declared(corpora, acquisition_report):
             _assertion("source:s", "proposition:p", quote="Recorded value"), title="a source assertion"
         ),
         "dataset_node": acquired("d", ACTOR),
+        "dataset_overlap_node": stored.dataset_overlap_node(
+            dataset_overlap(
+                left=dataset_ref("a"),
+                right=dataset_ref("b"),
+                recorded_by=ACTOR,
+                unit="measurement",
+                relation="shared",
+                basis="measurement-match",
+                evidence={
+                    "locator": "report:arrays",
+                    "sha256": "a" * 64,
+                    "method": "comparison-v1",
+                    "span": "table 1",
+                },
+            ),
+            title="Overlap",
+        ),
         "run_node": producing("r", dataset_ref("x")),
         "run_publication_node": stored.run_publication_node(
             "rp", title="rp", projection=projection_text(closure).decode(), spec="analysis-spec:s"
