@@ -1171,11 +1171,41 @@ def test_tree_write_refuses_on_a_read_only_store_and_recheck_still_finds(certifi
     assert read_lifecycle_state(replica) is LifecycleState.READ_ONLY_SERVICEABLE
     replicated = replace(ctx, store_root=replica)
     before = tuple(sorted(path.relative_to(replica) for path in replica.rglob("*")))
-    with pytest.raises(StoreWriteRefused, match="does not grant writability"):
+    with pytest.raises(StoreWriteRefused, match="does not grant writability") as caught:
         tree_write(replicated, location, tree, sources)
+    assert caught.value.location == location.canonical()
     assert tuple(sorted(path.relative_to(replica) for path in replica.rglob("*"))) == before
     found = recheck_tree(replicated, location)
     assert isinstance(found, PublishedObservation) and found.record.outcome == Found(location.digest())
+
+
+@pytest.mark.parametrize("phase", ["ensure-root", "register-tree"])
+def test_tree_write_normalizes_root_and_registration_refusals(certified_work, tmp_path, phase):
+    from beliefs.tree import OBJECT_PREFIX, tree_record_path
+
+    ctx, store_id = context(certified_work)
+    tree, sources = _tree_of(tmp_path, {"a.txt": b"alpha"})
+    location = _locator(store_id, tree)
+    detail = "root lifecycle state read-only-serviceable does not grant writability"
+
+    if phase == "ensure-root":
+
+        def refusing_ensure(_root, _objects):
+            raise StoreWriteRefused(f"{OBJECT_PREFIX}/", detail)
+
+        seam = replace(ctx.seam, store_ensure_objects=refusing_ensure)
+    else:
+
+        def refusing_register(_root, _tree, _intent):
+            raise StoreWriteRefused(tree_record_path(location.tree), detail)
+
+        seam = replace(ctx.seam, store_register_tree=refusing_register)
+
+    with pytest.raises(StoreWriteRefused) as caught:
+        tree_write(replace(ctx, seam=seam), location, tree, sources)
+    assert caught.value.location == location.canonical()
+    assert caught.value.detail == detail
+    assert not _observation_files(ctx)
 
 
 def test_a_regular_file_at_an_object_bucket_refuses(certified_work, tmp_path):
@@ -1220,8 +1250,9 @@ def test_a_reseal_refuses_when_the_record_and_chain_disagree(certified_work, tmp
         record.unlink()
     before = science_root._inspect_registered(ctx.store_root)
     observed = _observation_files(ctx)
-    with pytest.raises(StoreWriteRefused):
+    with pytest.raises(StoreWriteRefused) as caught:
         tree_write(ctx, location, tree, sources)
+    assert caught.value.location == location.canonical()
     assert science_root._inspect_registered(ctx.store_root) == before
     assert _observation_files(ctx) == observed
 

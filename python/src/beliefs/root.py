@@ -186,7 +186,7 @@ from beliefs.profile import ProfileSpec
 from beliefs.runrecord import GuardedCommit
 from beliefs.series.evidence import SeriesStoreRead
 from beliefs.series.types import SeriesRefused
-from beliefs.tree import TREE_RECORD_PREFIX, object_path, tree_record_bytes, tree_record_path
+from beliefs.tree import OBJECT_PREFIX, TREE_RECORD_PREFIX, object_path, tree_record_bytes, tree_record_path
 from beliefs.world import (
     AdmissionRecord,
     CorpusSubject,
@@ -1310,7 +1310,7 @@ def _require_store_path(name: str, path: str) -> None:
 
 
 OBJECTS_REFUSAL = "objects/ is written only by tree-write"
-OBJECTS_PREFIX = "objects/sha256/"
+OBJECTS_PREFIX = f"{OBJECT_PREFIX}/"
 
 
 def _refuse_object_path(path: str) -> None:

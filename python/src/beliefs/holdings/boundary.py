@@ -53,7 +53,7 @@ from beliefs.holdings.transport import (
 )
 from beliefs.permit import Authority, require_actor
 from beliefs.profile import ProfileSpec
-from beliefs.tree import Tree, object_path, parse_tree_file, tree_digest, tree_file_bytes
+from beliefs.tree import OBJECT_PREFIX, Tree, object_path, parse_tree_file, tree_digest, tree_file_bytes
 from beliefs.world.anchors import parse_store_genesis
 
 HOLDINGS_INTENT_DOMAIN = "science.holdings-intent.v1"
@@ -389,8 +389,16 @@ def tree_write(
     _bind(ctx, location)
     file_bytes = tree_file_bytes(tree)
     tree_object = ObjectSource(f"sha256:{location.tree}", len(file_bytes), lambda: BytesIO(file_bytes))
-    ctx.seam.store_ensure_objects(ctx.store_root, (*objects.values(), tree_object))
-    ctx.seam.store_register_tree(ctx.store_root, location.tree, intent)
+    try:
+        ctx.seam.store_ensure_objects(ctx.store_root, (*objects.values(), tree_object))
+    except StoreWriteRefused as caught:
+        if caught.location == f"{OBJECT_PREFIX}/":
+            raise StoreWriteRefused(location.canonical(), caught.detail) from caught.__cause__
+        raise
+    try:
+        ctx.seam.store_register_tree(ctx.store_root, location.tree, intent)
+    except StoreWriteRefused as caught:
+        raise StoreWriteRefused(location.canonical(), caught.detail) from caught.__cause__
     return _publish(ctx, location, Found(location.digest()), token, intent, standing, expected=location.digest())
 
 

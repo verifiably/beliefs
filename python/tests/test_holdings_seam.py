@@ -539,3 +539,16 @@ def test_store_register_tree_refuses_a_malformed_digest(certified_work):
     with pytest.raises(MalformedRecord):
         holdings_seam().store_register_tree(root, "../outside", "f" * 64)
     assert not (root / "objects").exists()
+
+
+def test_store_register_tree_refuses_a_root_without_writability(certified_work):
+    from beliefs.tree import tree_record_path
+
+    root = _store(certified_work)
+    cold = certified_work / "cold-register-tree"
+    shutil.copytree(root, cold, symlinks=True)
+    tree = "ab" * 32
+    with pytest.raises(StoreWriteRefused, match="does not grant writability") as caught:
+        holdings_seam().store_register_tree(cold, tree, "f" * 64)
+    assert caught.value.location == tree_record_path(tree)
+    assert not (cold / "objects").exists()
