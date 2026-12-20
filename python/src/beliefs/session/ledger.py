@@ -713,13 +713,14 @@ def _decode_json_line(chunk: bytes, number: int) -> object:
 def _parse(session_id: str, raw: bytes) -> LedgerReader:
     """Parse every complete line, refusing both a malformed line's own shape
     (`_validated_line`) and a line the writer's protocol can never produce:
-    an `act` or `invocation-close` naming an invocation never opened or
-    already closed, a repeated `invocation-open`, a `select` naming an
-    invocation never opened, one naming anything but the current invocation
-    (the writer's currency, replayed), a second `select` in one invocation,
-    a sharing event naming anything but the current invocation, or
-    any line after `session-close` (fail-early forbids salvaging any of
-    these rather than tolerating and reporting around them)."""
+    an `act` or `invocation-close` naming an invocation never opened,
+    already closed, or not the current invocation (the writer's currency,
+    replayed), a repeated `invocation-open`, a `select` naming an
+    invocation never opened or not the current invocation, a second `select`
+    in one invocation, a sharing event naming anything but the current
+    invocation, or any line after `session-close` (fail-early forbids
+    salvaging any of these rather than tolerating and reporting around
+    them)."""
     if not raw:
         raise LedgerMalformed("line 1: the ledger is empty; no session-open")
     torn_tail = not raw.endswith(b"\n")
@@ -751,6 +752,10 @@ def _parse(session_id: str, raw: bytes) -> LedgerReader:
                     raise LedgerMalformed(f"line {number}: act names invocation {invocation!r}, never opened")
                 if invocation in closed:
                     raise LedgerMalformed(f"line {number}: act names invocation {invocation!r}, already closed")
+                if invocation != current:
+                    raise LedgerMalformed(
+                        f"line {number}: act names invocation {invocation!r}, not the current invocation ({current!r})"
+                    )
             elif kind == "invocation-close":
                 invocation = str(validated["invocation"])
                 if invocation not in opened:
@@ -759,9 +764,12 @@ def _parse(session_id: str, raw: bytes) -> LedgerReader:
                     )
                 if invocation in closed:
                     raise LedgerMalformed(f"line {number}: invocation {invocation!r} is already closed")
+                if invocation != current:
+                    raise LedgerMalformed(
+                        f"line {number}: invocation-close names invocation {invocation!r}, not the current invocation ({current!r})"
+                    )
                 closed.add(invocation)
-                if invocation == current:
-                    current = None
+                current = None
             elif kind == "select":
                 invocation = str(validated["invocation"])
                 if invocation not in opened:
