@@ -34,7 +34,7 @@ _PMID = re.compile(r"^[1-9][0-9]*$")
 _ISBN_PREFIX = re.compile(r"^isbn:", re.IGNORECASE)
 _ISBN10 = re.compile(r"^[0-9]{9}[0-9X]$")
 _ISBN13 = re.compile(r"^97[89][0-9]{10}$")
-_ACCESSION = re.compile(r"^[A-Z]+[A-Z0-9_.]*$")
+_ACCESSION = re.compile(r"^[A-Z]+[A-Z0-9_.]*(?:-[A-Z0-9][A-Z0-9_.]*)*$")
 
 # `provider` is `<registry>:<local>`. The registry table is closed and each registry owns its local
 # syntax; every class below is ASCII-only. The reader judges spelling, never product identity: whether a
@@ -110,7 +110,13 @@ def _isbn(value: object) -> str:
 def _accession(value: object) -> str:
     remainder = _remainder("accession", value, re.compile(r"^$")).upper()
     if not _ACCESSION.match(remainder):
-        raise _refuse("accession", value, "malformed", "an accession is letters then letters, digits, `_` or `.`")
+        raise _refuse(
+            "accession",
+            value,
+            "malformed",
+            "an accession is letters then letters, digits, `_` or `.`, optionally joined by single hyphens "
+            "into segments starting with a letter or digit",
+        )
     return remainder
 
 
