@@ -739,3 +739,34 @@ class TestProviderIdentifiers:
         assert arrived.uid == minted.uid and arrived.deprecated_ids == [ADDR_P]
         assert stored.identifier_corrections(arrived) == stored.identifier_corrections(corrected)
         assert right.read_view.resolve(ADDR_P) == corrected.id
+
+
+class TestHyphenatedAccessions:
+    """Stored-read and audit round trips for hyphenated accessions (e.g. ArrayExpress, BioStudies)."""
+
+    def test_stored_hyphenated_accession_reads_back_and_passes_corpus_check(self, writer):
+        minted = writer.add(stored.source_node(title="ArrayExpress study", identifiers={"accession": "e-mtab-4032"}))
+        expected = source.source_address({"accession": "E-MTAB-4032"})
+        assert minted.id == expected
+        read_back = writer.read_view.get(minted.id)
+        assert read_back.facets[stored.SOURCE_FACET] == {"identifiers": {"accession": "E-MTAB-4032"}}
+        assert corpus_check(writer.read_view, BASE) == ()
+
+    @pytest.mark.parametrize("bad_value", ["E--MTAB", "E-MTAB-", "E-_X", "e-mtab-4032"])
+    def test_stored_read_refuses_malformed_or_non_canonical_hyphenated_accession(self, writer, bad_value):
+        minted = writer.add(stored.source_node(title="ArrayExpress study", identifiers={"accession": "E-MTAB-4032"}))
+
+        def mutate(node):
+            node.facets[stored.SOURCE_FACET]["identifiers"]["accession"] = bad_value
+            stored.stamp_semantic_identity(node)
+
+        raw_edit_history(writer, minted.id, mutate)
+        with pytest.raises(FacetPayloadRefused) as caught:
+            writer.read_view.get(minted.id)
+        assert "accession" in str(caught.value)
+        assert any(
+            finding.code == "facet-payload-malformed"
+            and finding.ref == minted.id
+            and finding.detail == stored.SOURCE_FACET
+            for finding in corpus_check(writer.read_view, BASE)
+        )

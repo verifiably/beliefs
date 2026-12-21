@@ -75,18 +75,34 @@ class TestNormalizeIsbn:
 
 
 class TestNormalizeAccession:
-    @pytest.mark.parametrize("spelling", ["gse12345", " GSE12345 ", "nc_000913.3"])
+    @pytest.mark.parametrize(
+        "spelling",
+        [
+            "gse12345",
+            " GSE12345 ",
+            "nc_000913.3",
+            "E-MTAB-4032",
+            "e-mtab-4032",
+            "S-BSST123",
+            "E-GEOD-24080",
+            "gse-123",
+        ],
+    )
     def test_folds(self, spelling):
         assert source.normalize("accession", spelling) == spelling.strip().upper()
 
     def test_versioned_and_unversioned_stay_distinct(self):
         assert source.normalize("accession", "NC_000913.3") != source.normalize("accession", "NC_000913")
 
-    @pytest.mark.parametrize("bad", ["12345", "GSE 123", "gse-123", "_GSE"])
+    @pytest.mark.parametrize(
+        "bad",
+        ["12345", "GSE 123", "_GSE", "E-", "-E", "E--MTAB", "E-MTAB-", "E-_X", "E-.X"],
+    )
     def test_malformed(self, bad):
         with pytest.raises(IdentifierMalformed) as caught:
             source.normalize("accession", bad)
         assert caught.value.reason == "malformed"
+        assert "single hyphens" in str(caught.value)
 
 
 class TestNormalizeProvider:
@@ -348,6 +364,10 @@ class TestBasisAndAddress:
         assert (
             source.source_address({"pmid": "12345"})
             == "source:8e2aa77202899912130944e03f698206f93ec6faaf4d8c1e6847b9eec5e65db9"
+        )
+        assert (
+            source.source_address({"accession": "E-MTAB-4032"})
+            == "source:825e48dd85dd87ae52cb84125c2f91868d46cf14805638b329a46751146a4052"
         )
         assert source.SOURCE_ADDRESS_DOMAIN == "science.source-address.v1"
 

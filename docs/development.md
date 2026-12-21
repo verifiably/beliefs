@@ -536,9 +536,12 @@ The same release makes every read of a stored source validate its whole identifi
 map: a stored unknown scheme or non-canonical value, which the older reader ignored,
 is now `FacetPayloadRefused` and a `facet-payload-malformed` finding on the `source`
 facet. Before a real world is read with the new reader, run a read-only `corpus_check`
-of it and resolve any such finding. A change to the provider registry table or a
-registry's syntax is another such reader release, with acceptance and refusal vectors and a consumer round trip. Keep an older
-reader and its corpus to reproduce old reads.
+of it and resolve any such finding. A change to the provider registry table, a
+registry's syntax, or the `accession` syntax (for example admitting single internal
+hyphens) is another such reader release: the base contract, compiled pins and digest
+domains stay unchanged while an older reader refuses the new values on read
+(`FacetPayloadRefused`), verified with acceptance and refusal vectors and a consumer
+round trip. Keep an older reader and its corpus to reproduce old reads.
 
 ### Relation endpoint enforcement
 

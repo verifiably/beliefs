@@ -798,7 +798,8 @@ reported by `corpus_check` as `facet-payload-malformed` on the `source` facet).
 Authoring folds each scheme's spellings to one canonical form after trimming outer
 whitespace and applying NFC: a `doi` is lowercased with any `doi:` or `doi.org` prefix
 removed; a `pmid` is a positive integer; an `isbn` is stored as its ISBN-13; an
-`accession` is uppercased and is letters followed by letters, digits, `_` or `.`.
+`accession` is uppercased and is letters followed by letters, digits, `_` or `.`,
+optionally joined by single hyphens into segments starting with a letter or digit.
 
 A `provider` identifier is `<registry>:<local>`, one string that names its issuer. It
 is the lowest-ranked scheme, for a standing product or series no higher-ranked
