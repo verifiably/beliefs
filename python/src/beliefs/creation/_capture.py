@@ -15,9 +15,9 @@ from beliefs.world.registry import CorpusManifest, World
 from beliefs.world.view import WorldReadView, _open_world_view
 
 from ._model import CorpusOrder, CreationOrder, OrderCapture, OrderUnavailable, Reason
-from ._observation import observe
+from ._observation import Evidence, finish, observe
 
-_Collector = Callable[[str, ReadView, tuple[Node, ...], CorpusManifest | None], CorpusOrder | OrderUnavailable]
+_Collector = Callable[[str, ReadView, tuple[Node, ...], CorpusManifest | None], Evidence | OrderUnavailable]
 
 
 @contextmanager
@@ -50,12 +50,12 @@ def capture_local(view: ReadView) -> OrderCapture[ReadView]:
             with _collector(path) as collect:
                 frozen = view.captured()
                 result = collect(frozen.corpus_id, frozen, tuple(frozen.iter_stored()), None)
-    return OrderCapture(frozen, CreationOrder((result,)))
+    return OrderCapture(frozen, CreationOrder((finish(result),)))
 
 
 def capture_world(world: World, published: Epoch) -> OrderCapture[WorldReadView]:
     """Open once, detached, and keep order only for this epoch's mapped rows."""
-    results: dict[str, CorpusOrder | OrderUnavailable] = {}
+    results: dict[str, Evidence | OrderUnavailable] = {}
 
     @contextmanager
     def carrier(cid: str, path: Path) -> Iterator[Callable[[CorpusManifest, ReadView, tuple[Node, ...]], None]]:
@@ -75,7 +75,7 @@ def capture_world(world: World, published: Epoch) -> OrderCapture[WorldReadView]
         results[cid] = OrderUnavailable("incomplete-view", cid, "no carrier is present for the covered corpus")
     entries = []
     for cid, _ in sorted(published.coverage):
-        result = results[cid]
+        result = finish(results.pop(cid))
         if isinstance(result, CorpusOrder):
             keys = mapped.get(cid, set())
             rows = tuple(row for row in result.records if (row.record_id, row.uid) in keys)

@@ -652,6 +652,15 @@ An unsettled registration gives `pending`. A replay, manifest, file or
 frozen address mismatch gives `history-violated`. Raw file edits outside
 the locks are not excluded.
 
+Both readers inspect one tip and scan the registered paths in groups of
+at most eight under the same holds. Each path's state must match its own
+history. The scan makes no comparison of inode identities across groups.
+A mismatch or read failure in any group withholds order for the entire
+corpus. The holds cover all file and address reads and the world's final
+carrier drift check. Rendering the frozen records to verify their bytes
+and classifying their origins happen after release. A later write can
+finish before the reader returns without changing the captured answer.
+
 ### World coverage and failure
 
 `beliefs.creation.capture_world(world, published)` uses only the supplied

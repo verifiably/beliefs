@@ -235,3 +235,51 @@ def test_root_spelling_does_not_change_order(make_writer, dataset, alias):
     pair = capture_local(ReadView.opened_at(path))
     assert pair.view.holds(dataset().id)
     assert success(pair) == expected
+
+
+def test_bounded_scan_keeps_one_tip_and_checks_the_last_file(make_writer, dataset, fields, monkeypatch):
+    from errno import EMFILE
+
+    from beliefs.world.verify import registered_surface_paths
+
+    w = make_writer()
+    w.import_bundle([dataset(i) for i in range(17)], **fields)
+    paths = registered_surface_paths(w.root, "corpus")
+    capture = root.log_seam().capture
+    expected = success(capture_local(w.read_view))
+    assert len(expected.records) == 18
+    seen = []
+
+    def limited(path, batch):
+        with pytest.raises(root._CarrierBusy), root._carrier_guard(path):
+            pytest.fail("metadata lock released between batches")
+        if len(batch) > 8:
+            raise OSError(EMFILE, "descriptor budget exceeded")
+        seen.extend(batch)
+        return capture(path, batch)
+
+    monkeypatch.setattr(root, "_LOG_SEAM", replace(root.log_seam(), capture=limited))
+    assert success(capture_local(w.read_view)) == expected
+    assert tuple(seen) == paths
+
+    last = w.root / paths[-1]
+    last.chmod(last.stat().st_mode ^ 0o100)
+    refused(capture_local(w.read_view), "history-violated")
+
+
+def test_late_scan_failure_discards_earlier_rows(make_writer, dataset, fields, monkeypatch):
+    w = make_writer()
+    w.import_bundle([dataset(i) for i in range(12)], **fields)
+    capture = root.log_seam().capture
+    calls = []
+
+    def fail_later(path, batch):
+        if calls:
+            raise PermissionError("unreadable later file")
+        calls.append(batch)
+        return capture(path, batch)
+
+    with monkeypatch.context() as m:
+        m.setattr(root, "_LOG_SEAM", replace(root.log_seam(), capture=fail_later))
+        refused(capture_local(w.read_view), "chain-unreadable")
+    assert len(success(capture_local(w.read_view)).records) == 13

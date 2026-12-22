@@ -265,3 +265,56 @@ def test_corrupt_lifecycle_is_local_and_releases_lock(make_writer, dataset, publ
     local = capture_local(b.read_view)
     assert local.view.holds(dataset(2).id)
     assert refusal(local.order.corpora[0]) == "lifecycle-unavailable"
+
+
+@pytest.mark.parametrize("coordinated", [False, True])
+def test_writer_after_observation_cannot_change_rendered_evidence(
+    make_writer, publish, dataset, monkeypatch, coordinated
+):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from beliefs.creation import capture_local
+
+    w = make_writer()
+    x = dataset()
+    w.operations.add(x)
+    world, published = publish(w)
+
+    def read():
+        return capture_world(world, published) if coordinated else capture_local(w.read_view)
+
+    before = read()
+    render = _observation.node_to_markdown
+    writes = []
+
+    def replace_record(node):
+        if not writes:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                pool.submit(w.operations.delete, x.id).result(timeout=5)
+                writes.append(pool.submit(w.operations.add, x).result(timeout=5))
+        return render(node)
+
+    with monkeypatch.context() as m:
+        m.setattr(_observation, "node_to_markdown", replace_record)
+        pair = read()
+    assert writes and pair.order == before.order
+    assert list(pair.view.iter_stored()) == list(before.view.iter_stored())
+    assert rows(capture_local(w.read_view).order.corpora[0])[x.id].registration == writes[0].entry_digest
+
+
+def test_duplicate_snapshot_path_cannot_hide_bad_bytes(make_writer, publish, dataset, monkeypatch):
+    from beliefs.corpus import ReadView
+
+    w = make_writer()
+    w.operations.add(dataset())
+    world, published = publish(w)
+    original = ReadView.iter_stored
+
+    def duplicate(view):
+        for node in original(view):
+            yield node.model_copy(update={"title": "wrong bytes"})
+            yield node
+
+    monkeypatch.setattr(ReadView, "iter_stored", duplicate)
+    pair = capture_world(world, published)
+    assert refusal(pair.order.corpora[0]) == "history-violated"

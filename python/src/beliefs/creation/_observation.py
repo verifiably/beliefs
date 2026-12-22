@@ -1,5 +1,6 @@
 """Bind a detached corpus history to the exact records and manifest in a capture."""
 
+from dataclasses import dataclass
 from pathlib import Path
 
 from nodes.core.frontmatter import node_to_markdown
@@ -15,7 +16,35 @@ from beliefs.world.verify import CORPUS_MANIFEST, registered_surface_paths
 
 from ._model import CorpusOrder, OrderUnavailable
 from ._origins import classify_records
-from ._replay import replay
+from ._replay import Timeline, replay
+
+# Each call pins one descriptor per identity. These states are compared only
+# to the history and bytes at the same path. No identity tokens cross calls.
+_CAPTURE_PATHS = 8
+
+
+@dataclass(frozen=True, slots=True)
+class Evidence:
+    corpus_id: str
+    genesis: str
+    tip: str
+    lifecycle: str
+    fork: bool
+    timeline: Timeline
+    nodes: dict[str, Node]
+    files: dict[str, object]
+
+
+def finish(observed: Evidence | OrderUnavailable) -> CorpusOrder | OrderUnavailable:
+    """Render and classify private snapshots after releasing both holds."""
+    if isinstance(observed, OrderUnavailable):
+        return observed
+    seam = root.moment_seam()
+    for key, node in observed.nodes.items():
+        if not seam.file_matches(observed.files[key], node_to_markdown(node).encode()):
+            return OrderUnavailable("history-violated", observed.corpus_id, f"{key}: captured bytes disagree")
+    rows = classify_records(observed.corpus_id, observed.timeline, observed.nodes, observed.lifecycle, observed.fork)
+    return CorpusOrder(observed.corpus_id, observed.genesis, observed.tip, rows)
 
 
 def observe(
@@ -25,7 +54,7 @@ def observe(
     view: ReadView,
     records: tuple[Node, ...],
     manifest: CorpusManifest | None,
-) -> CorpusOrder | OrderUnavailable:
+) -> Evidence | OrderUnavailable:
     """Caller holds both locks. The world supplies its already loaded manifest."""
     log = root.log_seam()
     try:
@@ -44,7 +73,10 @@ def observe(
         return OrderUnavailable("pending", corpus_id, f"{len(chain.pending)} pending registrations")
 
     try:
-        files = dict(log.capture(path, registered_surface_paths(path, "corpus")))
+        paths = registered_surface_paths(path, "corpus")
+        files: dict[str, object] = {}
+        for start in range(0, len(paths), _CAPTURE_PATHS):
+            files.update(log.capture(path, paths[start : start + _CAPTURE_PATHS]))
         source = path / CORPUS_MANIFEST
         data = source.read_bytes()
     except (LogEvidenceRefused, OSError) as error:
@@ -68,12 +100,9 @@ def observe(
     nodes = {}
     for node in records:
         key = store.path_for(node.id).relative_to(store.root).as_posix()
-        if not seam.file_matches(files.get(key), node_to_markdown(node).encode()):
-            return OrderUnavailable("history-violated", corpus_id, f"{key}: captured bytes disagree")
         if any(view.resolve(ref) != node.id for ref in (node.id, *node.deprecated_ids)):
             return OrderUnavailable("history-violated", corpus_id, f"{key}: captured address disagreement")
         nodes[key] = node
-    if files.keys() - {CORPUS_MANIFEST} != nodes.keys():
+    if len(nodes) != len(records) or files.keys() - {CORPUS_MANIFEST} != nodes.keys():
         return OrderUnavailable("history-violated", corpus_id, "captured record set disagrees with disk")
-    rows = classify_records(corpus_id, timeline, nodes, lifecycle, fork)
-    return CorpusOrder(corpus_id, chain.genesis.digest, chain.tip, rows)
+    return Evidence(corpus_id, chain.genesis.digest, chain.tip, lifecycle, fork, timeline, nodes, files)
