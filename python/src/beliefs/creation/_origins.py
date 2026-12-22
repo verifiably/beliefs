@@ -3,10 +3,11 @@
 from nodes.core.node import Node
 
 from beliefs import root
-from beliefs.intents.shapes import Unrecognized, decode_intent
+from beliefs.intents.shapes import DecodedIntent, Unrecognized, decode_intent
 from beliefs.publication import MARKER_KIND
 from beliefs.report import OperationIntent
 
+from ._commands import matches_command
 from ._model import Origin, RecordCreation
 from ._replay import Timeline
 from ._staging import staging
@@ -16,7 +17,7 @@ from ._transfers import Window, match
 def _evidence(corpus_id: str, timeline: Timeline, nodes: dict[str, Node]) -> dict[int, Origin]:
     """Only unlinked writes inside a transfer window can be its payload."""
     evidence: dict[int, Origin] = {}
-    ordinary: set[str] = set()
+    commands: dict[str, DecodedIntent] = {}
     windows: dict[str, Window] = {}
     intents = iter(timeline.intents.values())
     pending = next(intents, None)
@@ -24,13 +25,17 @@ def _evidence(corpus_id: str, timeline: Timeline, nodes: dict[str, Node]) -> dic
         while pending and pending[0] < event.index:
             _, entry = pending
             pending = next(intents, None)
-            decoded = decode_intent(entry.digest, entry.payload)
-            if isinstance(decoded, Unrecognized):
+            try:
+                decoded = decode_intent(entry.digest, entry.payload)
+            except RecursionError:
+                # Opaque payloads can exceed the JSON or canonical decoder's nesting limit.
+                decoded = None
+            if decoded is None or isinstance(decoded, Unrecognized):
                 intent = None
             elif isinstance(decoded.value, OperationIntent) and decoded.value.kind in {"import", "move", "consolidate"}:
                 intent = decoded.value
             else:
-                ordinary.add(entry.digest)
+                commands[entry.digest] = decoded
                 continue
             if len(windows) == 1:
                 next(iter(windows.values())).ambiguous = True
@@ -45,7 +50,11 @@ def _evidence(corpus_id: str, timeline: Timeline, nodes: dict[str, Node]) -> dic
                 origin = match(window, event, timeline, nodes, corpus_id)
                 for payload in window.members:
                     evidence[payload.index] = origin
-            elif linked in ordinary and reg.consumer_tag == root.CONSUMER_TAG:
+            elif (
+                linked in commands
+                and reg.consumer_tag == root.CONSUMER_TAG
+                and matches_command(commands[linked], event, timeline, nodes)
+            ):
                 origin = "ordinary"
         elif windows:
             if len(windows) == 1:

@@ -179,3 +179,45 @@ def test_session_creation_and_wrong_tag(certified_work, classify):
         return t
 
     assert classify(observer, corrupt)[record.id].origin == "unestablished"
+
+
+@pytest.mark.parametrize("shape", ["holdings", "publish"])
+def test_unsupported_fulfillment_cannot_establish_order(make_writer, dataset, shape):
+    from test_publish_intent import intent
+
+    from beliefs.corpus import ReadView
+    from beliefs.creation import CorpusOrder, capture_local
+    from beliefs.intents.publish import encode_publish_intent
+
+    w = make_writer()
+    payload = (
+        boundary.intent_payload(
+            location=StoreLocator("1" * 32, "p.bin"), act_kind="write", event_token="tok", actor=FULL.actor
+        )
+        if shape == "holdings"
+        else encode_publish_intent(intent())
+    )
+    port = root.durable_operation_port(w.root, FULL, profile=BASE)
+    digest = port.append_intent(payload)
+    port.execute_fulfilling([w._create_op(dataset())], digest)
+    (entry,) = capture_local(ReadView.opened_at(w.root)).order.corpora
+    assert isinstance(entry, CorpusOrder)
+    (row,) = entry.records
+    assert row.record_id == dataset().id and row.origin == "unestablished"
+
+
+def test_nested_intent_keeps_only_independent_command_order(make_writer, dataset):
+    from beliefs.corpus import ReadView
+    from beliefs.creation import CorpusOrder, capture_local
+
+    w = make_writer()
+    port = root.durable_operation_port(w.root, FULL, profile=BASE)
+    port.append_intent(b"[" * 1200 + b"0" + b"]" * 1200)
+    port.execute([w._create_op(dataset())])
+    w.operations.add(dataset(2))
+    (entry,) = capture_local(ReadView.opened_at(w.root)).order.corpora
+    assert isinstance(entry, CorpusOrder)
+    assert {r.record_id: r.origin for r in entry.records} == {
+        dataset().id: "unestablished",
+        dataset(2).id: "ordinary",
+    }

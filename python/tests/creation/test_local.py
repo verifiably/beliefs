@@ -221,3 +221,17 @@ def test_incomplete_or_unrelated_evidence(make_writer, dataset, monkeypatch, fau
         changed = original.model_copy(update={"title": "stale"})
         monkeypatch.setattr(w.read_view, "iter_stored", lambda: iter([] if fault == "omitted" else [changed]))
         refused(capture_local(w.read_view), "history-violated")
+
+
+@pytest.mark.parametrize("alias", ["parent", "symlink"])
+def test_root_spelling_does_not_change_order(make_writer, dataset, alias):
+    w = make_writer()
+    w.operations.add(dataset())
+    expected = success(capture_local(w.read_view))
+    path = w.root / ".." / w.root.name
+    if alias == "symlink":
+        path = w.root.parent / "alias"
+        path.symlink_to(w.root, target_is_directory=True)
+    pair = capture_local(ReadView.opened_at(path))
+    assert pair.view.holds(dataset().id)
+    assert success(pair) == expected

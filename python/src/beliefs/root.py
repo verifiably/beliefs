@@ -28,6 +28,7 @@ from __future__ import annotations
 import io
 import os
 import secrets
+import sqlite3
 import stat as stat_module
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
@@ -2312,7 +2313,9 @@ def _carrier_guard(path: Path) -> Iterator[str]:
     with lock:
         try:
             state = classify_carrier_under_lock(lock, str(resolved), PRODUCTION_STORAGE, CERTIFIED_ALLOWLIST).state
-        except (OSError, AtomsError) as error:
+        except sqlite3.ProgrammingError:
+            raise
+        except (OSError, AtomsError, sqlite3.DatabaseError) as error:
             raise _LifecycleUnavailable(f"{path}: cannot classify carrier: {error}") from error
         if state not in (
             LifecycleState.WRITABLE,

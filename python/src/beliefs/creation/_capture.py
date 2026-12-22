@@ -39,7 +39,7 @@ def capture_local(view: ReadView) -> OrderCapture[ReadView]:
     if view._capture is not None:
         refusal = OrderUnavailable("not-bound", view.corpus_id, "already frozen without an order bound")
         return OrderCapture(view, CreationOrder((refusal,)))
-    path = view._corpus.store.root
+    path = view._corpus.store.root.resolve()
     with ExitStack() as stack:
         try:
             stack.enter_context(_operation_lock_for(path).capture())

@@ -236,3 +236,32 @@ def test_manifest_changed_after_discovery_and_reader_exclusion(make_writer, publ
     monkeypatch.setattr(registry, "load_manifest", changed)
     assert refusal(by_holder(capture_world(world, published))[cid]) == "history-violated"
     assert calls == [w.root]
+
+
+def test_corrupt_lifecycle_is_local_and_releases_lock(make_writer, dataset, publish):
+    import sqlite3
+    from contextlib import closing
+
+    from beliefs.creation import capture_local
+
+    a, b = make_writer("a"), make_writer("b")
+    a.operations.add(dataset())
+    b.operations.add(dataset(2))
+    world, published = publish(a, b)
+    expected = by_holder(capture_world(world, published))
+    db = root.metadata_root_for(b.root) / "atoms.db"
+    with closing(sqlite3.connect(db)) as connection:
+        page = connection.execute("SELECT rootpage FROM sqlite_schema WHERE name='active'").fetchone()[0]
+        size = connection.execute("PRAGMA page_size").fetchone()[0]
+    # Damage only the active table, leaving the metadata header and lock intact.
+    with db.open("r+b") as stream:
+        stream.seek((page - 1) * size)
+        stream.write(b"\0")
+    pair = capture_world(world, published)
+    assert pair.view.holders_of(dataset(2).id) == (b.corpus_id,)
+    results = by_holder(pair)
+    assert results[a.corpus_id] == expected[a.corpus_id]
+    assert refusal(results[b.corpus_id]) == "lifecycle-unavailable"
+    local = capture_local(b.read_view)
+    assert local.view.holds(dataset(2).id)
+    assert refusal(local.order.corpora[0]) == "lifecycle-unavailable"
