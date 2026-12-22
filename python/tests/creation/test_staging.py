@@ -70,3 +70,26 @@ def test_lost_id_cannot_prove_break(make_writer, classify, dataset):
     w.add(dataset(1))
     w.operations.delete(dataset(2).id)
     assert classify(w)[dataset(1).id].origin == "unestablished"
+
+
+def test_records_already_present_at_adoption_are_not_staging(certified_work, dataset, classify):
+    from profiles import BASE, pins_for
+
+    path = certified_work / "unadopted"
+    root.init_corpus_root(path, authority=FULL)
+    w = root.open_corpus(path, authority=FULL, profile=BASE)
+    for x in sorted((dataset(), dataset(2)), key=lambda n: n.id):
+        w.add(x)
+    w.adopt_manifest(profile=pins_for(BASE))
+    assert [r.origin for r in classify(w).values()] == ["ordinary", "ordinary"]
+
+
+def test_marker_without_staged_population_is_not_ordinary(make_writer, dataset, classify):
+    w = make_writer(profile=V2)
+    x = dataset()
+    w.operations.add(x)
+    marker = marker_record(intent(), world_id="d" * 32, epoch="f" * 64, selection=(x.id,))
+    w._stage_marker(marker)
+    rows = classify(w)
+    assert rows[x.id].origin == "ordinary"
+    assert rows[marker.id].origin == "unestablished"

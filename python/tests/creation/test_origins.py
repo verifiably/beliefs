@@ -76,7 +76,9 @@ def test_move_and_identical_consolidation(make_writer, classify, dataset, fields
     assert classify(a, interrupted)[x.id].origin == "unestablished"
 
 
-@pytest.mark.parametrize("fault", ["open", "unknown", "overlap", "later", "bytes", "tag", "wrong-token"])
+@pytest.mark.parametrize(
+    "fault", ["open", "unknown", "overlap", "late-overlap", "later", "bytes", "tag", "wrong-token"]
+)
 def test_uncertain_import_does_not_become_ordinary(make_writer, classify, dataset, fields, fault):
     w = make_writer()
     x = dataset()
@@ -92,8 +94,9 @@ def test_uncertain_import_does_not_become_ordinary(make_writer, classify, datase
             events[2] = replace(report, registration=replace(report.registration, fulfills=None))
         elif fault == "unknown":
             t.intents[digest] = (offset, replace(intent, payload=b"?"))
-        elif fault == "overlap":
-            t.intents["other"] = (offset, replace(intent, digest="other"))
+        elif fault in {"overlap", "late-overlap"}:
+            opening = offset if fault == "overlap" else report.index - 1
+            t.intents["other"] = (opening, replace(intent, digest="other"))
             return replace(t, intents=dict(sorted(t.intents.items(), key=lambda item: item[1][0])))
         elif fault == "later":
             events.append(replace(report, index=100, registration=replace(report.registration, fulfills=None)))

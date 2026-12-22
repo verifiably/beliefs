@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping
+from contextlib import AbstractContextManager, nullcontext
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
@@ -336,6 +337,20 @@ class WorldReadView:
 def open_world_view(
     world: registry.World, published: epoch.Epoch, *, on_damage: Literal["refuse", "report"] = "refuse"
 ) -> WorldReadView:
+    return _open_world_view(world, published, on_damage=on_damage, carrier_context=None)
+
+
+_Collect = Callable[[registry.CorpusManifest, ReadView, tuple[Node, ...]], None]
+_CarrierContext = Callable[[str, Path], AbstractContextManager[_Collect]]
+
+
+def _open_world_view(
+    world: registry.World,
+    published: epoch.Epoch,
+    *,
+    on_damage: Literal["refuse", "report"],
+    carrier_context: _CarrierContext | None,
+) -> WorldReadView:
     stamp = _stamp(published)
     enumeration = _carried_enumeration(published)
     discovery = _thawed(published.documents["retraction-discovery-map.yaml"])
@@ -386,7 +401,10 @@ def open_world_view(
     damaged: list[DamageReport] = []
     for corpus_id in sorted(carriers):
         carrier = carriers[corpus_id]
-        with _operation_lock_for(carrier).capture():
+        with (
+            _operation_lock_for(carrier).capture(),
+            carrier_context(corpus_id, carrier) if carrier_context is not None else nullcontext() as collect,
+        ):
             manifests[corpus_id] = registry.load_manifest(carrier)
             try:
                 before = registry.corpus_state_identity(carrier)
@@ -406,6 +424,8 @@ def open_world_view(
                 all_captured[corpus_id] = ()
                 continue
             records = tuple(view.iter_stored())
+            if collect is not None:
+                collect(manifests[corpus_id], view, records)
             after = registry.corpus_state_identity(carrier)
             if before != after:
                 raise CaptureDrift(

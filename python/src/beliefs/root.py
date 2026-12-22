@@ -2330,7 +2330,7 @@ def _existing_guard(root: Path, kind: str, writable: bool) -> Iterator[None]:
     except (OSError, AtomsError) as error:
         raise WorldReadUnavailable(f"{root}: cannot acquire the existing {kind} lock: {error}") from error
     if lock is None:
-        raise WorldReadUnavailable(f"{root}: the {kind} is busy")
+        raise WorldReadUnavailable(f"{root}: the {kind} is busy", busy=kind == "world")
     with lock:
         if writable:
             carrier = classify_carrier_under_lock(lock, str(root), PRODUCTION_STORAGE, CERTIFIED_ALLOWLIST)

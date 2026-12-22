@@ -652,6 +652,37 @@ An unsettled registration gives `pending`. A replay, manifest, file or
 frozen address mismatch gives `history-violated`. Raw file edits outside
 the locks are not excluded.
 
+### World coverage and failure
+
+`beliefs.creation.capture_world(world, published)` uses only the supplied
+world's configuration to open a fresh detached reader. It pairs one
+`WorldReadView` with one order result per corpus in the epoch's coverage,
+sorted by corpus id. An absent carrier gets `incomplete-view`. Each present
+carrier is checked in full, but only records mapped by the epoch appear in
+its order. A failure to establish one history discards only that corpus's
+rows. Keep the successful ids and each refusal separately.
+
+Resolve each record through the paired view and use `holders_of` for the
+complete list of recorded holders, including any absent ones. Require a
+matching id and uid and an ordinary row for every holder. The genesis,
+registration and settlement must agree across those rows. A record shared
+by two managed corpora remains unordered even if both histories are readable.
+For example, two freshly initialized corpora can have the same genesis and
+the same settlement index for a dataset. Their distinct manifest histories
+give it different registration digests. If only A holds a spec and run,
+their order within A can still be known when B is unavailable. This says
+nothing about missing exposure events or whether evaluation can proceed.
+
+A world view failure returns no pair. In particular, a process capture
+conflict can raise `BuildContended`. An exclusive world metadata lock held
+by another reader or writer raises `WorldReadUnavailable` with `busy=True`.
+A pending world registration or failure to access that lock leaves
+`busy=False`. A busy **carrier** metadata lock affects its order only.
+If retrying, open a fresh pair. Never attach an old order to a new answer.
+Ordinary world opening can recover transactions separately. The detached
+guarantee starts at this call and does not cover earlier epoch selection.
+Each carrier has its own capture instant. The caller checks epoch currency.
+
 ## Citations across mounts
 
 A session with read mounts writes only to its write root, but a record may cite
