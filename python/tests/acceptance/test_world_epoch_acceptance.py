@@ -767,6 +767,7 @@ def test_world_transactions_register_every_path(durable_world):
 def test_detached_world_keeps_a_pending_publication_for_the_operator(durable_world, monkeypatch):
     from atoms.coordinator import commit
 
+    from beliefs.creation import capture_world
     from beliefs.errors import WorldReadUnavailable
     from beliefs.world.view import open_world_view
 
@@ -789,6 +790,17 @@ def test_detached_world_keeps_a_pending_publication_for_the_operator(durable_wor
             world.retire(case["corpus_id"])
     before = root.log_seam().inspect_detached(case["world_root"])
     assert isinstance(before, root.WellFormedView) and before.pending
+
+    def files():
+        path = case["world_root"]
+        return {file.relative_to(path): file.read_bytes() for file in path.rglob("*") if file.is_file()}
+
+    unchanged = files()
+    for handle in (world, reader):
+        with pytest.raises(WorldReadUnavailable, match="pending") as pending:
+            capture_world(handle, published)
+        assert not pending.value.busy
+        assert files() == unchanged and root.log_seam().inspect_detached(case["world_root"]) == before
     for observe in (
         lambda: root.open_world_detached(case["config"]),
         reader.registry,

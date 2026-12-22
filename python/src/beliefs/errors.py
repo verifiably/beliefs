@@ -137,6 +137,10 @@ class StoreIdMismatch(ScienceError):
 class WorldReadUnavailable(ScienceError):
     """A world read could not establish a settled observation without recovery."""
 
+    def __init__(self, *args: object, busy: bool = False) -> None:
+        super().__init__(*args)
+        self.busy = busy
+
 
 class WorldUninitialized(ScienceError):
     """A world operation needs initialization that has not occurred."""

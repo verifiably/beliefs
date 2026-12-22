@@ -28,6 +28,7 @@ from __future__ import annotations
 import io
 import os
 import secrets
+import sqlite3
 import stat as stat_module
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
@@ -2291,6 +2292,40 @@ def open_world(config: WorldConfig, *, authority: Authority) -> World:
     )
 
 
+class _CarrierBusy(Exception):
+    """An existing metadata lock is held by another observation or writer."""
+
+
+class _LifecycleUnavailable(Exception):
+    """The root could not be classified under its existing lock."""
+
+
+@contextmanager
+def _carrier_guard(path: Path) -> Iterator[str]:
+    """Keep the carrier stable without opening a second lock for classification."""
+    try:
+        resolved = path.resolve()
+        lock = acquire_existing_project_lock(_PRODUCTION_BACKEND, str(metadata_root_for(resolved)), blocking=False)
+    except (OSError, AtomsError) as error:
+        raise _LifecycleUnavailable(f"{path}: cannot lock metadata: {error}") from error
+    if lock is None:
+        raise _CarrierBusy(f"{path}: carrier metadata is busy")
+    with lock:
+        try:
+            state = classify_carrier_under_lock(lock, str(resolved), PRODUCTION_STORAGE, CERTIFIED_ALLOWLIST).state
+        except sqlite3.ProgrammingError:
+            raise
+        except (OSError, AtomsError, sqlite3.DatabaseError) as error:
+            raise _LifecycleUnavailable(f"{path}: cannot classify carrier: {error}") from error
+        if state not in (
+            LifecycleState.WRITABLE,
+            LifecycleState.READ_ONLY_SERVICEABLE,
+            LifecycleState.READ_ONLY_UNSERVICEABLE,
+        ):
+            raise _LifecycleUnavailable(f"{path}: {state}")
+        yield state.value
+
+
 @contextmanager
 def _existing_guard(root: Path, kind: str, writable: bool) -> Iterator[None]:
     try:
@@ -2298,7 +2333,7 @@ def _existing_guard(root: Path, kind: str, writable: bool) -> Iterator[None]:
     except (OSError, AtomsError) as error:
         raise WorldReadUnavailable(f"{root}: cannot acquire the existing {kind} lock: {error}") from error
     if lock is None:
-        raise WorldReadUnavailable(f"{root}: the {kind} is busy")
+        raise WorldReadUnavailable(f"{root}: the {kind} is busy", busy=kind == "world")
     with lock:
         if writable:
             carrier = classify_carrier_under_lock(lock, str(root), PRODUCTION_STORAGE, CERTIFIED_ALLOWLIST)

@@ -62,8 +62,10 @@ the beliefs documents use, each linking the document that specifies or explains 
 - <a id="capture-hold"></a>**Capture hold** — A corpus root's operation lock taken for
   one coherent read. It never waits: a capture while a writer holds the lock is
   refused (`BuildContended`), and so is a writer that arrives during a capture
-  (`BuildHold`). Epoch builds, live queries and a session's read mounts read
-  under it. ([writes](writes.md#citations-across-mounts))
+  (`BuildHold`). Epoch builds, live queries, a session's read mounts and
+  [creation order reads](writes.md#record-creation-order) take this hold.
+  The opt-in local order read can therefore refuse a concurrent writer thread
+  even though a plain local freeze takes no hold. ([writes](writes.md#citations-across-mounts))
 - <a id="certificate"></a>**Certificate** — A functional's qualitative declaration
   of which coordinate-map shapes and response directions it admits.
   ([records](records.md#coordinate-convertibility))

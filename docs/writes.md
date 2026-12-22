@@ -604,6 +604,85 @@ returns `AfterUnavailable(reason, detail)` as a value, never an exception, with
 - `through-not-on-chain`: `through` is no entry of the chain;
 - `through-before-after`: `through` precedes `after`.
 
+## Record creation order
+
+Call `beliefs.creation.capture_local(view)` with a live `ReadView`. The returned
+`OrderCapture` pairs the ordinary frozen `view` with a `CreationOrder` in
+`order`. Reading the result fields makes no further observation. A subsequent
+edit, deletion or identical re-add cannot change the answer. A view that is
+already frozen has no bound for this purpose. Passing it back returns that
+same view with `not-bound` and does not visit the root.
+
+For a local read, `order.corpora` contains one of the following values.
+
+- `CorpusOrder(corpus_id, genesis, tip, records)` gives the chain digests and
+  a tuple sorted by canonical record id, empty for an empty corpus. Each
+  `RecordCreation(record_id, uid, registration, settlement, origin)` names
+  the current lifetime. Resolve deprecated ids through the paired view.
+  The registration digest and committed settlement index (genesis at zero)
+  are both `None` on a baseline or when no single creation can be attributed.
+  A row can have a known position and uncertain origin.
+- `OrderUnavailable(reason, corpus_id, detail)` withholds the whole corpus's
+  order. A failed view open still raises its usual exception. The reader never
+  retries, repairs history or refreshes a stale view to make it agree.
+
+Compare only `ordinary` records within one captured corpus by strict settlement
+order. Records created together tie. An edit preserves creation. A correction
+moving a source between paths leaves its origin `unestablished`. An ordinary
+add of copied content dates its local re-entry and says nothing about original
+authorship. The other origins are `import`, `move`, `consolidation`,
+`publication`, `fork-baseline`, `replica-baseline` and `unestablished`.
+
+The leading run of ascending direct adds of single world records on a fresh
+root can look exactly like live publication staging. Without a consistent
+marker that prefix stays unestablished. The first intent, different committed
+operation or known non-increasing id ends the prefix **before** the breaking
+entry. Session writes have their own links. Published copies already count as
+replicas, and a writable fork has no staging prefix.
+
+Unlike a plain local freeze, the opt-in read takes the process capture hold
+and an exclusive, non-waiting metadata lock. **A writer on another thread in
+the same process can receive `BuildHold` instead of waiting.** A writer in
+another process may wait. Even two readers can contend. If either local hold
+is busy the ordinary freeze can still succeed with `capture-contended` for
+order. Missing metadata or a carrier that cannot be bound to this root gives
+`lifecycle-unavailable`. Once locked, a missing, malformed or unreadable
+history gives `chain-absent`, `chain-malformed` or `chain-unreadable`.
+An unsettled registration gives `pending`. A replay, manifest, file or
+frozen address mismatch gives `history-violated`. Raw file edits outside
+the locks are not excluded.
+
+### World coverage and failure
+
+`beliefs.creation.capture_world(world, published)` uses only the supplied
+world's configuration to open a fresh detached reader. It pairs one
+`WorldReadView` with one order result per corpus in the epoch's coverage,
+sorted by corpus id. An absent carrier gets `incomplete-view`. Each present
+carrier is checked in full, but only records mapped by the epoch appear in
+its order. A failure to establish one history discards only that corpus's
+rows. Keep the successful ids and each refusal separately.
+
+Resolve each record through the paired view and use `holders_of` for the
+complete list of recorded holders, including any absent ones. Require a
+matching id and uid and an ordinary row for every holder. The genesis,
+registration and settlement must agree across those rows. A record shared
+by two managed corpora remains unordered even if both histories are readable.
+For example, two freshly initialized corpora can have the same genesis and
+the same settlement index for a dataset. Their distinct manifest histories
+give it different registration digests. If only A holds a spec and run,
+their order within A can still be known when B is unavailable. This says
+nothing about missing exposure events or whether evaluation can proceed.
+
+A world view failure returns no pair. In particular, a process capture
+conflict can raise `BuildContended`. An exclusive world metadata lock held
+by another reader or writer raises `WorldReadUnavailable` with `busy=True`.
+A pending world registration or failure to access that lock leaves
+`busy=False`. A busy **carrier** metadata lock affects its order only.
+If retrying, open a fresh pair. Never attach an old order to a new answer.
+Ordinary world opening can recover transactions separately. The detached
+guarantee starts at this call and does not cover earlier epoch selection.
+Each carrier has its own capture instant. The caller checks epoch currency.
+
 ## Citations across mounts
 
 A session with read mounts writes only to its write root, but a record may cite
