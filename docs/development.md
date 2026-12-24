@@ -267,6 +267,28 @@ For a focused run of one module use `just test-one tests/acceptance/<module>.py`
 The ordinary suite refuses an old `SCIENCE_CUT<n>_ROOT` variable too, before any
 test runs.
 
+### Publication persistence
+
+Run `just test-one tests/acceptance/test_publication_persistence_cut.py` on the
+certified host. Set `BELIEFS_SWEEP_REPORT_DIR` to a fresh directory to retain
+`sweep-{model}-{shape}.json` and `kills-{shape}.json`, with shapes `first` and
+`later`. Each kill group retains both checkout revisions and its own results.
+The child checks its resolved Atoms source against the parent's before arming.
+A clean checkout means no tracked changes anywhere and no untracked, nonignored
+files under `python/`. An unrelated untracked workspace does not dirty a run.
+
+The `independent` sweep expects a complete first publication check. Later
+publication pins exactly one split pointer exchange and stays inconclusive.
+The `ext4-jbd2` sweep requires both shapes to reach zero violations, including
+every interrupted staging position and all three later pointer outcomes. Before
+each sweep and on each rebuilt root, the project and metadata directories must
+match the production allowlist and the recorded configuration. The ext4 claim
+also requires Atoms' reviewed rename domain. These checks run even without a
+report directory. Both domains keep the boundary family before prepared.
+Compare ordered identities from prepared onward. Earlier counts may vary.
+The model reports and process kills provide separate evidence. Neither certifies
+a physical power cut or by itself signs off publication persistence.
+
 ## Recreating the mm30 corpus
 
 `just mm30-phf19 WORK PREDECESSOR HGNC ENSEMBL [DECLARATION]` executes the selected

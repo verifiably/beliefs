@@ -11,9 +11,9 @@ publication, which creates `epochs/current`, and for a later one, which replaces
   (`BOUNDARY`), and the report counts the rest. The corpus root is never cut;
 - the kills end a child process on each side of every store commit of the publication.
 
-Recovery halts at some of the swept positions, so a sweep's verdict is `inconclusive`:
-the tests below hold those positions to a pin and certify nothing about crash
-atomicity (X2). Only a sweep with the verdict `zero-violation` would.
+The independent model can split a pointer exchange. The later publication pins
+that sole unobserved position and remains inconclusive. Both shapes must observe
+the former interrupted builds. These regression runs grant no X2 sign-off.
 """
 
 from __future__ import annotations
@@ -39,10 +39,13 @@ from typing import Literal
 import atoms.persistence_cut
 import pytest
 from atoms.core.effects import CreateFileNoClobber, ReplaceFile
+from atoms.core.errors import CapabilityUnavailable
+from atoms.core.scratch import scratch_leaf
 from atoms.fs.backend import Backend
 from atoms.fs.platform import select_backend
 from atoms.fs.volume import (
     CERTIFIED_ALLOWLIST,
+    AllowlistEntry,
     build_configuration,
     kernel_identifier,
     read_mountinfo,
@@ -64,6 +67,7 @@ from atoms.persistence_cut import (
     halt_cause,
     kill_points,
     record,
+    require_ext4_jbd2,
     sweep,
 )
 from authority import FULL
@@ -91,6 +95,7 @@ UNREADABLE = "unreadable"
 # Before the act's `prepared` commit there is nothing of it to recover, and the full
 # powerset of the staged payloads is out of reach.
 BOUNDARY = CutPolicy(pre_record="boundary")
+PAIRED = CutPolicy(pre_record="boundary", rename_model="ext4-jbd2")
 
 TESTS = Path(__file__).resolve().parents[1]
 
@@ -103,251 +108,169 @@ KILL_GROUPS = 3
 
 # --- the pins ----------------------------------------------------------------
 #
-# Every position at which recovery halts, so that no world can be read there, and why.
-# Both causes are the engine's own and are tracked by atoms-7ab174, which takes entries
-# out of these tables with whatever it changes. An entry is never added to make a test
-# pass: a position that is not here is a finding.
-
-FIRST_PIN: tuple[tuple[PositionIdentity, str], ...] = (
-    (
-        PositionIdentity(
-            stage="op-0-started",
-            offset=2,
-            survivors=(("data", "op-0", "staging"), ("entry", "op-0", "staging")),
-            pending=(("data", "op-0", "staging"), ("entry", "op-0", "staging")),
-        ),
-        "staging-at-creation-mode",
+# Every one of these formerly halting positions is now owed a judgement in both shapes.
+FORMER_STAGING: tuple[PositionIdentity, ...] = (
+    PositionIdentity(
+        stage="op-0-started",
+        offset=2,
+        survivors=(("data", "op-0", "staging"), ("entry", "op-0", "staging")),
+        pending=(("data", "op-0", "staging"), ("entry", "op-0", "staging")),
     ),
-    (
-        PositionIdentity(
-            stage="op-0-started",
-            offset=3,
-            survivors=(("data", "op-0", "staging"), ("entry", "op-0", "staging")),
-            pending=(("data", "op-0", "staging"), ("entry", "op-0", "staging"), ("meta", "op-0", "staging", "mode")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-0-started",
+        offset=3,
+        survivors=(("data", "op-0", "staging"), ("entry", "op-0", "staging")),
+        pending=(("data", "op-0", "staging"), ("entry", "op-0", "staging"), ("meta", "op-0", "staging", "mode")),
     ),
-    (
-        PositionIdentity(
-            stage="op-1-started",
-            offset=2,
-            survivors=(("data", "op-1", "staging"), ("entry", "op-1", "staging")),
-            pending=(("data", "op-1", "staging"), ("entry", "op-1", "staging")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-1-started",
+        offset=2,
+        survivors=(("data", "op-1", "staging"), ("entry", "op-1", "staging")),
+        pending=(("data", "op-1", "staging"), ("entry", "op-1", "staging")),
     ),
-    (
-        PositionIdentity(
-            stage="op-1-started",
-            offset=3,
-            survivors=(("data", "op-1", "staging"), ("entry", "op-1", "staging")),
-            pending=(("data", "op-1", "staging"), ("entry", "op-1", "staging"), ("meta", "op-1", "staging", "mode")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-1-started",
+        offset=3,
+        survivors=(("data", "op-1", "staging"), ("entry", "op-1", "staging")),
+        pending=(("data", "op-1", "staging"), ("entry", "op-1", "staging"), ("meta", "op-1", "staging", "mode")),
     ),
-    (
-        PositionIdentity(
-            stage="op-2-started",
-            offset=2,
-            survivors=(("data", "op-2", "staging"), ("entry", "op-2", "staging")),
-            pending=(("data", "op-2", "staging"), ("entry", "op-2", "staging")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-2-started",
+        offset=2,
+        survivors=(("data", "op-2", "staging"), ("entry", "op-2", "staging")),
+        pending=(("data", "op-2", "staging"), ("entry", "op-2", "staging")),
     ),
-    (
-        PositionIdentity(
-            stage="op-2-started",
-            offset=3,
-            survivors=(("data", "op-2", "staging"), ("entry", "op-2", "staging")),
-            pending=(("data", "op-2", "staging"), ("entry", "op-2", "staging"), ("meta", "op-2", "staging", "mode")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-2-started",
+        offset=3,
+        survivors=(("data", "op-2", "staging"), ("entry", "op-2", "staging")),
+        pending=(("data", "op-2", "staging"), ("entry", "op-2", "staging"), ("meta", "op-2", "staging", "mode")),
     ),
-    (
-        PositionIdentity(
-            stage="op-3-started",
-            offset=2,
-            survivors=(("data", "op-3", "staging"), ("entry", "op-3", "staging")),
-            pending=(("data", "op-3", "staging"), ("entry", "op-3", "staging")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-3-started",
+        offset=2,
+        survivors=(("data", "op-3", "staging"), ("entry", "op-3", "staging")),
+        pending=(("data", "op-3", "staging"), ("entry", "op-3", "staging")),
     ),
-    (
-        PositionIdentity(
-            stage="op-3-started",
-            offset=3,
-            survivors=(("data", "op-3", "staging"), ("entry", "op-3", "staging")),
-            pending=(("data", "op-3", "staging"), ("entry", "op-3", "staging"), ("meta", "op-3", "staging", "mode")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-3-started",
+        offset=3,
+        survivors=(("data", "op-3", "staging"), ("entry", "op-3", "staging")),
+        pending=(("data", "op-3", "staging"), ("entry", "op-3", "staging"), ("meta", "op-3", "staging", "mode")),
     ),
-    (
-        PositionIdentity(
-            stage="op-4-started",
-            offset=2,
-            survivors=(("data", "op-4", "staging"), ("entry", "op-4", "staging")),
-            pending=(("data", "op-4", "staging"), ("entry", "op-4", "staging")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-4-started",
+        offset=2,
+        survivors=(("data", "op-4", "staging"), ("entry", "op-4", "staging")),
+        pending=(("data", "op-4", "staging"), ("entry", "op-4", "staging")),
     ),
-    (
-        PositionIdentity(
-            stage="op-4-started",
-            offset=3,
-            survivors=(("data", "op-4", "staging"), ("entry", "op-4", "staging")),
-            pending=(("data", "op-4", "staging"), ("entry", "op-4", "staging"), ("meta", "op-4", "staging", "mode")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-4-started",
+        offset=3,
+        survivors=(("data", "op-4", "staging"), ("entry", "op-4", "staging")),
+        pending=(("data", "op-4", "staging"), ("entry", "op-4", "staging"), ("meta", "op-4", "staging", "mode")),
     ),
-    (
-        PositionIdentity(
-            stage="op-5-started",
-            offset=2,
-            survivors=(("data", "op-5", "staging"), ("entry", "op-5", "staging")),
-            pending=(("data", "op-5", "staging"), ("entry", "op-5", "staging")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-5-started",
+        offset=2,
+        survivors=(("data", "op-5", "staging"), ("entry", "op-5", "staging")),
+        pending=(("data", "op-5", "staging"), ("entry", "op-5", "staging")),
     ),
-    (
-        PositionIdentity(
-            stage="op-5-started",
-            offset=3,
-            survivors=(("data", "op-5", "staging"), ("entry", "op-5", "staging")),
-            pending=(("data", "op-5", "staging"), ("entry", "op-5", "staging"), ("meta", "op-5", "staging", "mode")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-5-started",
+        offset=3,
+        survivors=(("data", "op-5", "staging"), ("entry", "op-5", "staging")),
+        pending=(("data", "op-5", "staging"), ("entry", "op-5", "staging"), ("meta", "op-5", "staging", "mode")),
     ),
-    (
-        PositionIdentity(
-            stage="op-6-started",
-            offset=2,
-            survivors=(("data", "op-6", "staging"), ("entry", "op-6", "staging")),
-            pending=(("data", "op-6", "staging"), ("entry", "op-6", "staging")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-6-started",
+        offset=2,
+        survivors=(("data", "op-6", "staging"), ("entry", "op-6", "staging")),
+        pending=(("data", "op-6", "staging"), ("entry", "op-6", "staging")),
     ),
-    (
-        PositionIdentity(
-            stage="op-6-started",
-            offset=3,
-            survivors=(("data", "op-6", "staging"), ("entry", "op-6", "staging")),
-            pending=(("data", "op-6", "staging"), ("entry", "op-6", "staging"), ("meta", "op-6", "staging", "mode")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-6-started",
+        offset=3,
+        survivors=(("data", "op-6", "staging"), ("entry", "op-6", "staging")),
+        pending=(("data", "op-6", "staging"), ("entry", "op-6", "staging"), ("meta", "op-6", "staging", "mode")),
     ),
-    (
-        PositionIdentity(
-            stage="op-7-started",
-            offset=2,
-            survivors=(("data", "op-7", "staging"), ("entry", "op-7", "staging")),
-            pending=(("data", "op-7", "staging"), ("entry", "op-7", "staging")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-7-started",
+        offset=2,
+        survivors=(("data", "op-7", "staging"), ("entry", "op-7", "staging")),
+        pending=(("data", "op-7", "staging"), ("entry", "op-7", "staging")),
     ),
-    (
-        PositionIdentity(
-            stage="op-7-started",
-            offset=3,
-            survivors=(("data", "op-7", "staging"), ("entry", "op-7", "staging")),
-            pending=(("data", "op-7", "staging"), ("entry", "op-7", "staging"), ("meta", "op-7", "staging", "mode")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-7-started",
+        offset=3,
+        survivors=(("data", "op-7", "staging"), ("entry", "op-7", "staging")),
+        pending=(("data", "op-7", "staging"), ("entry", "op-7", "staging"), ("meta", "op-7", "staging", "mode")),
     ),
-    (
-        PositionIdentity(
-            stage="op-8-started",
-            offset=2,
-            survivors=(("data", "op-8", "staging"), ("entry", "op-8", "staging")),
-            pending=(("data", "op-8", "staging"), ("entry", "op-8", "staging")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-8-started",
+        offset=2,
+        survivors=(("data", "op-8", "staging"), ("entry", "op-8", "staging")),
+        pending=(("data", "op-8", "staging"), ("entry", "op-8", "staging")),
     ),
-    (
-        PositionIdentity(
-            stage="op-8-started",
-            offset=3,
-            survivors=(("data", "op-8", "staging"), ("entry", "op-8", "staging")),
-            pending=(("data", "op-8", "staging"), ("entry", "op-8", "staging"), ("meta", "op-8", "staging", "mode")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-8-started",
+        offset=3,
+        survivors=(("data", "op-8", "staging"), ("entry", "op-8", "staging")),
+        pending=(("data", "op-8", "staging"), ("entry", "op-8", "staging"), ("meta", "op-8", "staging", "mode")),
     ),
-    (
-        PositionIdentity(
-            stage="op-9-started",
-            offset=2,
-            survivors=(("data", "op-9", "staging"), ("entry", "op-9", "staging")),
-            pending=(("data", "op-9", "staging"), ("entry", "op-9", "staging")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-9-started",
+        offset=2,
+        survivors=(("data", "op-9", "staging"), ("entry", "op-9", "staging")),
+        pending=(("data", "op-9", "staging"), ("entry", "op-9", "staging")),
     ),
-    (
-        PositionIdentity(
-            stage="op-9-started",
-            offset=3,
-            survivors=(("data", "op-9", "staging"), ("entry", "op-9", "staging")),
-            pending=(("data", "op-9", "staging"), ("entry", "op-9", "staging"), ("meta", "op-9", "staging", "mode")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-9-started",
+        offset=3,
+        survivors=(("data", "op-9", "staging"), ("entry", "op-9", "staging")),
+        pending=(("data", "op-9", "staging"), ("entry", "op-9", "staging"), ("meta", "op-9", "staging", "mode")),
     ),
-    (
-        PositionIdentity(
-            stage="op-10-started",
-            offset=2,
-            survivors=(("data", "op-10", "staging"), ("entry", "op-10", "staging")),
-            pending=(("data", "op-10", "staging"), ("entry", "op-10", "staging")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-10-started",
+        offset=2,
+        survivors=(("data", "op-10", "staging"), ("entry", "op-10", "staging")),
+        pending=(("data", "op-10", "staging"), ("entry", "op-10", "staging")),
     ),
-    (
-        PositionIdentity(
-            stage="op-10-started",
-            offset=3,
-            survivors=(("data", "op-10", "staging"), ("entry", "op-10", "staging")),
-            pending=(("data", "op-10", "staging"), ("entry", "op-10", "staging"), ("meta", "op-10", "staging", "mode")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-10-started",
+        offset=3,
+        survivors=(("data", "op-10", "staging"), ("entry", "op-10", "staging")),
+        pending=(("data", "op-10", "staging"), ("entry", "op-10", "staging"), ("meta", "op-10", "staging", "mode")),
     ),
-    (
-        PositionIdentity(
-            stage="op-11-started",
-            offset=2,
-            survivors=(("data", "op-11", "staging"), ("entry", "op-11", "staging")),
-            pending=(("data", "op-11", "staging"), ("entry", "op-11", "staging")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-11-started",
+        offset=2,
+        survivors=(("data", "op-11", "staging"), ("entry", "op-11", "staging")),
+        pending=(("data", "op-11", "staging"), ("entry", "op-11", "staging")),
     ),
-    (
-        PositionIdentity(
-            stage="op-11-started",
-            offset=3,
-            survivors=(("data", "op-11", "staging"), ("entry", "op-11", "staging")),
-            pending=(("data", "op-11", "staging"), ("entry", "op-11", "staging"), ("meta", "op-11", "staging", "mode")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-11-started",
+        offset=3,
+        survivors=(("data", "op-11", "staging"), ("entry", "op-11", "staging")),
+        pending=(("data", "op-11", "staging"), ("entry", "op-11", "staging"), ("meta", "op-11", "staging", "mode")),
     ),
-    (
-        PositionIdentity(
-            stage="op-12-started",
-            offset=2,
-            survivors=(("data", "op-12", "staging"), ("entry", "op-12", "staging")),
-            pending=(("data", "op-12", "staging"), ("entry", "op-12", "staging")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-12-started",
+        offset=2,
+        survivors=(("data", "op-12", "staging"), ("entry", "op-12", "staging")),
+        pending=(("data", "op-12", "staging"), ("entry", "op-12", "staging")),
     ),
-    (
-        PositionIdentity(
-            stage="op-12-started",
-            offset=3,
-            survivors=(("data", "op-12", "staging"), ("entry", "op-12", "staging")),
-            pending=(("data", "op-12", "staging"), ("entry", "op-12", "staging"), ("meta", "op-12", "staging", "mode")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-12-started",
+        offset=3,
+        survivors=(("data", "op-12", "staging"), ("entry", "op-12", "staging")),
+        pending=(("data", "op-12", "staging"), ("entry", "op-12", "staging"), ("meta", "op-12", "staging", "mode")),
     ),
 )
 
-# The later publication replaces the pointer: the same positions, and one of its own.
+# Only a later publication replaces the pointer.
+FIRST_PIN: tuple[tuple[PositionIdentity, str], ...] = ()
 LATER_PIN: tuple[tuple[PositionIdentity, str], ...] = (
-    *FIRST_PIN,
     (
         PositionIdentity(
             stage="op-11-started",
@@ -500,6 +423,16 @@ def _recorded(world: PublishingWorld, shape: Shape) -> Publication:
 # --- the evidence ------------------------------------------------------------
 
 
+def _certified(work_directory: Path) -> AllowlistEntry:
+    directory = os.open(work_directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        mount = resolve_mount_entry(directory, read_mountinfo())
+        configuration = build_configuration(mount, kernel_identifier(), directory_fd=directory)
+    finally:
+        os.close(directory)
+    return CERTIFIED_ALLOWLIST.require_match(configuration, root.PRODUCTION_STORAGE)
+
+
 def _provenance(work_directory: Path, home: Path) -> dict[str, object]:
     """What a report was made from: both checkouts and the volume's certified tuple."""
 
@@ -524,16 +457,11 @@ def _provenance(work_directory: Path, home: Path) -> dict[str, object]:
         return {
             "source": Path(source).resolve().relative_to(top).as_posix(),
             "commit": git(top, "rev-parse", "HEAD"),
-            "clean": git(top, "status", "--porcelain") == "",
+            "clean": not git(top, "status", "--porcelain", "--untracked-files=no")
+            and not git(top, "ls-files", "--others", "--exclude-standard", "--", "python/"),
         }
 
-    directory = os.open(work_directory, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        mount = resolve_mount_entry(directory, read_mountinfo())
-        configuration = build_configuration(mount, kernel_identifier(), directory_fd=directory)
-    finally:
-        os.close(directory)
-    certified = CERTIFIED_ALLOWLIST.require_match(configuration, root.PRODUCTION_STORAGE)
+    certified = _certified(work_directory)
     return {
         "atoms": checkout(atoms.persistence_cut.__file__),
         "beliefs": checkout(__file__),
@@ -585,12 +513,29 @@ class Swept:
     judged: tuple[Position, ...]
 
 
-def _swept(world: PublishingWorld, recording: Recording, owed: Callable[[Position], str]) -> Swept:
+def _check_volume(under_cut: CutRoot, evidence: Evidence, policy: CutPolicy) -> None:
+    project = _certified(under_cut.project_root)
+    metadata = _certified(under_cut.metadata_root)
+    assert project == metadata
+    assert evidence.provenance.get("volume") == dataclasses.asdict(project)
+    if policy.rename_model == "ext4-jbd2":
+        require_ext4_jbd2(project)
+
+
+def _swept(
+    world: PublishingWorld,
+    recording: Recording,
+    owed: Callable[[Position], str],
+    evidence: Evidence,
+    policy: CutPolicy,
+) -> Swept:
+    _check_volume(recording.workload.root, evidence, policy)
     observations: list[str] = []
     judged: list[Position] = []
 
     def observed(under_cut: CutRoot) -> str:
         assert under_cut.project_root == world.config.world_root  # rebuilt in place
+        _check_volume(under_cut, evidence, policy)
         observations.append(observe(world))
         return observations[-1]
 
@@ -606,32 +551,80 @@ def _swept(world: PublishingWorld, recording: Recording, owed: Callable[[Positio
         allowlist=CERTIFIED_ALLOWLIST,
         # Made for this one call: `sweep` undoes all of it before returning.
         patcher=pytest.MonkeyPatch(),
-        policy=BOUNDARY,
+        policy=policy,
     )
     return Swept(report, tuple(observations), tuple(judged))
 
 
-def _positions(recording: Recording) -> list[Position]:
-    """Every position of the declared domain, by cut."""
-    cells, _accounting = enumerate_cells(recording, policy=BOUNDARY)
-    return sorted((position for cell in cells for position in cell.positions), key=lambda position: position.cut)
+def _positions(recording: Recording, policy: CutPolicy):
+    """Keep both pointer images at the replacement cut alongside the ordered positions."""
+    cells, accounting = enumerate_cells(recording, policy=policy)
+    positions = sorted((p for cell in cells for p in cell.positions), key=lambda p: p.cut)
+    endpoints = {}
+    if policy == PAIRED and isinstance(pointer := _pointer_effect(recording), ReplaceFile):
+        slot = scratch_leaf(recording.txid, pointer.effect_id, "staging")
+        window = LATER_PIN[0][0]
+        for cell in cells:
+            for position in cell.positions:
+                label = position.identity
+                if label is None or (label.stage, label.offset) != (window.stage, window.offset):
+                    continue
+                tree = cell.state.tree
+                endpoints[label] = (
+                    tree[f"project/{POINTER}"][1],
+                    tree.get(f"project/epochs/{slot}", (None, None))[1],
+                )
+    return positions, accounting, endpoints
+
+
+def _check_pointer(endpoints, prior: str, new: str) -> None:
+    exchange = LATER_PIN[0][0]
+    before = dataclasses.replace(exchange, survivors=())
+    staged = dataclasses.replace(before, predecessors=(exchange.pending[1],))
+    published = dataclasses.replace(staged, survivors=exchange.pending)
+    old_bytes, new_bytes = (prior + "\n").encode(), (new + "\n").encode()
+    assert endpoints == {
+        before: (old_bytes, None),
+        staged: (old_bytes, new_bytes),
+        published: (new_bytes, old_bytes),
+    }
+
+
+def _check_policy(report: SweepReport, policy: CutPolicy) -> None:
+    assert report.rename_model == policy.rename_model
+    assert report.cells + report.deduped == report.positions_covered
+    for row in report.rename_cuts:
+        assert row.independent - row.removed + row.added == row.legal
+        assert row.legal == row.new_cells + row.deduped + sum(row.skips.values())
 
 
 def _check_the_sweep(
-    world: PublishingWorld, shape: Shape, pin: Sequence[tuple[PositionIdentity, str]], evidence: Evidence
+    world: PublishingWorld,
+    shape: Shape,
+    pin: Sequence[tuple[PositionIdentity, str]],
+    evidence: Evidence,
+    policy: CutPolicy,
 ) -> None:
     publication = _recorded(world, shape)
     recording = publication.recording
-    swept = _swept(world, recording, lambda position: publication.new if position.decided else publication.prior)
+    swept = _swept(world, recording, lambda p: publication.new if p.decided else publication.prior, evidence, policy)
     report = swept.report
-    positions = _positions(recording)
+    positions, accounting, endpoints = _positions(recording, policy)
     names = [stage.name for stage in recording.stages]
     before_record = {"seed", *names[: names.index("prepared")]}
     mismatches = report.check_pin(pin)
     evidence.write(
-        f"sweep-{shape}",
+        f"sweep-{policy.rename_model}-{shape}",
         {
             "shape": shape,
+            "model": policy.rename_model,
+            "accounting": dataclasses.asdict(accounting),
+            "observations": len(swept.observations),
+            "judged": len(swept.judged),
+            "stage_details": [dataclasses.asdict(s) for s in recording.stages],
+            "pointer_endpoints": [
+                [dataclasses.asdict(label), repr(live), repr(stage)] for label, (live, stage) in endpoints.items()
+            ],
             "prior": publication.prior,
             "new": publication.new,
             "verdict": report.verdict,
@@ -648,7 +641,18 @@ def _check_the_sweep(
         },
     )
 
-    assert report.verdict == "inconclusive"
+    _check_policy(report, policy)
+    assert report.rename_model == accounting.rename_model and report.rename_cuts == accounting.rename_cuts
+    assert report.cells == accounting.cells and report.left_out == accounting.left_out
+    assert report.skips == accounting.skips and report.probe_folded == accounting.probe_folded
+    if policy == PAIRED and shape == "later":
+        _check_pointer(endpoints, publication.prior, publication.new)
+    if pin:
+        assert report.check_pin(()) and report.check_pin([(pin[0][0], "undo-half-durable")])
+    assert report.verdict == ("inconclusive" if pin else "zero-violation")
+    observed = Counter(position.identity for position in swept.judged)
+    assert len(set(FORMER_STAGING)) == 26
+    assert all(observed[identity] == 1 for identity in FORMER_STAGING)
     assert mismatches == ()
     # Everything but the pinned positions is held as strictly as under `zero-violation`.
     assert report.disagreements == ()
@@ -704,6 +708,7 @@ def _attempt(world: PublishingWorld, point: KillPoint, prior: str, home: Path) -
     with contextlib.closing(os.fdopen(reader, encoding="utf-8")) as lines:
         try:
             config = {
+                "atoms_source": str(Path(atoms.persistence_cut.__file__).resolve()),
                 "world_root": str(world.config.world_root),
                 "world_id": world.config.world_id,
                 "corpus_root": str(world.corpus_root),
@@ -853,13 +858,13 @@ def test_observe_reports_a_dangling_pointer(new_world, left):
 # --- every cut ---------------------------------------------------------------
 
 
-def test_a_vacuous_oracle_fails(new_world):
+def test_a_vacuous_oracle_fails(new_world, evidence):
     """An oracle that is always owed the new epoch disagrees with every world read before
     the decision, and with none after it."""
     world = new_world()
     publication = _recorded(world, "first")
 
-    swept = _swept(world, publication.recording, lambda _position: publication.new)
+    swept = _swept(world, publication.recording, lambda _position: publication.new, evidence, BOUNDARY)
 
     undecided = {position.identity for position in swept.judged if not position.decided}
     disagreeing = [entry.position.identity for entry in swept.report.consumer_disagreements]
@@ -870,12 +875,14 @@ def test_a_vacuous_oracle_fails(new_world):
     assert swept.report.verdict == "violation"
 
 
-def test_first_publication_under_every_cut(new_world, evidence):
-    _check_the_sweep(new_world(), "first", FIRST_PIN, evidence)
+@pytest.mark.parametrize("policy", [BOUNDARY, PAIRED], ids=["independent", "ext4-jbd2"])
+def test_first_publication_under_every_cut(new_world, evidence, policy):
+    _check_the_sweep(new_world(), "first", FIRST_PIN, evidence, policy)
 
 
-def test_later_publication_under_every_cut(new_world, evidence):
-    _check_the_sweep(new_world(), "later", LATER_PIN, evidence)
+@pytest.mark.parametrize("policy", [BOUNDARY, PAIRED], ids=["independent", "ext4-jbd2"])
+def test_later_publication_under_every_cut(new_world, evidence, policy):
+    _check_the_sweep(new_world(), "later", LATER_PIN if policy == BOUNDARY else (), evidence, policy)
 
 
 # --- every store commit ------------------------------------------------------
@@ -967,8 +974,105 @@ def test_a_kill_on_the_other_side_of_the_pointer_write_is_caught(new_world, tmp_
 
     attempt = _attempt(world, armed, prior, tmp_path)
 
+    assert attempt.read_error == ""
     assert _faults(commits, armed, attempt) == ()
     assert attempt.status == -signal.SIGKILL
     assert attempt.committed == commits.index(checked.stage)
     assert attempt.value == prior
     assert _faults(commits, checked, attempt) == (f"entered: {attempt.committed}, not {attempt.committed + 1}",)
+
+
+def test_provenance_child_refuses_a_different_checkout(tmp_path):
+    child = subprocess.run(
+        [sys.executable, "-m", "acceptance.publication_child", json.dumps({"atoms_source": "wrong"})],
+        cwd=TESTS,
+        env={"PATH": os.environ["PATH"], "HOME": str(tmp_path)},
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=CHILD_SECONDS,
+        check=False,
+    )
+    assert child.returncode != 0 and "different Atoms source" in child.stderr
+
+
+@pytest.mark.parametrize(
+    ("dirty", "clean"),
+    [
+        ("README.md", False),
+        ("?? workspace/", True),
+        ("?? python/src/extra.py", False),
+    ],
+)
+def test_provenance_cleanliness_checks_tracked_and_python_sources(monkeypatch, work_directory, tmp_path, dirty, clean):
+    def run(command, **kwargs):
+        assert kwargs["env"]["GIT_CONFIG_GLOBAL"] == os.devnull
+        if "status" in command:
+            changed = dirty
+            if "--untracked-files=no" in command and dirty.startswith("??"):
+                changed = ""
+        elif "ls-files" in command:
+            assert command[-1] == "python/"
+            changed = dirty if dirty.startswith("?? python/") else ""
+        else:
+            changed = "/" if command[-1] == "--show-toplevel" else "revision"
+        return subprocess.CompletedProcess(command, 0, stdout=changed)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    provenance = _provenance(work_directory, tmp_path)
+    for key in ("atoms", "beliefs"):
+        checkout = provenance[key]
+        assert isinstance(checkout, dict) and checkout["clean"] is clean
+
+
+@pytest.mark.parametrize("fault", ["absent", "other", "metadata", "unreviewed"])
+def test_provenance_required_without_output(work_directory, tmp_path, monkeypatch, fault):
+    monkeypatch.delenv("BELIEFS_SWEEP_REPORT_DIR", raising=False)
+    dirs = CutRoot(work_directory, work_directory / "other")
+    current = _certified(work_directory)
+    other = next(e for e in CERTIFIED_ALLOWLIST.entries if e != current)
+    claimed = {"volume": dataclasses.asdict(current)}
+    actual = [current, current]
+    refusal = AssertionError
+    if fault == "absent":
+        claimed = {}
+    elif fault == "other":
+        actual = [other, other]
+    elif fault == "metadata":
+        actual[1] = other
+    else:
+        future = dataclasses.replace(
+            current, configuration=dataclasses.replace(current.configuration, kernel_identifier="future")
+        )
+        actual = [future, future]
+        claimed = {"volume": dataclasses.asdict(future)}
+        refusal = CapabilityUnavailable
+    seen = []
+
+    def match(path):
+        seen.append(path)
+        return actual[len(seen) - 1]
+
+    monkeypatch.setitem(globals(), "_certified", match)
+    with pytest.raises(refusal):
+        _check_volume(dirs, Evidence(tmp_path, claimed), PAIRED)
+    assert seen == [dirs.project_root, dirs.metadata_root]
+
+
+def test_policy_rejects_mislabelling_and_unreconciled_counts():
+    report = SweepReport(cells=1, rename_model="independent", positions_covered=1)
+    with pytest.raises(AssertionError):
+        _check_policy(report, PAIRED)
+    with pytest.raises(AssertionError):
+        _check_policy(dataclasses.replace(report, positions_covered=0), BOUNDARY)
+
+
+def test_policy_lost_or_half_exchange_fails():
+    identity = LATER_PIN[0][0]
+    neither = dataclasses.replace(identity, survivors=())
+    insertion = dataclasses.replace(neither, predecessors=(identity.pending[1],))
+    both = dataclasses.replace(insertion, survivors=identity.pending)
+    prior, new = b"old\n", b"new\n"
+    for wrong in [{}, {identity: (new, None)}, {both: (new, None)}]:
+        with pytest.raises(AssertionError):
+            _check_pointer({neither: (prior, None), insertion: (prior, new), **wrong}, "old", "new")

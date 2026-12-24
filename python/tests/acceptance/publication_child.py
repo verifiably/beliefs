@@ -19,6 +19,7 @@ import pickle
 import sys
 from pathlib import Path
 
+import atoms.persistence_cut
 import pytest
 from atoms.fs.platform import select_backend
 from atoms.persistence_cut import arm_kill
@@ -45,6 +46,8 @@ def _report_transactions(patcher: pytest.MonkeyPatch, descriptor: int) -> None:
 
 
 def main(config: dict) -> int:
+    if Path(atoms.persistence_cut.__file__).resolve() != Path(config["atoms_source"]):
+        raise RuntimeError("child loaded a different Atoms source")
     world = root.open_world(
         registry.WorldConfig(Path(config["world_root"]), config["world_id"], (Path(config["corpus_root"]),)),
         authority=FULL,
