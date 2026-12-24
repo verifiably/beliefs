@@ -5,8 +5,10 @@ before the store's `committed` commit, and the new, complete one from it on. Two
 instruments drive the real `build_epoch` on the certified volume, for the first
 publication, which creates `epochs/current`, and for a later one, which replaces it:
 
-- the sweep (`atoms.persistence_cut`) recovers every crash state the engine's
-  persistence model allows and asks a fresh world what it reads;
+- the sweep (`atoms.persistence_cut`) cuts the world root, recovers each crash state and
+  asks a fresh world what it reads. From the `prepared` commit on it covers every state
+  the engine's persistence model allows; before it, only a declared family of them
+  (`BOUNDARY`), and the report counts the rest. The corpus root is never cut;
 - the kills end a child process on each side of every store commit of the publication.
 
 Recovery halts at some of the swept positions, so a sweep's verdict is `inconclusive`:
@@ -27,6 +29,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import traceback
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -82,6 +85,8 @@ POINTER = f"epochs/{epoch.CURRENT_POINTER}"
 # pointer names one it does not hold.
 NONE = "none"
 DANGLING = "dangling"
+# What an attempt holds instead where reading the world raised.
+UNREADABLE = "unreadable"
 
 # Before the act's `prepared` commit there is nothing of it to recover, and the full
 # powerset of the staged payloads is out of reach.
@@ -678,7 +683,8 @@ def _check_the_sweep(
 @dataclass(frozen=True)
 class Attempt:
     """One child killed at `point`: its wait status, how many store transactions its
-    observer saw entered and committed, and what a fresh world then read."""
+    observer saw entered and committed, and what a fresh world then read: `UNREADABLE`,
+    with the read's own error, where it raised."""
 
     point: KillPoint
     prior: str
@@ -687,6 +693,7 @@ class Attempt:
     entered: int
     committed: int
     value: str
+    read_error: str
     stderr: str
 
 
@@ -720,6 +727,11 @@ def _attempt(world: PublishingWorld, point: KillPoint, prior: str, home: Path) -
             os.close(writer)
         # The child is gone and this end is closed, so the pipe reads to its end.
         reported = lines.read().splitlines()
+    read_error = ""
+    try:
+        value = observe(world)
+    except Exception as raised:  # noqa: BLE001 - evidence of what the kill left; `_faults` fails it
+        value, read_error = UNREADABLE, "".join(traceback.format_exception(raised))
     return Attempt(
         point=point,
         prior=prior,
@@ -727,7 +739,8 @@ def _attempt(world: PublishingWorld, point: KillPoint, prior: str, home: Path) -
         status=child.returncode,
         entered=reported.count("entered"),
         committed=reported.count("committed"),
-        value=observe(world),
+        value=value,
+        read_error=read_error,
         stderr=child.stderr,
     )
 
@@ -784,7 +797,10 @@ def _check_the_kills(
     requested = _group(recording, group)
     made: list[Attempt] = []
     try:
-        made.extend(attempts)  # keeps what came before an attempt that raises
+        for attempt in attempts:  # one that raises leaves those before it reported
+            made.append(attempt)
+            if attempt.value == UNREADABLE:
+                break
     finally:
         evidence.write_part(
             f"kills-{shape}",
@@ -805,13 +821,14 @@ def _check_the_kills(
             },
         )
 
-    assert [attempt.point for attempt in made] == requested
-    assert [attempt.point for attempt in made if attempt.target == attempt.prior] == []
+    # First, so that a group cut short fails on what cut it short.
     assert [
-        (attempt.point, faults, attempt.stderr)
+        (attempt.point, faults, attempt.read_error, attempt.stderr)
         for attempt in made
         if (faults := _faults(commits, attempt.point, attempt))
     ] == []
+    assert [attempt.point for attempt in made] == requested
+    assert [attempt.point for attempt in made if attempt.target == attempt.prior] == []
 
 
 # --- what a fresh world reads ------------------------------------------------
@@ -897,6 +914,36 @@ def test_later_publication_survives_a_kill_at_every_store_commit(new_world, tmp_
             prior = attempt.value
 
     _check_the_kills("later", publication.recording, group, attempts(), evidence)
+
+
+def test_a_kill_that_leaves_an_unreadable_world_is_reported(new_world, tmp_path, monkeypatch):
+    """The report keeps what the child did where the read after it raised, and the group
+    ends there."""
+    recording = _recorded(new_world(), "first").recording
+    world = new_world()
+    [first, *_rest] = _group(recording, 0)
+
+    def halting(_world: PublishingWorld) -> str:
+        raise RuntimeError("recovery halted")
+
+    monkeypatch.setattr(sys.modules[__name__], "observe", halting)
+
+    with pytest.raises(AssertionError):
+        _check_the_kills(
+            "first",
+            recording,
+            0,
+            (_attempt(world, point, NONE, tmp_path) for point in _group(recording, 0)),
+            Evidence(tmp_path, {}),
+        )
+
+    [(_part, report)] = json.loads((tmp_path / "kills-first.json").read_text(encoding="utf-8")).items()
+    [attempt] = report["attempts"]
+    assert attempt["point"] == [first.stage, first.side]
+    assert (attempt["status"], attempt["entered"], attempt["committed"]) == (-signal.SIGKILL, 1, 0)
+    assert attempt["value"] == UNREADABLE
+    assert "recovery halted" in attempt["read_error"]
+    assert attempt["faults"] == [f"value: {UNREADABLE!r}, not {NONE!r}"]
 
 
 @pytest.mark.parametrize("shape", ["first", "later"])
