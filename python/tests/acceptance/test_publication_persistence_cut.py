@@ -11,9 +11,9 @@ publication, which creates `epochs/current`, and for a later one, which replaces
   (`BOUNDARY`), and the report counts the rest. The corpus root is never cut;
 - the kills end a child process on each side of every store commit of the publication.
 
-Recovery halts at some of the swept positions, so a sweep's verdict is `inconclusive`:
-the tests below hold those positions to a pin and certify nothing about crash
-atomicity (X2). Only a sweep with the verdict `zero-violation` would.
+The independent model can split a pointer exchange. The later publication pins
+that sole unobserved position and remains inconclusive. Both shapes must observe
+the former interrupted builds. These regression runs grant no X2 sign-off.
 """
 
 from __future__ import annotations
@@ -103,251 +103,169 @@ KILL_GROUPS = 3
 
 # --- the pins ----------------------------------------------------------------
 #
-# Every position at which recovery halts, so that no world can be read there, and why.
-# Both causes are the engine's own and are tracked by atoms-7ab174, which takes entries
-# out of these tables with whatever it changes. An entry is never added to make a test
-# pass: a position that is not here is a finding.
-
-FIRST_PIN: tuple[tuple[PositionIdentity, str], ...] = (
-    (
-        PositionIdentity(
-            stage="op-0-started",
-            offset=2,
-            survivors=(("data", "op-0", "staging"), ("entry", "op-0", "staging")),
-            pending=(("data", "op-0", "staging"), ("entry", "op-0", "staging")),
-        ),
-        "staging-at-creation-mode",
+# Every one of these formerly halting positions is now owed a judgement in both shapes.
+FORMER_STAGING: tuple[PositionIdentity, ...] = (
+    PositionIdentity(
+        stage="op-0-started",
+        offset=2,
+        survivors=(("data", "op-0", "staging"), ("entry", "op-0", "staging")),
+        pending=(("data", "op-0", "staging"), ("entry", "op-0", "staging")),
     ),
-    (
-        PositionIdentity(
-            stage="op-0-started",
-            offset=3,
-            survivors=(("data", "op-0", "staging"), ("entry", "op-0", "staging")),
-            pending=(("data", "op-0", "staging"), ("entry", "op-0", "staging"), ("meta", "op-0", "staging", "mode")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-0-started",
+        offset=3,
+        survivors=(("data", "op-0", "staging"), ("entry", "op-0", "staging")),
+        pending=(("data", "op-0", "staging"), ("entry", "op-0", "staging"), ("meta", "op-0", "staging", "mode")),
     ),
-    (
-        PositionIdentity(
-            stage="op-1-started",
-            offset=2,
-            survivors=(("data", "op-1", "staging"), ("entry", "op-1", "staging")),
-            pending=(("data", "op-1", "staging"), ("entry", "op-1", "staging")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-1-started",
+        offset=2,
+        survivors=(("data", "op-1", "staging"), ("entry", "op-1", "staging")),
+        pending=(("data", "op-1", "staging"), ("entry", "op-1", "staging")),
     ),
-    (
-        PositionIdentity(
-            stage="op-1-started",
-            offset=3,
-            survivors=(("data", "op-1", "staging"), ("entry", "op-1", "staging")),
-            pending=(("data", "op-1", "staging"), ("entry", "op-1", "staging"), ("meta", "op-1", "staging", "mode")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-1-started",
+        offset=3,
+        survivors=(("data", "op-1", "staging"), ("entry", "op-1", "staging")),
+        pending=(("data", "op-1", "staging"), ("entry", "op-1", "staging"), ("meta", "op-1", "staging", "mode")),
     ),
-    (
-        PositionIdentity(
-            stage="op-2-started",
-            offset=2,
-            survivors=(("data", "op-2", "staging"), ("entry", "op-2", "staging")),
-            pending=(("data", "op-2", "staging"), ("entry", "op-2", "staging")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-2-started",
+        offset=2,
+        survivors=(("data", "op-2", "staging"), ("entry", "op-2", "staging")),
+        pending=(("data", "op-2", "staging"), ("entry", "op-2", "staging")),
     ),
-    (
-        PositionIdentity(
-            stage="op-2-started",
-            offset=3,
-            survivors=(("data", "op-2", "staging"), ("entry", "op-2", "staging")),
-            pending=(("data", "op-2", "staging"), ("entry", "op-2", "staging"), ("meta", "op-2", "staging", "mode")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-2-started",
+        offset=3,
+        survivors=(("data", "op-2", "staging"), ("entry", "op-2", "staging")),
+        pending=(("data", "op-2", "staging"), ("entry", "op-2", "staging"), ("meta", "op-2", "staging", "mode")),
     ),
-    (
-        PositionIdentity(
-            stage="op-3-started",
-            offset=2,
-            survivors=(("data", "op-3", "staging"), ("entry", "op-3", "staging")),
-            pending=(("data", "op-3", "staging"), ("entry", "op-3", "staging")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-3-started",
+        offset=2,
+        survivors=(("data", "op-3", "staging"), ("entry", "op-3", "staging")),
+        pending=(("data", "op-3", "staging"), ("entry", "op-3", "staging")),
     ),
-    (
-        PositionIdentity(
-            stage="op-3-started",
-            offset=3,
-            survivors=(("data", "op-3", "staging"), ("entry", "op-3", "staging")),
-            pending=(("data", "op-3", "staging"), ("entry", "op-3", "staging"), ("meta", "op-3", "staging", "mode")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-3-started",
+        offset=3,
+        survivors=(("data", "op-3", "staging"), ("entry", "op-3", "staging")),
+        pending=(("data", "op-3", "staging"), ("entry", "op-3", "staging"), ("meta", "op-3", "staging", "mode")),
     ),
-    (
-        PositionIdentity(
-            stage="op-4-started",
-            offset=2,
-            survivors=(("data", "op-4", "staging"), ("entry", "op-4", "staging")),
-            pending=(("data", "op-4", "staging"), ("entry", "op-4", "staging")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-4-started",
+        offset=2,
+        survivors=(("data", "op-4", "staging"), ("entry", "op-4", "staging")),
+        pending=(("data", "op-4", "staging"), ("entry", "op-4", "staging")),
     ),
-    (
-        PositionIdentity(
-            stage="op-4-started",
-            offset=3,
-            survivors=(("data", "op-4", "staging"), ("entry", "op-4", "staging")),
-            pending=(("data", "op-4", "staging"), ("entry", "op-4", "staging"), ("meta", "op-4", "staging", "mode")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-4-started",
+        offset=3,
+        survivors=(("data", "op-4", "staging"), ("entry", "op-4", "staging")),
+        pending=(("data", "op-4", "staging"), ("entry", "op-4", "staging"), ("meta", "op-4", "staging", "mode")),
     ),
-    (
-        PositionIdentity(
-            stage="op-5-started",
-            offset=2,
-            survivors=(("data", "op-5", "staging"), ("entry", "op-5", "staging")),
-            pending=(("data", "op-5", "staging"), ("entry", "op-5", "staging")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-5-started",
+        offset=2,
+        survivors=(("data", "op-5", "staging"), ("entry", "op-5", "staging")),
+        pending=(("data", "op-5", "staging"), ("entry", "op-5", "staging")),
     ),
-    (
-        PositionIdentity(
-            stage="op-5-started",
-            offset=3,
-            survivors=(("data", "op-5", "staging"), ("entry", "op-5", "staging")),
-            pending=(("data", "op-5", "staging"), ("entry", "op-5", "staging"), ("meta", "op-5", "staging", "mode")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-5-started",
+        offset=3,
+        survivors=(("data", "op-5", "staging"), ("entry", "op-5", "staging")),
+        pending=(("data", "op-5", "staging"), ("entry", "op-5", "staging"), ("meta", "op-5", "staging", "mode")),
     ),
-    (
-        PositionIdentity(
-            stage="op-6-started",
-            offset=2,
-            survivors=(("data", "op-6", "staging"), ("entry", "op-6", "staging")),
-            pending=(("data", "op-6", "staging"), ("entry", "op-6", "staging")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-6-started",
+        offset=2,
+        survivors=(("data", "op-6", "staging"), ("entry", "op-6", "staging")),
+        pending=(("data", "op-6", "staging"), ("entry", "op-6", "staging")),
     ),
-    (
-        PositionIdentity(
-            stage="op-6-started",
-            offset=3,
-            survivors=(("data", "op-6", "staging"), ("entry", "op-6", "staging")),
-            pending=(("data", "op-6", "staging"), ("entry", "op-6", "staging"), ("meta", "op-6", "staging", "mode")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-6-started",
+        offset=3,
+        survivors=(("data", "op-6", "staging"), ("entry", "op-6", "staging")),
+        pending=(("data", "op-6", "staging"), ("entry", "op-6", "staging"), ("meta", "op-6", "staging", "mode")),
     ),
-    (
-        PositionIdentity(
-            stage="op-7-started",
-            offset=2,
-            survivors=(("data", "op-7", "staging"), ("entry", "op-7", "staging")),
-            pending=(("data", "op-7", "staging"), ("entry", "op-7", "staging")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-7-started",
+        offset=2,
+        survivors=(("data", "op-7", "staging"), ("entry", "op-7", "staging")),
+        pending=(("data", "op-7", "staging"), ("entry", "op-7", "staging")),
     ),
-    (
-        PositionIdentity(
-            stage="op-7-started",
-            offset=3,
-            survivors=(("data", "op-7", "staging"), ("entry", "op-7", "staging")),
-            pending=(("data", "op-7", "staging"), ("entry", "op-7", "staging"), ("meta", "op-7", "staging", "mode")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-7-started",
+        offset=3,
+        survivors=(("data", "op-7", "staging"), ("entry", "op-7", "staging")),
+        pending=(("data", "op-7", "staging"), ("entry", "op-7", "staging"), ("meta", "op-7", "staging", "mode")),
     ),
-    (
-        PositionIdentity(
-            stage="op-8-started",
-            offset=2,
-            survivors=(("data", "op-8", "staging"), ("entry", "op-8", "staging")),
-            pending=(("data", "op-8", "staging"), ("entry", "op-8", "staging")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-8-started",
+        offset=2,
+        survivors=(("data", "op-8", "staging"), ("entry", "op-8", "staging")),
+        pending=(("data", "op-8", "staging"), ("entry", "op-8", "staging")),
     ),
-    (
-        PositionIdentity(
-            stage="op-8-started",
-            offset=3,
-            survivors=(("data", "op-8", "staging"), ("entry", "op-8", "staging")),
-            pending=(("data", "op-8", "staging"), ("entry", "op-8", "staging"), ("meta", "op-8", "staging", "mode")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-8-started",
+        offset=3,
+        survivors=(("data", "op-8", "staging"), ("entry", "op-8", "staging")),
+        pending=(("data", "op-8", "staging"), ("entry", "op-8", "staging"), ("meta", "op-8", "staging", "mode")),
     ),
-    (
-        PositionIdentity(
-            stage="op-9-started",
-            offset=2,
-            survivors=(("data", "op-9", "staging"), ("entry", "op-9", "staging")),
-            pending=(("data", "op-9", "staging"), ("entry", "op-9", "staging")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-9-started",
+        offset=2,
+        survivors=(("data", "op-9", "staging"), ("entry", "op-9", "staging")),
+        pending=(("data", "op-9", "staging"), ("entry", "op-9", "staging")),
     ),
-    (
-        PositionIdentity(
-            stage="op-9-started",
-            offset=3,
-            survivors=(("data", "op-9", "staging"), ("entry", "op-9", "staging")),
-            pending=(("data", "op-9", "staging"), ("entry", "op-9", "staging"), ("meta", "op-9", "staging", "mode")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-9-started",
+        offset=3,
+        survivors=(("data", "op-9", "staging"), ("entry", "op-9", "staging")),
+        pending=(("data", "op-9", "staging"), ("entry", "op-9", "staging"), ("meta", "op-9", "staging", "mode")),
     ),
-    (
-        PositionIdentity(
-            stage="op-10-started",
-            offset=2,
-            survivors=(("data", "op-10", "staging"), ("entry", "op-10", "staging")),
-            pending=(("data", "op-10", "staging"), ("entry", "op-10", "staging")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-10-started",
+        offset=2,
+        survivors=(("data", "op-10", "staging"), ("entry", "op-10", "staging")),
+        pending=(("data", "op-10", "staging"), ("entry", "op-10", "staging")),
     ),
-    (
-        PositionIdentity(
-            stage="op-10-started",
-            offset=3,
-            survivors=(("data", "op-10", "staging"), ("entry", "op-10", "staging")),
-            pending=(("data", "op-10", "staging"), ("entry", "op-10", "staging"), ("meta", "op-10", "staging", "mode")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-10-started",
+        offset=3,
+        survivors=(("data", "op-10", "staging"), ("entry", "op-10", "staging")),
+        pending=(("data", "op-10", "staging"), ("entry", "op-10", "staging"), ("meta", "op-10", "staging", "mode")),
     ),
-    (
-        PositionIdentity(
-            stage="op-11-started",
-            offset=2,
-            survivors=(("data", "op-11", "staging"), ("entry", "op-11", "staging")),
-            pending=(("data", "op-11", "staging"), ("entry", "op-11", "staging")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-11-started",
+        offset=2,
+        survivors=(("data", "op-11", "staging"), ("entry", "op-11", "staging")),
+        pending=(("data", "op-11", "staging"), ("entry", "op-11", "staging")),
     ),
-    (
-        PositionIdentity(
-            stage="op-11-started",
-            offset=3,
-            survivors=(("data", "op-11", "staging"), ("entry", "op-11", "staging")),
-            pending=(("data", "op-11", "staging"), ("entry", "op-11", "staging"), ("meta", "op-11", "staging", "mode")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-11-started",
+        offset=3,
+        survivors=(("data", "op-11", "staging"), ("entry", "op-11", "staging")),
+        pending=(("data", "op-11", "staging"), ("entry", "op-11", "staging"), ("meta", "op-11", "staging", "mode")),
     ),
-    (
-        PositionIdentity(
-            stage="op-12-started",
-            offset=2,
-            survivors=(("data", "op-12", "staging"), ("entry", "op-12", "staging")),
-            pending=(("data", "op-12", "staging"), ("entry", "op-12", "staging")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-12-started",
+        offset=2,
+        survivors=(("data", "op-12", "staging"), ("entry", "op-12", "staging")),
+        pending=(("data", "op-12", "staging"), ("entry", "op-12", "staging")),
     ),
-    (
-        PositionIdentity(
-            stage="op-12-started",
-            offset=3,
-            survivors=(("data", "op-12", "staging"), ("entry", "op-12", "staging")),
-            pending=(("data", "op-12", "staging"), ("entry", "op-12", "staging"), ("meta", "op-12", "staging", "mode")),
-        ),
-        "staging-at-creation-mode",
+    PositionIdentity(
+        stage="op-12-started",
+        offset=3,
+        survivors=(("data", "op-12", "staging"), ("entry", "op-12", "staging")),
+        pending=(("data", "op-12", "staging"), ("entry", "op-12", "staging"), ("meta", "op-12", "staging", "mode")),
     ),
 )
 
-# The later publication replaces the pointer: the same positions, and one of its own.
+# Only a later publication replaces the pointer.
+FIRST_PIN: tuple[tuple[PositionIdentity, str], ...] = ()
 LATER_PIN: tuple[tuple[PositionIdentity, str], ...] = (
-    *FIRST_PIN,
     (
         PositionIdentity(
             stage="op-11-started",
@@ -648,7 +566,10 @@ def _check_the_sweep(
         },
     )
 
-    assert report.verdict == "inconclusive"
+    assert report.verdict == ("inconclusive" if pin else "zero-violation")
+    observed = Counter(position.identity for position in swept.judged)
+    assert len(set(FORMER_STAGING)) == 26
+    assert all(observed[identity] == 1 for identity in FORMER_STAGING)
     assert mismatches == ()
     # Everything but the pinned positions is held as strictly as under `zero-violation`.
     assert report.disagreements == ()
