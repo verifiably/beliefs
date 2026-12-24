@@ -245,10 +245,11 @@ module in its own `pytest` process, concurrently up to `host-budget`'s `OPS_WORK
 grant (serial in sorted order when `OPS_WORKERS` is unset; largest modules scheduled
 first when concurrent), printing each module's buffered output as it finishes,
 printing a sorted summary table at the end with each module's exit status and summary
-line, and exiting 1 if any module failed. It takes about 11 minutes under 4 workers,
-bounded by the slowest single module. Each invocation works in a fresh directory under
-the work root, removed afterwards, registers a probe corpus there before the first
-module, and gives each module its own subdirectory for `BELIEFS_ACCEPTANCE_ROOT`,
+line, and exiting 1 if any module failed. It took about 11 minutes under 4 workers,
+bounded by the slowest single module, when last measured, before
+`test_publication_persistence_cut.py` joined; that module alone takes about 10.5 minutes.
+Each invocation works in a fresh directory under the work root, removed afterwards,
+registers a probe corpus there before the first module, and gives each module its own subdirectory for `BELIEFS_ACCEPTANCE_ROOT`,
 `XDG_CACHE_HOME` and pytest's `cache_dir` so concurrent modules share no mutable state
 on the certified volume. It errors and never skips:
 
