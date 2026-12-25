@@ -319,8 +319,9 @@ must show no registration up to `prepared`, the registration pending from its
 flush through the `committed` commit, and its settlement after that. Recovery
 must then settle and bind that same registration. A child killed before the
 `prepared` commit has no transaction to read: the store and the chain must hold
-nothing new. With the page cache intact the two sides of a mark leave the same world, so these results do not tell them
-apart. No child is killed during a rollback.
+nothing new. With the page cache intact the two sides of a mark leave the same
+world, so these results do not tell them apart. No child is killed during a
+rollback.
 
 Before each sweep and on each rebuilt root, the project and metadata directories
 must match the production allowlist and the recorded configuration. The ext4
