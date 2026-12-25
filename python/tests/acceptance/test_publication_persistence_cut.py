@@ -34,7 +34,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
 
 import atoms.persistence_cut
 import pytest
@@ -70,6 +70,7 @@ from atoms.persistence_cut import (
     require_ext4_jbd2,
     sweep,
 )
+from atoms.persistence_cut.projection import inspect
 from authority import FULL
 from fixtures_cut6 import PINS
 from nodes.core.corpus import Corpus
@@ -80,6 +81,7 @@ from test_world_epoch_acceptance import _extra_record, _target_identity, shipped
 from beliefs import root
 from beliefs.errors import EpochUnknown
 from beliefs.world import epoch, read, registry
+from beliefs.world.logmodel import RegisteredEntryView, SettledEntryView, WellFormedView
 
 Shape = Literal["first", "later"]
 
@@ -362,13 +364,172 @@ def observe(world: PublishingWorld) -> str:
         return DANGLING if os.path.lexists(world.pointer) else NONE
 
 
+# --- what the log says of one transaction ------------------------------------
+
+
+class LogUnreadable(Exception):
+    """The log of a world gave no reading: a chain that is not well formed, or two reads
+    of it that disagree."""
+
+
+@dataclass(frozen=True)
+class Reference:
+    """The registration a log reading is held to, with each registered path's state before
+    the act and after it as the engine's own values."""
+
+    digest: str
+    txid: str
+    initial: tuple[tuple[str, object], ...]
+    final: tuple[tuple[str, object], ...]
+
+
+@dataclass(frozen=True)
+class LogReading:
+    """What the store and the chain hold of one transaction, and whether the files it
+    registered are as its settlement says.
+
+    `bound` says the record holds a registration and a settlement digest and they are the
+    chain's. `pending` counts the unsettled registrations of the whole chain.
+    `registration` is `none` where no registration names the transaction, `same` where the
+    one that does is the reference, by digest, and the record and every settlement name
+    it, and `other` otherwise. `surface` holds each registered path that is not in the
+    state owed, with the owed state and the one found.
+    """
+
+    record: str
+    registrations: int
+    settlements: tuple[str, ...]
+    bound: bool
+    pending: int
+    active: bool
+    registration: str
+    surface: tuple[tuple[str, str, str], ...]
+
+
+# The only readings any test is owed: of a publication that never came to have a record,
+# of one that was rolled back, and of one that committed.
+NO_RECORD = LogReading("absent", 0, (), False, 0, False, "none", ())
+ROLLED_BACK = LogReading("ROLLED_BACK", 1, ("rolled back",), True, 0, False, "same", ())
+COMMITTED = LogReading("COMMITTED", 1, ("committed",), True, 0, False, "same", ())
+
+
+@dataclass(frozen=True)
+class Reading:
+    """What a fresh world reads through `epochs/current`, with the log's own account."""
+
+    epoch: str
+    log: LogReading
+
+
+def _chain(world: PublishingWorld, *, detached: bool) -> WellFormedView:
+    """The world's chain as verification reads it. A detached read takes no lock and runs
+    no recovery, so it shows what a kill left."""
+    seam = root.log_seam()
+    view = (seam.inspect_detached if detached else seam.inspect_registered)(world.config.world_root)
+    if not isinstance(view, WellFormedView):
+        raise LogUnreadable(f"the chain is not well formed: {view!r}")
+    return view
+
+
+def _reference_of(entry: RegisteredEntryView, identity: str) -> Reference:
+    """`entry` as a reference, once it registers the publication of epoch `identity` and
+    nothing else: the epoch's members, the pointer and one log-head record."""
+    named = {f"epochs/{identity}/{member}" for member in epoch.EPOCH_MEMBERS} | {POINTER}
+    for states in (entry.initial, entry.final):
+        paths = [path for path, _state in states]
+        assert len(paths) == len(set(paths)) and named <= set(paths)
+        [log_head] = set(paths) - named
+        assert Path(log_head).parent == Path("registry") and Path(log_head).suffix == ".yaml"
+    return Reference(entry.digest, entry.txid, entry.initial, entry.final)
+
+
+def _reference(world: PublishingWorld, txid: str, identity: str) -> Reference:
+    """The one registration of `txid` the chain holds now, as a reference."""
+    [entry] = [
+        entry
+        for entry in _chain(world, detached=False).entries
+        if isinstance(entry, RegisteredEntryView) and entry.txid == txid
+    ]
+    return _reference_of(entry, identity)
+
+
+def _differing(world: PublishingWorld, owed: Sequence[tuple[str, object]]) -> tuple[tuple[str, str, str], ...]:
+    """Each path whose state on disk is not the owed one, with both states."""
+    seam = root.log_seam()
+    found = dict(seam.capture(world.config.world_root, tuple(path for path, _state in owed)))
+
+    def stated(state: object) -> str:
+        return " ".join(f"{name}={value}" for name, value in seam.state_facts(state))
+
+    return tuple((path, stated(state), stated(found[path])) for path, state in owed if found[path] != state)
+
+
+def _log_reading(world: PublishingWorld, txid: str, reference: Reference | None) -> LogReading:
+    """Read the log of `txid` through the store and the chain, which must agree on it.
+
+    Without a reference no path is compared, and a registration found is `other`.
+    """
+    view = _chain(world, detached=False)
+    found = inspect(
+        world.config.world_root,
+        root.metadata_root_for(world.config.world_root),
+        root.PRODUCTION_STORAGE,
+        CERTIFIED_ALLOWLIST,
+        txid,
+    )
+    record, chain = found["record"], found["chain"]
+    if chain["failures"]:
+        raise LogUnreadable(f"the chain pairs its entries wrongly: {chain['failures']}")
+    registrations = {digest for digest, named in chain["registrations"].items() if named == txid}
+    settlements = {digest for digest, named in chain["settlements"].items() if named == txid}
+    registered = [e for e in view.entries if isinstance(e, RegisteredEntryView) and e.txid == txid]
+    settled = [e for e in view.entries if isinstance(e, SettledEntryView) and e.txid == txid]
+    if {e.digest for e in registered} != registrations or {e.digest for e in settled} != settlements:
+        raise LogUnreadable(f"the two reads of the chain hold different entries of {txid}")
+
+    outcomes = tuple("committed" if entry.committed else "rolled back" for entry in settled)
+    if not registrations:
+        registration = "none"
+    elif (
+        reference is not None
+        and record is not None
+        and registrations == {reference.digest}
+        and record.registration_digest == reference.digest
+        and all(entry.registration == reference.digest for entry in settled)
+    ):
+        registration = "same"
+    else:
+        registration = "other"
+    if reference is None:
+        surface = ()
+    else:
+        surface = _differing(world, reference.final if outcomes == ("committed",) else reference.initial)
+    return LogReading(
+        record="absent" if record is None else record.state.name,
+        registrations=len(registrations),
+        settlements=outcomes,
+        bound=record is not None
+        and registrations == {record.registration_digest}
+        and settlements == {record.settlement_digest},
+        pending=len(view.pending),
+        active=record is not None and found["projection"][-1],
+        registration=registration,
+        surface=surface,
+    )
+
+
+# --- the recording -----------------------------------------------------------
+
+
 @dataclass(frozen=True)
 class Publication:
-    """One recorded publication, with what a fresh world read before it and after it."""
+    """One recorded publication, with what a fresh world read before it and after it, and
+    the registration the recorded execution wrote."""
 
     recording: Recording
     prior: str
     new: str
+    reference: Reference
 
 
 def _cut_root(directory: Path) -> CutRoot:
@@ -417,7 +578,8 @@ def _recorded(world: PublishingWorld, shape: Shape) -> Publication:
         raise recording.error
     assert isinstance(recording.result, epoch.Epoch)
     assert type(_pointer_effect(recording)) is (CreateFileNoClobber if shape == "first" else ReplaceFile)
-    return Publication(recording, prior, recording.result.packaging_identity)
+    new = recording.result.packaging_identity
+    return Publication(recording, prior, new, _reference(world, recording.txid, new))
 
 
 # --- the evidence ------------------------------------------------------------
@@ -505,12 +667,13 @@ def evidence(work_directory, durable_root, tmp_path) -> Evidence:
 
 @dataclass(frozen=True)
 class Swept:
-    """One sweep, with what it asked: every value `observe` returned, in order, and every
-    position whose owed value was compared with one."""
+    """One sweep, with what it asked: every value `observe` returned, in order, every
+    position whose owed value was compared with one, and the value each was compared with."""
 
     report: SweepReport
-    observations: tuple[str, ...]
+    observations: tuple[Reading, ...]
     judged: tuple[Position, ...]
+    readings: tuple[Reading, ...]
 
 
 def _check_volume(under_cut: CutRoot, evidence: Evidence, policy: CutPolicy) -> None:
@@ -522,26 +685,50 @@ def _check_volume(under_cut: CutRoot, evidence: Evidence, policy: CutPolicy) -> 
         require_ext4_jbd2(project)
 
 
+def _before_record(recording: Recording) -> set[str]:
+    """The stages of the positions cut before the act's `prepared` commit."""
+    names = [stage.name for stage in recording.stages]
+    return {"seed", *names[: names.index("prepared")]}
+
+
+def _owed(publication: Publication) -> Callable[[Position], Reading]:
+    """What a fresh world reads at each position: the prior epoch until the decision is
+    durable and the new one from it on, with the log's account of either."""
+    before = _before_record(publication.recording)
+
+    def owed(position: Position) -> Reading:
+        if position.stage in before:
+            return Reading(publication.prior, NO_RECORD)
+        if position.decided:
+            return Reading(publication.new, COMMITTED)
+        return Reading(publication.prior, ROLLED_BACK)
+
+    return owed
+
+
 def _swept(
     world: PublishingWorld,
-    recording: Recording,
-    owed: Callable[[Position], str],
+    publication: Publication,
+    owed: Callable[[Position], Reading],
     evidence: Evidence,
     policy: CutPolicy,
 ) -> Swept:
+    recording = publication.recording
     _check_volume(recording.workload.root, evidence, policy)
-    observations: list[str] = []
-    judged: list[Position] = []
+    observations: list[Reading] = []
+    judged: list[tuple[Position, Reading]] = []
 
-    def observed(under_cut: CutRoot) -> str:
+    def observed(under_cut: CutRoot) -> Reading:
         assert under_cut.project_root == world.config.world_root  # rebuilt in place
         _check_volume(under_cut, evidence, policy)
-        observations.append(observe(world))
+        # The epoch first: opening the world is what recovers it.
+        value = observe(world)
+        observations.append(Reading(value, _log_reading(world, recording.txid, publication.reference)))
         return observations[-1]
 
-    def expected(position: Position) -> str:
-        judged.append(position)
-        return owed(position)
+    def expected(position: Position) -> Reading:
+        judged.append((position, owed(position)))
+        return judged[-1][1]
 
     report = sweep(
         recording,
@@ -553,7 +740,62 @@ def _swept(
         patcher=pytest.MonkeyPatch(),
         policy=policy,
     )
-    return Swept(report, tuple(observations), tuple(judged))
+    # A position the harness reports no disagreement at read what it was owed.
+    found = {entry.position: cast(Reading, entry.observed) for entry in report.consumer_disagreements}
+    return Swept(
+        report,
+        tuple(observations),
+        tuple(position for position, _value in judged),
+        tuple(found.get(position, value) for position, value in judged),
+    )
+
+
+def _naming(recording: Recording) -> dict[str, str]:
+    """The stage that names the cuts at each stage: of those at one position, the last."""
+    last = {stage.position: stage.name for stage in recording.stages}
+    return {stage.name: last[stage.position] for stage in recording.stages}
+
+
+def _log_evidence(publication: Publication, swept: Swept) -> dict[str, object]:
+    """What a sweep's report says of the log: each reading a judged position gave, with how
+    many gave it, and what the readings were held to."""
+    judged = {position.stage for position in swept.judged}
+    return {
+        "log_readings": [
+            {"reading": dataclasses.asdict(reading), "positions": count}
+            for reading, count in Counter(reading.log for reading in swept.readings).items()
+        ],
+        "reference": {
+            "digest": publication.reference.digest,
+            "txid": publication.reference.txid,
+            "paths": [path for path, _state in publication.reference.final],
+        },
+        "surfaces_named": sorted({named for reading in swept.observations for named in reading.log.surface}),
+        "judged_stages": [
+            {"stage": name, "cuts_named": named}
+            for name, named in _naming(publication.recording).items()
+            if named in judged
+        ],
+    }
+
+
+CLOSING = ("settlement-durable", "settlement-binding", "detach", "lease-released")
+
+
+def _check_the_stages(recording: Recording, swept: Swept, terminal: str) -> None:
+    """The recording passed the log's stages in their order, and the sweep judged the cuts
+    of each stage a registration or a settlement could be lost at."""
+    names = [stage.name for stage in recording.stages]
+    naming = _naming(recording)
+    judged = {position.stage for position in swept.judged}
+    assert [name for name in names if naming[name] not in judged] == []
+    # The entry is durable and the record does not name it yet.
+    assert "registration-durable" in judged
+    assert [name for name in (terminal, *CLOSING) if naming[name] not in judged] == []
+    assert names.index("registration-durable") < names.index("applying")
+    # A recording holds what happened while the act ran, so the settlement was durable and
+    # the lease released before the act returned or raised.
+    assert tuple(names[-len(CLOSING) :]) == CLOSING and names.index(terminal) < len(names) - len(CLOSING)
 
 
 def _positions(recording: Recording, policy: CutPolicy):
@@ -607,11 +849,11 @@ def _check_the_sweep(
 ) -> None:
     publication = _recorded(world, shape)
     recording = publication.recording
-    swept = _swept(world, recording, lambda p: publication.new if p.decided else publication.prior, evidence, policy)
+    swept = _swept(world, publication, _owed(publication), evidence, policy)
     report = swept.report
     positions, accounting, endpoints = _positions(recording, policy)
     names = [stage.name for stage in recording.stages]
-    before_record = {"seed", *names[: names.index("prepared")]}
+    before_record = _before_record(recording)
     mismatches = report.check_pin(pin)
     evidence.write(
         f"sweep-{policy.rename_model}-{shape}",
@@ -637,6 +879,7 @@ def _check_the_sweep(
                 for position in positions
                 if position.identity is not None and position.stage not in before_record
             ],
+            **_log_evidence(publication, swept),
             "report": report.to_json(),
         },
     )
@@ -670,13 +913,14 @@ def _check_the_sweep(
 
     first = swept.judged[0]
     assert (first.cut, first.stage, first.survivors) == (recording.first_cut, "seed", frozenset())
-    assert swept.observations[:2] == (publication.prior, publication.prior)
-
-    # Of stages at one position the last names the cuts there, which cover them all.
-    naming = {stage.position: stage.name for stage in recording.stages}
-    observed_stages = {position.stage for position in swept.judged}
-    assert [stage.name for stage in recording.stages if naming[stage.position] not in observed_stages] == []
-    assert names.index("settlement-durable") < names.index("lease-released")
+    assert swept.observations[:2] == (Reading(publication.prior, NO_RECORD),) * 2
+    assert set(swept.readings) == {
+        Reading(publication.prior, NO_RECORD),
+        Reading(publication.prior, ROLLED_BACK),
+        Reading(publication.new, COMMITTED),
+    }
+    _check_the_stages(recording, swept, "committed")
+    assert isinstance(recording.result, epoch.Epoch)
 
     assert recording.effect_kinds <= CERTIFIED_EFFECT_KINDS
 
@@ -855,6 +1099,50 @@ def test_observe_reports_a_dangling_pointer(new_world, left):
     assert observe(world) == DANGLING
 
 
+# --- what a log reading can name ---------------------------------------------
+
+
+def _registry_path(reference: Reference) -> str:
+    """The one record under `registry/` that the publication registers."""
+    [path] = [path for path, _state in reference.final if path.startswith("registry/")]
+    return path
+
+
+def _one_character_changed(digest: str) -> str:
+    return digest[:-1] + ("0" if digest[-1] != "0" else "1")
+
+
+def test_the_log_reading_names_a_missing_registry_record(new_world):
+    """Neither the epoch nor the chain shows that a registered file is gone; the surface
+    names it, and nothing else."""
+    world = new_world()
+    publication = _recorded(world, "first")
+    txid = publication.recording.txid
+    reference = _reference(world, txid, publication.new)
+    assert observe(world) == publication.new
+    assert _log_reading(world, txid, reference) == COMMITTED
+
+    path = _registry_path(reference)
+    (world.config.world_root / path).unlink()
+
+    assert observe(world) == publication.new
+    reading = _log_reading(world, txid, reference)
+    assert dataclasses.replace(reading, surface=()) == COMMITTED
+    assert [(named, owed != found) for named, owed, found in reading.surface] == [(path, True)]
+
+
+def test_the_log_reading_refuses_another_registration(new_world):
+    world = new_world()
+    publication = _recorded(world, "first")
+    txid = publication.recording.txid
+    reference = _reference(world, txid, publication.new)
+    assert _log_reading(world, txid, reference) == COMMITTED
+
+    other = dataclasses.replace(reference, digest=_one_character_changed(reference.digest))
+    assert _log_reading(world, txid, other) == dataclasses.replace(COMMITTED, registration="other")
+    assert _log_reading(world, txid, None).registration == "other"
+
+
 # --- every cut ---------------------------------------------------------------
 
 
@@ -863,14 +1151,41 @@ def test_a_vacuous_oracle_fails(new_world, evidence):
     the decision, and with none after it."""
     world = new_world()
     publication = _recorded(world, "first")
+    owed = _owed(publication)
 
-    swept = _swept(world, publication.recording, lambda _position: publication.new, evidence, BOUNDARY)
+    swept = _swept(
+        world, publication, lambda p: dataclasses.replace(owed(p), epoch=publication.new), evidence, BOUNDARY
+    )
 
     undecided = {position.identity for position in swept.judged if not position.decided}
     disagreeing = [entry.position.identity for entry in swept.report.consumer_disagreements]
     assert undecided and set(disagreeing) == undecided and len(disagreeing) == len(undecided)
     assert {(entry.expected, entry.observed) for entry in swept.report.consumer_disagreements} == {
-        (publication.new, NONE)
+        (Reading(publication.new, log), Reading(NONE, log)) for log in (NO_RECORD, ROLLED_BACK)
+    }
+    assert swept.report.verdict == "violation"
+
+
+def test_a_vacuous_log_oracle_fails(new_world, evidence):
+    """An oracle owed a committed transaction wherever there is a record disagrees with
+    every rolled-back one, though the epoch it owes there is the right one."""
+    world = new_world()
+    publication = _recorded(world, "first")
+    owed, before = _owed(publication), _before_record(publication.recording)
+
+    swept = _swept(
+        world,
+        publication,
+        lambda p: owed(p) if p.stage in before else dataclasses.replace(owed(p), log=COMMITTED),
+        evidence,
+        BOUNDARY,
+    )
+
+    undecided = {p.identity for p in swept.judged if not p.decided and p.stage not in before}
+    disagreeing = [entry.position.identity for entry in swept.report.consumer_disagreements]
+    assert undecided and set(disagreeing) == undecided and len(disagreeing) == len(undecided)
+    assert {(entry.expected, entry.observed) for entry in swept.report.consumer_disagreements} == {
+        (Reading(NONE, COMMITTED), Reading(NONE, ROLLED_BACK))
     }
     assert swept.report.verdict == "violation"
 
