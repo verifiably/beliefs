@@ -1,19 +1,27 @@
 """Epoch publication under persistence cuts and process kills.
 
 The claim is that a fresh world reads the prior epoch at every point of a publication
-before the store's `committed` commit, and the new, complete one from it on. Two
-instruments drive the real `build_epoch` on the certified volume, for the first
-publication, which creates `epochs/current`, and for a later one, which replaces it:
+before the store's `committed` commit, and the new, complete one from it on; and that the
+log says the same: one registration, one settlement of it, both named by the record, and
+every registered file as that settlement says. Two instruments drive the real
+`build_epoch` on the certified volume, for the first publication, which creates
+`epochs/current`, and for a later one, which replaces it:
 
 - the sweep (`atoms.persistence_cut`) cuts the world root, recovers each crash state and
   asks a fresh world what it reads. From the `prepared` commit on it covers every state
   the engine's persistence model allows; before it, only a declared family of them
-  (`BOUNDARY`), and the report counts the rest. The corpus root is never cut;
-- the kills end a child process on each side of every store commit of the publication.
+  (`BOUNDARY`), and the report counts the rest. It sweeps a publication that commits and
+  one whose last effect fails, which reads the prior epoch throughout. The corpus root is
+  never cut;
+- the kills end a child process on each side of every store commit of a publication that
+  commits, and of its registration's flush, its settlement's and its lease's release. The
+  chain is read before anything recovers it, and the entries there must be the ones
+  recovery leaves.
 
-The independent model can split a pointer exchange. The later publication pins
-that sole unobserved position and remains inconclusive. Both shapes must observe
-the former interrupted builds. These regression runs grant no X2 sign-off.
+The independent model can split a rename. The later publication pins one split pointer
+exchange and the first rolled-back one twelve half-undone creates; both stay
+inconclusive. Both committing shapes must observe the former interrupted builds. These
+regression runs grant no sign-off by themselves.
 """
 
 from __future__ import annotations

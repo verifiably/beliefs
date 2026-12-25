@@ -247,7 +247,7 @@ first when concurrent), printing each module's buffered output as it finishes,
 printing a sorted summary table at the end with each module's exit status and summary
 line, and exiting 1 if any module failed. It took about 11 minutes under 4 workers,
 bounded by the slowest single module, when last measured, before
-`test_publication_persistence_cut.py` joined; that module alone takes about 10.5 minutes.
+`test_publication_persistence_cut.py` joined; that module's tests take about 25 minutes one after another, and about 4 side by side (`-n auto`).
 Each invocation works in a fresh directory under the work root, removed afterwards,
 registers a probe corpus there before the first module, and gives each module its own subdirectory for `BELIEFS_ACCEPTANCE_ROOT`,
 `XDG_CACHE_HOME` and pytest's `cache_dir` so concurrent modules share no mutable state
@@ -270,24 +270,69 @@ test runs.
 ### Publication persistence
 
 Run `just test-one tests/acceptance/test_publication_persistence_cut.py` on the
-certified host. Set `BELIEFS_SWEEP_REPORT_DIR` to a fresh directory to retain
-`sweep-{model}-{shape}.json` and `kills-{shape}.json`, with shapes `first` and
-`later`. Each kill group retains both checkout revisions and its own results.
-The child checks its resolved Atoms source against the parent's before arming.
-A clean checkout means no tracked changes anywhere and no untracked, nonignored
-files under `python/`. An unrelated untracked workspace does not dirty a run.
+certified host; `-n auto` after it runs the tests side by side within the CPU
+grant. Set `BELIEFS_SWEEP_REPORT_DIR` to a fresh directory to retain its reports,
+with models `independent` and `ext4-jbd2` and shapes `first` and `later`:
 
-The `independent` sweep expects a complete first publication check. Later
-publication pins exactly one split pointer exchange and stays inconclusive.
-The `ext4-jbd2` sweep requires both shapes to reach zero violations, including
-every interrupted staging position and all three later pointer outcomes. Before
-each sweep and on each rebuilt root, the project and metadata directories must
-match the production allowlist and the recorded configuration. The ext4 claim
-also requires Atoms' reviewed rename domain. These checks run even without a
-report directory. Both domains keep the boundary family before prepared.
+- `sweep-{model}-{shape}.json`, a publication that commits;
+- `sweep-{model}-{shape}-rollback.json`, one whose last effect is made to fail,
+  so that the engine undoes all of it;
+- `kills-{shape}.json`, a child killed at each point of one that commits.
+
+Each sweep and each kill group retains both checkout revisions and its own
+results. The child checks its resolved Atoms source against the parent's before
+arming. A clean checkout means no tracked changes anywhere and no untracked,
+nonignored files under `python/`. An unrelated untracked workspace does not
+dirty a run.
+
+Every judged position and every killed child is owed two readings of a fresh
+world: the epoch it resolves through `epochs/current`, and what the log says of
+the publication's transaction. The log reading holds the record's state, how many
+registrations and settlements name the transaction, whether the record holds
+both digests, what is left pending, and the registered files. Three values are
+owed and no other: no record, before the `prepared` commit; one registration
+and one rolled-back settlement, until the decision is durable; one registration
+and one committed settlement, from the decision on. A wrong reading makes a
+sweep's verdict `violation`.
+
+The reading is held to a reference registration, by digest: the one the recorded
+execution wrote, or after a kill the one the chain held before recovery. It names
+thirteen paths: the epoch's eleven members, `epochs/current` and one log-head
+record under `registry/`. Each must be in the state the registration gives it
+after the act where the settlement committed, and before the act otherwise.
+
+| Publication | Model | First | Later |
+| --- | --- | --- | --- |
+| commits | `ext4-jbd2` | zero violations | zero violations |
+| commits | `independent` | zero violations | inconclusive, one split pointer exchange pinned |
+| rolls back | `ext4-jbd2` | zero violations | zero violations |
+| rolls back | `independent` | inconclusive, twelve half-undone creates pinned | not run |
+
+The last is not run because the halves of the exchange that undoes its pointer
+write halt with a cause no pin can name. A pin is exact: a position more or
+less, or another cause, fails the test.
+
+The kills fall on both sides of every store commit and of three marks: the
+flushes that make the registration and the settlement durable, and the release
+of the lease. Before anything recovers the root, a detached read of the chain
+must show no registration up to `prepared`, the registration pending from its
+flush through the `committed` commit, and its settlement after that. Recovery
+must then settle and bind that same registration. A child killed before the
+`prepared` commit has no transaction to read: the store and the chain must hold
+nothing new. With the page cache intact the two sides of a mark leave the same world, so these results do not tell them
+apart. No child is killed during a rollback.
+
+Before each sweep and on each rebuilt root, the project and metadata directories
+must match the production allowlist and the recorded configuration. The ext4
+claim also requires Atoms' reviewed rename domain. These checks run even without
+a report directory. Both domains keep the boundary family before prepared.
 Compare ordered identities from prepared onward. Earlier counts may vary.
-The model reports and process kills provide separate evidence. Neither certifies
-a physical power cut or by itself signs off publication persistence.
+
+The model reports, the recorded stage order and the process kills provide
+separate evidence, and none certifies a physical power cut. A report is written
+before its test asserts anything of it, so a report alone does not show that its
+test passed, and neither the reports nor a passing module by itself signs off
+publication persistence.
 
 ## Recreating the mm30 corpus
 
