@@ -74,6 +74,7 @@ from atoms.persistence_cut.projection import inspect
 from authority import FULL
 from fixtures_cut6 import PINS
 from nodes.core.corpus import Corpus
+from nodes.core.errors import ExecutionError
 from profiles import WITH_BIOLOGY
 from test_world_build import sample_nodes
 from test_world_epoch_acceptance import _extra_record, _target_identity, shipped_bindings
@@ -98,6 +99,9 @@ UNREADABLE = "unreadable"
 # powerset of the staged payloads is out of reach.
 BOUNDARY = CutPolicy(pre_record="boundary")
 PAIRED = CutPolicy(pre_record="boundary", rename_model="ext4-jbd2")
+
+# How the stages of every act end, whatever its outcome.
+CLOSING = ("settlement-durable", "settlement-binding", "detach", "lease-released")
 
 TESTS = Path(__file__).resolve().parents[1]
 
@@ -282,6 +286,22 @@ LATER_PIN: tuple[tuple[PositionIdentity, str], ...] = (
         ),
         "exchange-half-durable",
     ),
+)
+
+# Undoing a create moves the live entry back to its staging name, and the independent model
+# can keep the one half of that without the other. A publication whose last effect fails
+# undoes the twelve before it; in a first one all twelve are creates.
+FIRST_ROLLBACK_PIN: tuple[tuple[PositionIdentity, str], ...] = tuple(
+    (
+        PositionIdentity(
+            stage=f"op-{number}-undo_started",
+            offset=1,
+            survivors=(("entry", f"op-{number}", "staging"),),
+            pending=(("entry", f"op-{number}", "live"), ("entry", f"op-{number}", "staging")),
+        ),
+        "undo-half-durable",
+    )
+    for number in range(12)
 )
 
 
@@ -523,12 +543,14 @@ def _log_reading(world: PublishingWorld, txid: str, reference: Reference | None)
 
 @dataclass(frozen=True)
 class Publication:
-    """One recorded publication, with what a fresh world read before it and after it, and
-    the registration the recorded execution wrote."""
+    """One recorded publication: the epoch a fresh world read before it, the one it was to
+    publish, the one a fresh world read once the act had returned or raised, and the
+    registration the recorded execution wrote."""
 
     recording: Recording
     prior: str
     new: str
+    after: str
     reference: Reference
 
 
@@ -546,13 +568,18 @@ def _pointer_effect(recording: Recording) -> CreateFileNoClobber | ReplaceFile:
     return effect
 
 
-def _recorded(world: PublishingWorld, shape: Shape) -> Publication:
+def _recorded(world: PublishingWorld, shape: Shape, *, fail_effect: int | None = None) -> Publication:
     """Record one `build_epoch` of `world`, which must be unpublished: its first
-    publication, or the one after it over a corpus that has moved."""
+    publication, or the one after it over a corpus that has moved.
+
+    With `fail_effect` that effect is made to fail, and what the act raised is kept on the
+    recording for `_rollback_faults` to judge.
+    """
     if shape == "later":
         world.publish(world.open())
         _extra_record(world.corpus_root, "later")
     prior = observe(world)
+    new = _target_identity(world.open(), world.corpus_id, world.bindings)
     writer = world.open()
 
     def act(backend: Backend) -> epoch.Epoch:
@@ -573,13 +600,42 @@ def _recorded(world: PublishingWorld, shape: Shape) -> Publication:
         backend=select_backend(),
         # Made for this one call: `record` undoes all of it before returning.
         patcher=pytest.MonkeyPatch(),
+        fail_effect=fail_effect,
     )
-    if recording.error is not None:
-        raise recording.error
-    assert isinstance(recording.result, epoch.Epoch)
+    if fail_effect is None:
+        if recording.error is not None:
+            raise recording.error
+        assert isinstance(recording.result, epoch.Epoch)
+        assert recording.result.packaging_identity == new
     assert type(_pointer_effect(recording)) is (CreateFileNoClobber if shape == "first" else ReplaceFile)
-    new = recording.result.packaging_identity
-    return Publication(recording, prior, new, _reference(world, recording.txid, new))
+    after = observe(world)
+    return Publication(recording, prior, new, after, _reference(world, recording.txid, new))
+
+
+def _last_effect(world: PublishingWorld, shape: Shape) -> int:
+    """The ordinal of a publication's last effect, whose failure undoes every other,
+    counted on one that commits. `world` must be unpublished and is used up."""
+    return len(_recorded(world, shape).recording.effects) - 1
+
+
+def _rollback_faults(publication: Publication) -> tuple[str, ...]:
+    """Every way `publication` is not one whose act raised the executor's error and was
+    rolled back, settled and released before it did."""
+    recording = publication.recording
+    names = [stage.name for stage in recording.stages]
+    undone = names[names.index("rolling_back") :] if "rolling_back" in names else []
+    started = [effect.effect_id for effect in recording.effects if f"{effect.effect_id}-started" in names]
+    left = [name for name in started if not {f"{name}-undo_started", f"{name}-undone"} <= set(undone)]
+    faults = {
+        f"error: {recording.error!r}, not an ExecutionError": not isinstance(recording.error, ExecutionError),
+        f"result: {recording.result!r}, not None": recording.result is not None,
+        f"decision: at {recording.decision_position}, not None": recording.decision_position is not None,
+        f"stages: {names}": "rolled_back" not in names or "committed" in names,
+        f"undo: {left} started and not undone": bool(left) or not started,
+        f"closing: {names[-len(CLOSING) :]}, not {CLOSING}": tuple(names[-len(CLOSING) :]) != CLOSING,
+        f"after: {publication.after!r}, not {publication.prior!r}": publication.after != publication.prior,
+    }
+    return tuple(fault for fault, holds in faults.items() if holds)
 
 
 # --- the evidence ------------------------------------------------------------
@@ -779,9 +835,6 @@ def _log_evidence(publication: Publication, swept: Swept) -> dict[str, object]:
     }
 
 
-CLOSING = ("settlement-durable", "settlement-binding", "detach", "lease-released")
-
-
 def _check_the_stages(recording: Recording, swept: Swept, terminal: str) -> None:
     """The recording passed the log's stages in their order, and the sweep judged the cuts
     of each stage a registration or a settlement could be lost at."""
@@ -840,14 +893,29 @@ def _check_policy(report: SweepReport, policy: CutPolicy) -> None:
         assert row.legal == row.new_cells + row.deduped + sum(row.skips.values())
 
 
-def _check_the_sweep(
+def _check_the_pin_is_exact(report: SweepReport, pin: Sequence[tuple[PositionIdentity, str]]) -> None:
+    """A pin that is empty, or right but for one position or one cause, is refused."""
+    (identity, cause), *rest = pin
+    other = "undo-half-durable" if cause == "exchange-half-durable" else "exchange-half-durable"
+    assert len(report.check_pin(())) == len(pin)
+    [unpinned] = report.check_pin(rest)
+    assert unpinned.startswith(f"unobserved and not pinned: {identity} ")
+    [miscaused] = report.check_pin([(identity, other), *rest])
+    assert miscaused.startswith(f"pinned as {other}, unobserved for another cause: {identity} ")
+
+
+def _judged_sweep(
     world: PublishingWorld,
-    shape: Shape,
+    publication: Publication,
     pin: Sequence[tuple[PositionIdentity, str]],
     evidence: Evidence,
     policy: CutPolicy,
-) -> None:
-    publication = _recorded(world, shape)
+    name: str,
+    stated: Mapping[str, object],
+):
+    """Sweep `publication`, report it as `name` with what the caller has `stated` of it, and
+    hold the sweep to its pin and to the whole of its domain. Returns the sweep, and the
+    pointer's images at the replacement cut."""
     recording = publication.recording
     swept = _swept(world, publication, _owed(publication), evidence, policy)
     report = swept.report
@@ -856,9 +924,9 @@ def _check_the_sweep(
     before_record = _before_record(recording)
     mismatches = report.check_pin(pin)
     evidence.write(
-        f"sweep-{policy.rename_model}-{shape}",
+        name,
         {
-            "shape": shape,
+            **stated,
             "model": policy.rename_model,
             "accounting": dataclasses.asdict(accounting),
             "observations": len(swept.observations),
@@ -869,6 +937,7 @@ def _check_the_sweep(
             ],
             "prior": publication.prior,
             "new": publication.new,
+            "after": publication.after,
             "verdict": report.verdict,
             "pin_mismatches": mismatches,
             "causes": [halt_cause(entry) for entry in report.unobserved],
@@ -888,14 +957,9 @@ def _check_the_sweep(
     assert report.rename_model == accounting.rename_model and report.rename_cuts == accounting.rename_cuts
     assert report.cells == accounting.cells and report.left_out == accounting.left_out
     assert report.skips == accounting.skips and report.probe_folded == accounting.probe_folded
-    if policy == PAIRED and shape == "later":
-        _check_pointer(endpoints, publication.prior, publication.new)
     if pin:
-        assert report.check_pin(()) and report.check_pin([(pin[0][0], "undo-half-durable")])
+        _check_the_pin_is_exact(report, pin)
     assert report.verdict == ("inconclusive" if pin else "zero-violation")
-    observed = Counter(position.identity for position in swept.judged)
-    assert len(set(FORMER_STAGING)) == 26
-    assert all(observed[identity] == 1 for identity in FORMER_STAGING)
     assert mismatches == ()
     # Everything but the pinned positions is held as strictly as under `zero-violation`.
     assert report.disagreements == ()
@@ -914,15 +978,69 @@ def _check_the_sweep(
     first = swept.judged[0]
     assert (first.cut, first.stage, first.survivors) == (recording.first_cut, "seed", frozenset())
     assert swept.observations[:2] == (Reading(publication.prior, NO_RECORD),) * 2
+    assert recording.effect_kinds <= CERTIFIED_EFFECT_KINDS
+    return swept, endpoints
+
+
+def _check_the_sweep(
+    world: PublishingWorld,
+    shape: Shape,
+    pin: Sequence[tuple[PositionIdentity, str]],
+    evidence: Evidence,
+    policy: CutPolicy,
+) -> None:
+    """Sweep a publication that commits."""
+    publication = _recorded(world, shape)
+    name = f"sweep-{policy.rename_model}-{shape}"
+    swept, endpoints = _judged_sweep(world, publication, pin, evidence, policy, name, {"shape": shape})
+
+    if policy == PAIRED and shape == "later":
+        _check_pointer(endpoints, publication.prior, publication.new)
+    observed = Counter(position.identity for position in swept.judged)
+    assert len(set(FORMER_STAGING)) == 26
+    assert all(observed[identity] == 1 for identity in FORMER_STAGING)
     assert set(swept.readings) == {
         Reading(publication.prior, NO_RECORD),
         Reading(publication.prior, ROLLED_BACK),
         Reading(publication.new, COMMITTED),
     }
-    _check_the_stages(recording, swept, "committed")
-    assert isinstance(recording.result, epoch.Epoch)
+    _check_the_stages(publication.recording, swept, "committed")
+    assert isinstance(publication.recording.result, epoch.Epoch)
 
-    assert recording.effect_kinds <= CERTIFIED_EFFECT_KINDS
+
+def _check_the_rolled_back_sweep(
+    world: PublishingWorld,
+    publication: Publication,
+    shape: Shape,
+    pin: Sequence[tuple[PositionIdentity, str]],
+    evidence: Evidence,
+    policy: CutPolicy,
+) -> None:
+    """Sweep a publication whose last effect failed: no position of it reads the epoch it
+    was to publish."""
+    recording = publication.recording
+    names = {stage.name for stage in recording.stages}
+    effects = [effect.effect_id for effect in recording.effects]
+    failed = [name for name in effects if f"{name}-started" in names and f"{name}-done" not in names]
+    # Of this very recording, before the sweep rebuilds its world.
+    faults = _rollback_faults(publication)
+    stated = {
+        "shape": shape,
+        "failed_effects": failed,
+        "error": [type(recording.error).__name__, str(recording.error)],
+        "rollback_faults": faults,
+    }
+    name = f"sweep-{policy.rename_model}-{shape}-rollback"
+    swept, _endpoints = _judged_sweep(world, publication, pin, evidence, policy, name, stated)
+
+    assert faults == ()
+    assert failed == effects[-1:]
+    assert not any(position.decided for position in swept.judged)
+    assert set(swept.readings) == {
+        Reading(publication.prior, NO_RECORD),
+        Reading(publication.prior, ROLLED_BACK),
+    }
+    _check_the_stages(recording, swept, "rolled_back")
 
 
 # --- the kills ---------------------------------------------------------------
@@ -1143,6 +1261,60 @@ def test_the_log_reading_refuses_another_registration(new_world):
     assert _log_reading(world, txid, None).registration == "other"
 
 
+# --- a publication that rolls back -------------------------------------------
+
+
+@pytest.fixture()
+def rolled_back(new_world) -> Callable[[Shape], tuple[PublishingWorld, Publication]]:
+    """Records a publication of a new world whose last effect is made to fail."""
+
+    def build(shape: Shape) -> tuple[PublishingWorld, Publication]:
+        last = _last_effect(new_world(), shape)
+        world = new_world()
+        return world, _recorded(world, shape, fail_effect=last)
+
+    return build
+
+
+@pytest.mark.parametrize("shape", ["first", "later"])
+def test_a_rolled_back_publication_is_recorded(rolled_back, shape):
+    _world, publication = rolled_back(shape)
+    assert _rollback_faults(publication) == ()
+
+
+@pytest.mark.parametrize("shape", ["first", "later"])
+def test_a_committing_recording_is_not_a_rolled_back_one(new_world, shape):
+    faults = _rollback_faults(_recorded(new_world(), shape))
+    assert {fault.partition(":")[0] for fault in faults} == {"error", "result", "decision", "stages", "undo", "after"}
+
+
+def test_a_rollback_that_raised_another_error_is_refused(rolled_back):
+    """The stream, the stages and the recovered log are the same whatever the act raised."""
+    _world, publication = rolled_back("first")
+    assert _rollback_faults(publication) == ()
+    other = dataclasses.replace(publication.recording, error=RuntimeError("not the executor's"))
+    assert _rollback_faults(dataclasses.replace(publication, recording=other)) == (
+        'error: RuntimeError("not the executor\'s"), not an ExecutionError',
+    )
+
+
+def test_the_log_reading_names_a_file_at_a_rolled_back_registry_path(rolled_back):
+    """The other side of the missing record: nothing was to be left where the act rolled
+    back, and the surface names the one path that holds something."""
+    world, publication = rolled_back("first")
+    txid, reference = publication.recording.txid, publication.reference
+    assert observe(world) == publication.prior
+    assert _log_reading(world, txid, reference) == ROLLED_BACK
+
+    path = _registry_path(reference)
+    (world.config.world_root / path).write_bytes(b"not the record\n")
+
+    assert observe(world) == publication.prior
+    reading = _log_reading(world, txid, reference)
+    assert dataclasses.replace(reading, surface=()) == ROLLED_BACK
+    assert [(named, owed != found) for named, owed, found in reading.surface] == [(path, True)]
+
+
 # --- every cut ---------------------------------------------------------------
 
 
@@ -1198,6 +1370,18 @@ def test_first_publication_under_every_cut(new_world, evidence, policy):
 @pytest.mark.parametrize("policy", [BOUNDARY, PAIRED], ids=["independent", "ext4-jbd2"])
 def test_later_publication_under_every_cut(new_world, evidence, policy):
     _check_the_sweep(new_world(), "later", LATER_PIN if policy == BOUNDARY else (), evidence, policy)
+
+
+# The later shape is not swept under the independent model: the halves of the exchange that
+# undoes its pointer write halt with a cause no pin can name yet.
+@pytest.mark.parametrize(
+    ("shape", "policy", "pin"),
+    [("first", PAIRED, ()), ("later", PAIRED, ()), ("first", BOUNDARY, FIRST_ROLLBACK_PIN)],
+    ids=["first-ext4-jbd2", "later-ext4-jbd2", "first-independent"],
+)
+def test_rolled_back_publication_under_every_cut(rolled_back, evidence, shape, policy, pin):
+    world, publication = rolled_back(shape)
+    _check_the_rolled_back_sweep(world, publication, shape, pin, evidence, policy)
 
 
 # --- every store commit ------------------------------------------------------
