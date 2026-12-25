@@ -484,19 +484,24 @@ def _differing(world: PublishingWorld, owed: Sequence[tuple[str, object]]) -> tu
     return tuple((path, stated(state), stated(found[path])) for path, state in owed if found[path] != state)
 
 
-def _log_reading(world: PublishingWorld, txid: str, reference: Reference | None) -> LogReading:
-    """Read the log of `txid` through the store and the chain, which must agree on it.
-
-    Without a reference no path is compared, and a registration found is `other`.
-    """
-    view = _chain(world, detached=False)
-    found = inspect(
+def _inspected(world: PublishingWorld, txid: str | None) -> dict:
+    """What the harness reads back of the world, of `txid` where one is named."""
+    return inspect(
         world.config.world_root,
         root.metadata_root_for(world.config.world_root),
         root.PRODUCTION_STORAGE,
         CERTIFIED_ALLOWLIST,
         txid,
     )
+
+
+def _log_reading(world: PublishingWorld, txid: str, reference: Reference | None) -> LogReading:
+    """Read the log of `txid` through the store and the chain, which must agree on it.
+
+    Without a reference no path is compared, and a registration found is `other`.
+    """
+    view = _chain(world, detached=False)
+    found = _inspected(world, txid)
     record, chain = found["record"], found["chain"]
     if chain["failures"]:
         raise LogUnreadable(f"the chain pairs its entries wrongly: {chain['failures']}")
@@ -939,6 +944,7 @@ def _judged_sweep(
             "new": publication.new,
             "after": publication.after,
             "verdict": report.verdict,
+            "pin": [[dataclasses.asdict(identity), cause] for identity, cause in pin],
             "pin_mismatches": mismatches,
             "causes": [halt_cause(entry) for entry in report.unobserved],
             "stages": names,
@@ -1047,10 +1053,49 @@ def _check_the_rolled_back_sweep(
 
 
 @dataclass(frozen=True)
+class Gained:
+    """What a chain view shows that the chain did not hold before the child ran: each
+    pending pair (transaction, registration), each registration with its transaction, and
+    each settlement with the registration it names."""
+
+    pending: tuple[tuple[str, str], ...]
+    registrations: tuple[tuple[str, str], ...]
+    settlements: tuple[tuple[str, str], ...]
+
+
+NOTHING = Gained((), (), ())
+
+
+@dataclass(frozen=True)
+class Held:
+    """What the store and the chain held before the child ran, by id and digest."""
+
+    records: tuple[str, ...]
+    entries: tuple[str, ...]
+    pending: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True)
+class Recovered:
+    """What is new once a fresh world has read: the records, the chain's gain, and the two
+    digests the one new record holds."""
+
+    records: tuple[str, ...]
+    chain: Gained
+    registration_digest: str | None
+    settlement_digest: str | None
+
+
+@dataclass(frozen=True)
 class Attempt:
     """One child killed at `point`: its wait status, how many store transactions its
-    observer saw entered and committed, and what a fresh world then read: `UNREADABLE`,
-    with the read's own error, where it raised."""
+    observer saw entered and committed, the chain it left before anything recovered it,
+    and what a fresh world then read, `UNREADABLE` where that raised.
+
+    `reference` and `log` are of the attempt's own transaction, and `None` where it left
+    none. `read_error` is the error of whichever read raised; what was to follow that read
+    is `None`.
+    """
 
     point: KillPoint
     prior: str
@@ -1058,14 +1103,39 @@ class Attempt:
     status: int
     entered: int
     committed: int
+    before: Held
+    detached: Gained | None
     value: str
+    after: Recovered | None
+    reference: Reference | None
+    log: LogReading | None
     read_error: str
     stderr: str
 
 
+def _held(world: PublishingWorld) -> Held:
+    view = _chain(world, detached=False)
+    return Held(
+        records=tuple(sorted(_inspected(world, None)["records"])),
+        entries=tuple(entry.digest for entry in view.entries),
+        pending=view.pending,
+    )
+
+
+def _gained(view: WellFormedView, before: Held) -> Gained:
+    new = [entry for entry in view.entries if entry.digest not in before.entries]
+    return Gained(
+        pending=tuple(pair for pair in view.pending if pair not in before.pending),
+        registrations=tuple((entry.digest, entry.txid) for entry in new if isinstance(entry, RegisteredEntryView)),
+        settlements=tuple((entry.digest, entry.registration) for entry in new if isinstance(entry, SettledEntryView)),
+    )
+
+
 def _attempt(world: PublishingWorld, point: KillPoint, prior: str, home: Path) -> Attempt:
-    """Publish `world` in a child with `point` armed, then read it."""
+    """Publish `world` in a child with `point` armed, then read it: its chain before
+    anything enters the root, then what a fresh world reads, then the log."""
     target = _target_identity(world.open(), world.corpus_id, world.bindings)
+    before = _held(world)
     reader, writer = os.pipe()
     with contextlib.closing(os.fdopen(reader, encoding="utf-8")) as lines:
         try:
@@ -1094,11 +1164,26 @@ def _attempt(world: PublishingWorld, point: KillPoint, prior: str, home: Path) -
             os.close(writer)
         # The child is gone and this end is closed, so the pipe reads to its end.
         reported = lines.read().splitlines()
-    read_error = ""
+    detached, value, after, reference, log, read_error = None, UNREADABLE, None, None, None, ""
     try:
+        left = _chain(world, detached=True)
+        detached = _gained(left, before)
         value = observe(world)
+        records = tuple(sorted(set(_inspected(world, None)["records"]) - set(before.records)))
+        txid = records[0] if len(records) == 1 else None
+        record = None if txid is None else _inspected(world, txid)["record"]
+        after = Recovered(
+            records=records,
+            chain=_gained(_chain(world, detached=False), before),
+            registration_digest=None if record is None else record.registration_digest,
+            settlement_digest=None if record is None else record.settlement_digest,
+        )
+        if txid is not None:
+            seen = [e for e in left.entries if isinstance(e, RegisteredEntryView) and e.txid == txid]
+            reference = _reference_of(seen[0], target) if seen else _reference(world, txid, target)
+            log = _log_reading(world, txid, reference)
     except Exception as raised:  # noqa: BLE001 - evidence of what the kill left; `_faults` fails it
-        value, read_error = UNREADABLE, "".join(traceback.format_exception(raised))
+        read_error = "".join(traceback.format_exception(raised))
     return Attempt(
         point=point,
         prior=prior,
@@ -1106,7 +1191,12 @@ def _attempt(world: PublishingWorld, point: KillPoint, prior: str, home: Path) -
         status=child.returncode,
         entered=reported.count("entered"),
         committed=reported.count("committed"),
+        before=before,
+        detached=detached,
         value=value,
+        after=after,
+        reference=reference,
+        log=log,
         read_error=read_error,
         stderr=child.stderr,
     )
@@ -1117,56 +1207,155 @@ def _store_commits(recording: Recording) -> list[str]:
     return [stage.name for stage in recording.stages if stage.kind == "commit"]
 
 
-def _commit_points(recording: Recording) -> list[KillPoint]:
-    """Both sides of every store commit, in order."""
-    commits = _store_commits(recording)
-    points = [point for point in kill_points(recording) if point.stage in commits]
-    assert len(points) == len(set(points)) == 2 * len(commits)
+def _points(recording: Recording) -> list[KillPoint]:
+    """Both sides of every store commit and of the three marks a call makes, in order."""
+    points = list(kill_points(recording))
+    assert len(points) == len(set(points)) == 2 * len(_store_commits(recording)) + 6
     return points
+
+
+def _point(recording: Recording, stage: str, side: Literal["before", "after"]) -> KillPoint:
+    """The recording's own point there, which for a mark says where a child finds it."""
+    [point] = [point for point in _points(recording) if (point.stage, point.side) == (stage, side)]
+    return point
 
 
 def _group(recording: Recording, group: int) -> list[KillPoint]:
     """The points of one of the `KILL_GROUPS`, which between them hold each point once."""
-    points = _commit_points(recording)
+    points = _points(recording)
     groups = [points[number::KILL_GROUPS] for number in range(KILL_GROUPS)]
     assert Counter(point for dealt in groups for point in dealt) == Counter(points)
     return groups[group]
 
 
-def _faults(commits: Sequence[str], point: KillPoint, attempt: Attempt) -> tuple[str, ...]:
-    """Every way `attempt` is not a kill at `point`, of a publication with these commits.
+@dataclass(frozen=True)
+class OwedKill:
+    """What a kill at one point leaves of a publication that commits.
 
-    The counts place the kill. An effect is written between its `started` and `done`
-    commits, so a kill after the one and a kill before the other have completed the same
-    transactions and leave the same epoch; only the transactions entered differ.
+    `entered` and `committed` count its store transactions. `registered` and `settled` say
+    whether the chain already holds those entries of it, `recorded` whether the store holds
+    its record, and `decided` whether that record is committed.
     """
-    index = commits.index(point.stage) + 1
-    after = point.side == "after"
-    decision = commits.index("committed") + 1
-    decided = index > decision or (index == decision and after)
-    owed = {
-        "status": -signal.SIGKILL,
-        "entered": index,
-        "committed": index if after else index - 1,
-        "value": attempt.target if decided else attempt.prior,
-    }
-    return tuple(
-        f"{name}: {getattr(attempt, name)!r}, not {expected!r}"
-        for name, expected in owed.items()
-        if getattr(attempt, name) != expected
+
+    entered: int
+    committed: int
+    recorded: bool
+    registered: bool
+    decided: bool
+    settled: bool
+
+
+def _owed_kill(recording: Recording, point: KillPoint) -> OwedKill:
+    """The place of `point` in the recording's stage order.
+
+    An effect is written between its `started` and `done` commits, so a kill after the one
+    and a kill before the other have completed the same transactions and leave the same
+    epoch; only the transactions entered differ. The two sides of a mark leave the same
+    world: the entry a flush makes durable is in the page cache before it.
+    """
+    names = [stage.name for stage in recording.stages]
+    place, after = names.index(point.stage), point.side == "after"
+    earlier = sum(stage.kind == "commit" for stage in recording.stages[:place])
+    commit = recording.stages[place].kind == "commit"
+
+    def passed(stage: str) -> bool:
+        return place > names.index(stage) or (point.stage == stage and after)
+
+    return OwedKill(
+        entered=earlier + commit,
+        committed=earlier + (commit and after),
+        recorded=passed("prepared"),
+        registered=place >= names.index("registration-durable"),
+        decided=passed("committed"),
+        settled=place >= names.index("settlement-durable"),
     )
+
+
+def _shows(detached: Gained | None, owed: OwedKill) -> bool:
+    """Whether the chain before recovery holds the entries owed at the point: none, one
+    registration that is pending, or one that its settlement names."""
+    if detached is None or not owed.registered:
+        return detached == NOTHING
+    if len(detached.registrations) != 1:
+        return False
+    [(digest, txid)] = detached.registrations
+    if not owed.settled:
+        return detached.settlements == () and detached.pending == ((txid, digest),)
+    return [named for _digest, named in detached.settlements] == [digest] and detached.pending == ()
+
+
+def _continues(detached: Gained, after: Recovered) -> bool:
+    """Whether the entries seen before recovery are, by digest, the ones there after it
+    and the ones the record names."""
+    if detached.registrations:
+        digests = {digest for digest, _txid in detached.registrations}
+        if (
+            after.chain.registrations != detached.registrations
+            or {after.registration_digest} != digests
+            or {named for _digest, named in after.chain.settlements} != digests
+        ):
+            return False
+    if detached.settlements:
+        digests = {digest for digest, _named in detached.settlements}
+        return after.chain.settlements == detached.settlements and {after.settlement_digest} == digests
+    return True
+
+
+def _faults(recording: Recording, point: KillPoint, attempt: Attempt) -> tuple[str, ...]:
+    """Every way `attempt` is not a kill at `point`, of a publication recorded as
+    `recording`. It reads the attempt alone, and no world."""
+    owed = _owed_kill(recording, point)
+    expected = {
+        "status": -signal.SIGKILL,
+        "entered": owed.entered,
+        "committed": owed.committed,
+        "value": attempt.target if owed.decided else attempt.prior,
+    }
+    if not owed.recorded:
+        expected |= {"after": Recovered((), NOTHING, None, None), "log": None}
+    faults = [
+        f"{name}: {getattr(attempt, name)!r}, not {value!r}"
+        for name, value in expected.items()
+        if getattr(attempt, name) != value
+    ]
+    if not _shows(attempt.detached, owed):
+        faults.append(f"window: {attempt.detached!r} before recovery, owed {owed!r}")
+    if attempt.detached is not None and attempt.after is not None and not _continues(attempt.detached, attempt.after):
+        faults.append(f"continuity: {attempt.detached!r} before recovery, {attempt.after!r} after it")
+    if owed.recorded:
+        records = None if attempt.after is None else attempt.after.records
+        if records is None or len(records) != 1:
+            faults.append(f"records: {records!r} new, not one")
+        reading = COMMITTED if owed.decided else ROLLED_BACK
+        if attempt.log != reading:
+            faults.append(f"log: {attempt.log!r}, not {reading!r}")
+    return tuple(faults)
+
+
+def _attempt_evidence(recording: Recording, attempt: Attempt) -> dict[str, object]:
+    reference = attempt.reference
+    return {
+        **{field.name: getattr(attempt, field.name) for field in dataclasses.fields(attempt)},
+        "point": [attempt.point.stage, attempt.point.side],
+        "before": dataclasses.asdict(attempt.before),
+        "detached": attempt.detached and dataclasses.asdict(attempt.detached),
+        "after": attempt.after and dataclasses.asdict(attempt.after),
+        "reference": reference
+        and {"digest": reference.digest, "txid": reference.txid, "paths": [path for path, _state in reference.final]},
+        "log": attempt.log and dataclasses.asdict(attempt.log),
+        "faults": _faults(recording, attempt.point, attempt),
+    }
 
 
 def _check_the_kills(
     shape: Shape, recording: Recording, group: int, attempts: Iterator[Attempt], evidence: Evidence
 ) -> None:
-    commits = _store_commits(recording)
     requested = _group(recording, group)
     made: list[Attempt] = []
     try:
         for attempt in attempts:  # one that raises leaves those before it reported
             made.append(attempt)
-            if attempt.value == UNREADABLE:
+            if attempt.read_error:
                 break
     finally:
         evidence.write_part(
@@ -1175,16 +1364,12 @@ def _check_the_kills(
             {
                 "tier": "process",
                 "shape": shape,
-                "store_commits": commits,
+                "store_commits": _store_commits(recording),
+                "stages": [[stage.name, stage.kind] for stage in recording.stages],
+                "marks": "The two sides of a mark leave the same world and the same counts: with the page"
+                " cache intact nothing here tells them apart.",
                 "requested": [[point.stage, point.side] for point in requested],
-                "attempts": [
-                    {
-                        **{field.name: getattr(attempt, field.name) for field in dataclasses.fields(attempt)},
-                        "point": [attempt.point.stage, attempt.point.side],
-                        "faults": _faults(commits, attempt.point, attempt),
-                    }
-                    for attempt in made
-                ],
+                "attempts": [_attempt_evidence(recording, attempt) for attempt in made],
             },
         )
 
@@ -1192,7 +1377,7 @@ def _check_the_kills(
     assert [
         (attempt.point, faults, attempt.read_error, attempt.stderr)
         for attempt in made
-        if (faults := _faults(commits, attempt.point, attempt))
+        if (faults := _faults(recording, attempt.point, attempt))
     ] == []
     assert [attempt.point for attempt in made] == requested
     assert [attempt.point for attempt in made if attempt.target == attempt.prior] == []
@@ -1384,11 +1569,41 @@ def test_rolled_back_publication_under_every_cut(rolled_back, evidence, shape, p
     _check_the_rolled_back_sweep(world, publication, shape, pin, evidence, policy)
 
 
-# --- every store commit ------------------------------------------------------
+# --- every kill point --------------------------------------------------------
+
+
+@pytest.mark.parametrize("shape", ["first", "later"])
+def test_every_kill_point_is_dealt_once(new_world, shape):
+    recording = _recorded(new_world(), shape).recording
+    marks = [stage.name for stage in recording.stages if stage.kind == "mark" and stage.name != "lease-acquired"]
+    assert marks == ["registration-durable", "settlement-durable", "lease-released"]
+
+    points = _points(recording)
+    stages = [*_store_commits(recording), *marks]
+    assert Counter(points) == Counter(KillPoint(stage, side) for stage in stages for side in ("before", "after"))
+    assert len(points) == 2 * len(_store_commits(recording)) + 6
+    assert Counter(point for group in range(KILL_GROUPS) for point in _group(recording, group)) == Counter(points)
+
+
+def test_a_kill_point_is_owed_the_commits_and_the_decision_before_it(new_world):
+    recording = _recorded(new_world(), "first").recording
+    commits = _store_commits(recording)
+    decision = commits.index("committed")
+
+    def owed(stage: str) -> list[tuple[int, int, bool]]:
+        sides = [_owed_kill(recording, KillPoint(stage, side)) for side in ("before", "after")]
+        return [(kill.entered, kill.committed, kill.decided) for kill in sides]
+
+    assert owed("prepared") == [(1, 0, False), (1, 1, False)]
+    assert owed("registration-durable") == [(1, 1, False)] * 2
+    assert owed("registration-binding") == [(2, 1, False), (2, 2, False)]
+    assert owed("committed") == [(decision + 1, decision, False), (decision + 1, decision + 1, True)]
+    assert owed("settlement-durable") == [(decision + 1, decision + 1, True)] * 2
+    assert owed("lease-released") == [(len(commits), len(commits), True)] * 2
 
 
 @pytest.mark.parametrize("group", range(KILL_GROUPS))
-def test_first_publication_survives_a_kill_at_every_store_commit(new_world, tmp_path, evidence, group):
+def test_first_publication_survives_a_kill_at_every_kill_point(new_world, tmp_path, evidence, group):
     recording = _recorded(new_world(), "first").recording
     assert {"dir-0-0-started", "dir-0-0-done"} <= set(_store_commits(recording))
 
@@ -1406,7 +1621,7 @@ def test_first_publication_survives_a_kill_at_every_store_commit(new_world, tmp_
 
 
 @pytest.mark.parametrize("group", range(KILL_GROUPS))
-def test_later_publication_survives_a_kill_at_every_store_commit(new_world, tmp_path, evidence, group):
+def test_later_publication_survives_a_kill_at_every_kill_point(new_world, tmp_path, evidence, group):
     """One world throughout, each attempt publishing a corpus moved since the last."""
     world = new_world()
     publication = _recorded(world, "later")
@@ -1423,11 +1638,12 @@ def test_later_publication_survives_a_kill_at_every_store_commit(new_world, tmp_
 
 
 def test_a_kill_that_leaves_an_unreadable_world_is_reported(new_world, tmp_path, monkeypatch):
-    """The report keeps what the child did where the read after it raised, and the group
-    ends there."""
+    """The report keeps what the child did, and the chain it left, where the read after it
+    raised, and the group ends there."""
     recording = _recorded(new_world(), "first").recording
     world = new_world()
-    [first, *_rest] = _group(recording, 0)
+    point = _point(recording, "registration-binding", "before")
+    group = next(number for number in range(KILL_GROUPS) if point in _group(recording, number))
 
     def halting(_world: PublishingWorld) -> str:
         raise RuntimeError("recovery halted")
@@ -1438,18 +1654,21 @@ def test_a_kill_that_leaves_an_unreadable_world_is_reported(new_world, tmp_path,
         _check_the_kills(
             "first",
             recording,
-            0,
-            (_attempt(world, point, NONE, tmp_path) for point in _group(recording, 0)),
+            group,
+            (_attempt(world, point, NONE, tmp_path) for _again in range(2)),
             Evidence(tmp_path, {}),
         )
 
     [(_part, report)] = json.loads((tmp_path / "kills-first.json").read_text(encoding="utf-8")).items()
     [attempt] = report["attempts"]
-    assert attempt["point"] == [first.stage, first.side]
-    assert (attempt["status"], attempt["entered"], attempt["committed"]) == (-signal.SIGKILL, 1, 0)
+    assert attempt["point"] == [point.stage, point.side]
+    assert (attempt["status"], attempt["entered"], attempt["committed"]) == (-signal.SIGKILL, 2, 1)
+    [[digest, txid]] = attempt["detached"]["registrations"]
+    assert attempt["detached"]["pending"] == [[txid, digest]] and attempt["detached"]["settlements"] == []
     assert attempt["value"] == UNREADABLE
     assert "recovery halted" in attempt["read_error"]
-    assert attempt["faults"] == [f"value: {UNREADABLE!r}, not {NONE!r}"]
+    assert (attempt["after"], attempt["reference"], attempt["log"]) == (None, None, None)
+    assert [fault.partition(":")[0] for fault in attempt["faults"]] == ["value", "records", "log"]
 
 
 @pytest.mark.parametrize("shape", ["first", "later"])
@@ -1461,8 +1680,8 @@ def test_a_kill_on_the_other_side_of_the_pointer_write_is_caught(new_world, tmp_
     """
     world = new_world()
     publication = _recorded(world, shape)
-    commits = _store_commits(publication.recording)
-    pointer = _pointer_effect(publication.recording)
+    recording = publication.recording
+    pointer = _pointer_effect(recording)
     armed = KillPoint(f"{pointer.effect_id}-started", "after")
     checked = KillPoint(f"{pointer.effect_id}-done", "before")
     if shape == "first":
@@ -1474,11 +1693,68 @@ def test_a_kill_on_the_other_side_of_the_pointer_write_is_caught(new_world, tmp_
     attempt = _attempt(world, armed, prior, tmp_path)
 
     assert attempt.read_error == ""
-    assert _faults(commits, armed, attempt) == ()
+    assert _faults(recording, armed, attempt) == ()
     assert attempt.status == -signal.SIGKILL
-    assert attempt.committed == commits.index(checked.stage)
+    assert attempt.committed == _store_commits(recording).index(checked.stage)
     assert attempt.value == prior
-    assert _faults(commits, checked, attempt) == (f"entered: {attempt.committed}, not {attempt.committed + 1}",)
+    assert _faults(recording, checked, attempt) == (f"entered: {attempt.committed}, not {attempt.committed + 1}",)
+
+
+@pytest.mark.parametrize("stage", ["prepared", "committed"])
+def test_a_kill_before_the_log_changes_is_not_one_after(new_world, tmp_path, stage):
+    """A child killed before the record exists, or before the decision, taken for one
+    killed after: the log tells the two apart."""
+    recording = _recorded(new_world(), "first").recording
+    armed, checked = _point(recording, stage, "before"), _point(recording, stage, "after")
+
+    attempt = _attempt(new_world(), armed, NONE, tmp_path)
+
+    assert _faults(recording, armed, attempt) == ()
+    owed = {"prepared": ["committed", "records", "log"], "committed": ["committed", "value", "log"]}
+    assert [fault.partition(":")[0] for fault in _faults(recording, checked, attempt)] == owed[stage]
+
+
+@pytest.mark.parametrize(
+    ("armed", "checked"),
+    [
+        (("registration-durable", "before"), ("prepared", "after")),
+        (("committed", "after"), ("settlement-durable", "before")),
+    ],
+    ids=["registration", "settlement"],
+)
+def test_a_kill_with_another_chain_before_recovery_is_caught(new_world, tmp_path, armed, checked):
+    """Two neighbouring points with the same transactions behind them and the same world
+    after recovery: only the chain as the kill left it tells them apart."""
+    recording = _recorded(new_world(), "first").recording
+
+    attempt = _attempt(new_world(), _point(recording, *armed), NONE, tmp_path)
+
+    assert _faults(recording, attempt.point, attempt) == ()
+    [fault] = _faults(recording, _point(recording, *checked), attempt)
+    assert fault.startswith("window: ")
+
+
+def test_a_changed_digest_before_recovery_is_caught(new_world, tmp_path):
+    """The entries recovery leaves are the ones the detached view showed, by digest: a
+    recovery that wrote another of the same transaction would differ in nothing else."""
+    recording = _recorded(new_world(), "first").recording
+
+    pending = _attempt(new_world(), _point(recording, "registration-binding", "before"), NONE, tmp_path)
+    assert _faults(recording, pending.point, pending) == ()
+    assert pending.detached is not None
+    [(digest, txid)] = pending.detached.registrations
+    other = _one_character_changed(digest)
+    changed = dataclasses.replace(pending.detached, registrations=((other, txid),), pending=((txid, other),))
+    [fault] = _faults(recording, pending.point, dataclasses.replace(pending, detached=changed))
+    assert fault.startswith("continuity: ")
+
+    settled = _attempt(new_world(), _point(recording, "settlement-binding", "before"), NONE, tmp_path)
+    assert _faults(recording, settled.point, settled) == ()
+    assert settled.detached is not None
+    [(digest, registration)] = settled.detached.settlements
+    changed = dataclasses.replace(settled.detached, settlements=((_one_character_changed(digest), registration),))
+    [fault] = _faults(recording, settled.point, dataclasses.replace(settled, detached=changed))
+    assert fault.startswith("continuity: ")
 
 
 def test_provenance_child_refuses_a_different_checkout(tmp_path):
