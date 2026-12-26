@@ -18,7 +18,7 @@ import socket
 import ssl
 import stat
 from collections.abc import Callable, Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -53,6 +53,7 @@ __all__ = [
     "preflight",
     "refuse_scratch_root",
     "retrieve",
+    "retrieve_resumable",
     "system_resolver",
     "url_seam",
 ]
@@ -326,64 +327,120 @@ def retrieve(
     clock: Callable[[], datetime] = _utc_now,
 ) -> Retrieved | NotAttempted | Failed:
     """One GET of the declared URL, every hop revalidated, the body streamed to scratch and hashed as it arrives."""
+    return _attempt(locator, bounds, seam, scratch, clock, resumable=False, partial=None).outcome
+
+
+def retrieve_resumable(
+    locator: UrlLocator,
+    bounds: RetrievalBounds,
+    seam: UrlSeam,
+    scratch: Path,
+    *,
+    partial: PartialDownload | None = None,
+    clock: Callable[[], datetime] = _utc_now,
+) -> ResumeResult:
+    """One acquisition attempt in caller-owned private scratch.
+
+    Keep the input immutable during the call. The caller owns it afterwards,
+    even if the only candidate for a future attempt is a different file.
+    """
+    if partial is not None and type(partial) is not PartialDownload:
+        raise MalformedRecord("expected a PartialDownload")
+    return _attempt(locator, bounds, seam, scratch, clock, resumable=True, partial=partial)
+
+
+def _refused(hop: int, category: str, partial: PartialDownload | None, ranged: bool) -> ResumeResult:
+    refusal = (
+        NotAttempted(category)
+        if hop == 0
+        else Failed(f"redirect hop {hop} refused: {category}", "redirect-refused", hop=hop, refusal=category)
+    )
+    return ResumeResult(refusal, partial if category == "unresolvable" else None, ranged)
+
+
+def _request_failure(caught: OSError | HTTPException, partial: PartialDownload | None, ranged: bool) -> ResumeResult:
+    category = _transport_category(caught)
+    failed = Failed(f"transport failure: {category}", category)
+    return ResumeResult(failed, partial if category in ("connection", "timeout") else None, ranged)
+
+
+def _status_failure(
+    response: Any, clock: Callable[[], datetime], partial: PartialDownload | None, ranged: bool
+) -> ResumeResult:
+    status = response.status
+    delay = _retry_after(response.getheader("Retry-After"), clock) if status in RETRY_AFTER_STATUSES else None
+    failed = Failed(f"status {status}", "status", status=status, retry_after=delay)
+    keep = status in (408, 429) or 500 <= status < 600
+    return ResumeResult(failed, partial if keep else None, ranged)
+
+
+def _attempt(
+    locator: UrlLocator,
+    bounds: RetrievalBounds,
+    seam: UrlSeam,
+    scratch: Path,
+    clock: Callable[[], datetime],
+    *,
+    resumable: bool,
+    partial: PartialDownload | None,
+) -> ResumeResult:
     if type(locator) is not UrlLocator:
         raise MalformedRecord("retrieve takes a UrlLocator")
     current = locator.url
+    ranged = False
     for hop in range(bounds.max_redirects + 1):
         decision = preflight(current, seam.resolve)
         if isinstance(decision, Refused):
-            if hop == 0:
-                return NotAttempted(decision.category)
-            return Failed(
-                f"redirect hop {hop} refused: {decision.category}",
-                "redirect-refused",
-                hop=hop,
-                refusal=decision.category,
-            )
-        try:
-            connection = seam.connect(decision, bounds.timeout_seconds)
-        except PinningUnavailable:
-            if hop == 0:
-                return NotAttempted("unpinnable")
-            return Failed(f"redirect hop {hop} refused: unpinnable", "redirect-refused", hop=hop, refusal="unpinnable")
-        try:
+            return _refused(hop, decision.category, partial, ranged)
+
+        with ExitStack() as files:
+            resource = _resume.resource(locator.url, current) if resumable else None
+            headers = {"Host": decision.authority, "Accept-Encoding": "identity"}
+            work = None
+            if partial is not None and partial.resource == resource:
+                work = _prepare(files, scratch, partial, bounds)
+                if work is None:
+                    partial = None
+                else:
+                    headers.update({"Range": f"bytes={partial.size}-", "If-Range": partial.validator})
             try:
-                connection.request(
-                    "GET", decision.target, headers={"Host": decision.authority, "Accept-Encoding": "identity"}
-                )
-                response = connection.getresponse()
+                connection = seam.connect(decision, bounds.timeout_seconds)
+            except PinningUnavailable:
+                return _refused(hop, "unpinnable", partial, ranged)
             except (OSError, HTTPException) as caught:
-                category = _transport_category(caught)
-                return Failed(f"transport failure: {category}", category)
-            if response.status in REDIRECTS:
-                location = response.getheader("Location")
-                if not location:
-                    return Failed("redirect without a location", "redirect-without-location", status=response.status)
-                joined = _join_hop(current, location)
-                if joined is None:
-                    return Failed(
-                        f"redirect hop {hop + 1} refused: malformed",
-                        "redirect-refused",
-                        hop=hop + 1,
-                        refusal="malformed",
-                    )
-                current = joined
-                continue
-            if response.status != 200:
-                retry_after = (
-                    _retry_after(response.getheader("Retry-After"), clock)
-                    if response.status in RETRY_AFTER_STATUSES
-                    else None
-                )
-                return Failed(f"status {response.status}", "status", status=response.status, retry_after=retry_after)
-            encoding = response.getheader("Content-Encoding")
-            if encoding is not None and encoding.strip().lower() != "identity":
-                return Failed("content-encoding is not identity", "content-encoding", status=response.status)
-            with ExitStack() as files:
-                return _receive(files, scratch, response, bounds).outcome
-        finally:
-            connection.close()
-    return Failed(f"redirect limit {bounds.max_redirects} exceeded", "redirect-limit")
+                if not resumable:
+                    raise
+                return _request_failure(caught, partial, ranged)
+
+            with closing(connection):
+                try:
+                    connection.request("GET", decision.target, headers=headers)
+                    ranged = work is not None
+                    response = connection.getresponse()
+                except (OSError, HTTPException) as caught:
+                    return _request_failure(caught, partial, ranged)
+
+                if response.status in REDIRECTS:
+                    location = response.getheader("Location")
+                    if not location:
+                        failure = Failed(
+                            "redirect without a location", "redirect-without-location", status=response.status
+                        )
+                        return ResumeResult(failure, None, ranged)
+                    joined = _join_hop(current, location)
+                    if joined is None:
+                        return _refused(hop + 1, "malformed", partial, ranged)
+                    current = joined
+                    continue
+                if response.status != 200 and not (ranged and response.status == 206):
+                    return _status_failure(response, clock, partial, ranged)
+                if not resumable:
+                    encoding = response.getheader("Content-Encoding")
+                    if encoding is not None and encoding.strip().lower() != "identity":
+                        failed = Failed("content-encoding is not identity", "content-encoding", status=response.status)
+                        return ResumeResult(failed, None, False)
+                return _receive(files, scratch, response, bounds, resource=resource, partial=partial, work=work)
+    return ResumeResult(Failed(f"redirect limit {bounds.max_redirects} exceeded", "redirect-limit"), None, ranged)
 
 
 def _new_name() -> str:

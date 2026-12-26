@@ -5,7 +5,7 @@ from http.client import HTTPResponse
 from io import BytesIO
 from typing import Any
 
-from beliefs.holdings.transport import PartialDownload, RetrievalBounds
+from beliefs.holdings.transport import PartialDownload, RetrievalBounds, UrlSeam
 
 URL = "https://example.org/data"
 NAME = "retrieve-20260101T012345678901-42"
@@ -39,7 +39,7 @@ class Response:
         return list(self.headers.items())
 
     def getheader(self, name):
-        return self.headers.get(name)
+        return next((v for k, v in self.headers.items() if k.lower() == name.lower()), None)
 
     def read(self, size):
         self.reads.append(size)
@@ -63,3 +63,32 @@ def decoded(status, headers, body):
     response = HTTPResponse(sock)
     response.begin()
     return response
+
+
+class Exchange:
+    """One ordered script per attempt, recording the transport's outbound requests."""
+
+    def __init__(self, *responses):
+        self.responses = list(responses)
+        self.requests = []
+        self.connections = []
+        self.closed = 0
+
+    def connect(self, approved, timeout) -> Any:
+        self.connections.append((approved.address, timeout))
+        return self
+
+    def request(self, method, target, headers):
+        self.requests.append((method, target, headers))
+
+    def getresponse(self):
+        response = self.responses.pop(0)
+        if isinstance(response, BaseException):
+            raise response
+        return response
+
+    def close(self):
+        self.closed += 1
+
+    def seam(self):
+        return UrlSeam(lambda host, port: ["93.184.216.34"], self.connect)
