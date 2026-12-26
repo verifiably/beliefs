@@ -306,7 +306,7 @@ def _retry_after(value: str | None, clock: Callable[[], datetime]) -> int | None
             return None
     try:
         moment = parsedate_to_datetime(text)
-    except (TypeError, ValueError, IndexError):
+    except (TypeError, ValueError, IndexError, OverflowError):
         return None
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=UTC)
@@ -543,6 +543,9 @@ def _receive(
     status = response.status
     proof = None
     if resource is not None:
+        # A malformed line can hide subsequent fields from getheaders().
+        if response.headers.defects:
+            return ResumeResult(Failed("malformed response headers", "protocol", status), None, ranged)
         if status == 200:
             files.close()  # A full response replaces even a verified prefix.
             work = partial = None
@@ -583,7 +586,8 @@ def _receive(
                 return ResumeResult(Failed("malformed content-length", "length-malformed", status), None, ranged)
     if expected is not None and work.size != expected:
         how = "shorter" if work.size < expected else "longer"
-        failure = Failed(f"body {how} than content-length {expected}", "length-mismatch", status)
+        promise = f"{expected - partial.size}-byte range" if partial is not None else f"content-length {expected}"
+        failure = Failed(f"body {how} than {promise}", "length-mismatch", status)
         return ResumeResult(failure, _progress(work, resource, proof, partial), ranged)
     result = Retrieved(work.digest, work.size, work.path, status, _allowed_headers(response))
     work.keep = True

@@ -284,3 +284,48 @@ def test_no_range_to_other_target_even_with_same_validator(tmp_path):
     assert not result.ranged and result.partial is not None
     assert result.partial.resource != original.resource and result.partial.validator == original.validator
     assert "private" not in repr(result)
+
+
+@pytest.mark.parametrize(
+    ("status", "hidden"),
+    [
+        (200, "Content-Length: 6"),
+        (200, "Content-Range: bytes 0-2/6"),
+        (206, 'ETag: "different"'),
+    ],
+)
+def test_header_defect_invalidates_body_proof(tmp_path, status, hidden):
+    original = prefix(tmp_path)
+    headers = f"Content-Length: 3\r\nETag: {TAG}\r\n"
+    if status == 206:
+        headers += "Content-Range: bytes 3-5/6\r\n"
+    response = decoded(status, headers + "Bad field: value\r\n" + hidden, b"xyz123")
+    assert response.headers.defects
+    result = attempt(tmp_path, Exchange(response), original)
+    assert_failure(result, "protocol", status)
+    assert result.ranged and result.partial is None
+    assert list(tmp_path.iterdir()) == [tmp_path / NAME]
+    assert (tmp_path / NAME).read_bytes() == b"abc"
+
+
+@pytest.mark.parametrize("status", [429, 503])
+@pytest.mark.parametrize(
+    "value", ["Sun, 06 Nov 9999999999999999 08:50:37 GMT", "Sun, 06 Nov 1994 08:50:37 +9999999999999999"]
+)
+def test_overflowing_delay_preserves_retryable_status(tmp_path, status, value):
+    original = prefix(tmp_path)
+    response = decoded(status, "Retry-After: " + value, b"")
+    result = attempt(tmp_path, Exchange(response), original)
+    assert_failure(result, "status", status)
+    assert isinstance(result.outcome, t.Failed) and result.outcome.retry_after is None
+    assert result.ranged and result.partial == original and list(tmp_path.iterdir()) == [tmp_path / NAME]
+
+
+@pytest.mark.parametrize("length", ["", "\r\nContent-Length: 3"])
+def test_short_suffix_reports_the_promised_range(tmp_path, length):
+    original = prefix(tmp_path)
+    response = decoded(206, f"Content-Range: bytes 3-5/6\r\nETag: {TAG}" + length, b"d")
+    result = attempt(tmp_path, Exchange(response), original)
+    assert_failure(result, "length-mismatch", 206)
+    assert isinstance(result.outcome, t.Failed) and result.outcome.reason == "body shorter than 3-byte range"
+    assert result.partial is not None and result.partial.size == 4

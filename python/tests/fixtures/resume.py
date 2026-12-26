@@ -1,7 +1,7 @@
 """Local HTTP responses and saved bytes for resume tests."""
 
 from hashlib import sha256
-from http.client import HTTPResponse
+from http.client import HTTPMessage, HTTPResponse
 from io import BytesIO
 from typing import Any
 
@@ -30,7 +30,9 @@ class Response:
 
     def __init__(self, status, headers, *events):
         self.status = status
-        self.headers = headers
+        self.headers = HTTPMessage()
+        for name, value in headers.items():
+            self.headers[name] = value
         self.chunked = headers.get("Transfer-Encoding") == "chunked"
         self.events = list(events)
         self.reads = []
@@ -39,7 +41,7 @@ class Response:
         return list(self.headers.items())
 
     def getheader(self, name):
-        return next((v for k, v in self.headers.items() if k.lower() == name.lower()), None)
+        return self.headers.get(name)
 
     def read(self, size):
         self.reads.append(size)
