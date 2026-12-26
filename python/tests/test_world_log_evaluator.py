@@ -62,6 +62,8 @@ from beliefs.identity import v1
 from beliefs.tree import TreeMember, make_tree, object_path, tree_digest, tree_file_bytes, tree_record_path
 from beliefs.world import anchors as anchors_module
 from beliefs.world import verify
+from beliefs.world._log import replay as log_replay
+from beliefs.world._log import seam as log_seam
 from beliefs.world.anchors import (
     AnchorActOrigin,
     CorpusSubject,
@@ -184,7 +186,7 @@ def corpus_chain(pending: tuple[tuple[str, str], ...] = ()) -> WellFormedView:
     return chain(genesis(), registration(E1, "tx-1"), settlement(E2, E1, "tx-1"), pending=pending)
 
 
-def _never(*args: object, **kwargs: object) -> verify.ReplayResult:
+def _never(*args: object, **kwargs: object) -> log_replay.ReplayResult:
     """A `replay` stand-in for the arms that must not reach step 4."""
     raise AssertionError("replay was reached")
 
@@ -266,7 +268,7 @@ def evaluate(
     *,
     disk: tuple[tuple[str, object], ...] = MATCHING_DISK,
     records: tuple[tuple[str, bytes], ...] = (),
-    presented: verify.PresentedIdentity | None = None,
+    presented: log_seam.PresentedIdentity | None = None,
     state_facts: Callable[[object], tuple[tuple[str, str], ...]] = _facts,
     history: dict[str, bytes] | None = None,
 ) -> verify.LogReport:
@@ -382,7 +384,7 @@ class TestStructure:
             WorldSubject(WORLD_ID),
             world_chain(OTHER_WORLD_GENESIS_PAYLOAD),
             observers(artifact_carrier(WorldSubject(WORLD_ID), WORLD_GENESIS, E2)),
-            presented=verify.PresentedWorldIds(configured=WORLD_ID, mirrored=WORLD_ID),
+            presented=log_seam.PresentedWorldIds(configured=WORLD_ID, mirrored=WORLD_ID),
         )
         assert report.outcome == "validated"
         assert "subject-mismatch" in codes(report)
@@ -440,7 +442,7 @@ class TestSubjectMismatch:
             CorpusSubject(CORPUS_ID),
             corpus_chain(),
             observers(record_carrier(E2)),
-            presented=verify.PresentedManifest(corpus_id=OTHER_CORPUS_ID),
+            presented=log_seam.PresentedManifest(corpus_id=OTHER_CORPUS_ID),
         )
         assert report.outcome == "validated"
         assert codes(report) == ["subject-mismatch"]
@@ -451,7 +453,7 @@ class TestSubjectMismatch:
             CorpusSubject(CORPUS_ID),
             corpus_chain(),
             observers(record_carrier(E2)),
-            presented=verify.PresentedManifest(corpus_id=CORPUS_ID),
+            presented=log_seam.PresentedManifest(corpus_id=CORPUS_ID),
         )
         assert report.outcome == "validated"
         assert report.findings == ()
@@ -463,7 +465,7 @@ class TestSubjectMismatch:
             WorldSubject(WORLD_ID),
             world_chain(),
             observers(artifact_carrier(WorldSubject(WORLD_ID), WORLD_GENESIS, E2)),
-            presented=verify.PresentedWorldIds(configured=WORLD_ID, mirrored=OTHER_WORLD_ID),
+            presented=log_seam.PresentedWorldIds(configured=WORLD_ID, mirrored=OTHER_WORLD_ID),
         )
         assert report.outcome == "validated"
         assert [finding.ref for finding in report.findings if finding.code == "subject-mismatch"] == ["mirror"]
@@ -475,7 +477,7 @@ class TestSubjectMismatch:
             CorpusSubject(CORPUS_ID),
             corpus_chain(),
             observers(record_carrier(E2)),
-            presented=verify.PresentedManifest(corpus_id=OTHER_CORPUS_ID),
+            presented=log_seam.PresentedManifest(corpus_id=OTHER_CORPUS_ID),
         )
         assert report.anchored_through == E2
         assert len(report.observer_bound) == 1
@@ -486,7 +488,7 @@ class TestSubjectMismatch:
                 WorldSubject(WORLD_ID),
                 world_chain(),
                 observers(),
-                presented=verify.PresentedManifest(corpus_id=CORPUS_ID),
+                presented=log_seam.PresentedManifest(corpus_id=CORPUS_ID),
             )
 
 
@@ -822,7 +824,7 @@ class TestQualification:
             view,
             observers(record_carrier(view.tip)),
             disk=(),
-            presented=verify.PresentedManifest(corpus_id="someone-else"),
+            presented=log_seam.PresentedManifest(corpus_id="someone-else"),
         )
         assert report.outcome == "validated"
         qual_codes = {
@@ -1031,7 +1033,7 @@ def judge(
     *,
     subject: CorpusSubject | WorldSubject | StoreSubject | None = None,
     carriers: tuple[RegistryCarrier | EpochCarrier | ArtifactCarrier, ...] = (),
-    presented: verify.PresentedIdentity | None = None,
+    presented: log_seam.PresentedIdentity | None = None,
     history: dict[str, bytes] | None = None,
     disk: tuple[tuple[str, object], ...] | None = None,
 ) -> verify.LogReport:
@@ -1277,7 +1279,7 @@ def test_manifest_remint_reports_mismatch_and_replay_refutes(tmp_path: Path) -> 
     report = judge(
         chain,
         carriers=(head_record(chain, chain.anchor),),
-        presented=verify.PresentedManifest(corpus_id=CUT8_REMINTED_ID),
+        presented=log_seam.PresentedManifest(corpus_id=CUT8_REMINTED_ID),
     )
 
     assert report.outcome == "refuted"
@@ -1321,7 +1323,7 @@ def test_deletion_plus_remint_refutes_as_removal_under_selected_subject(tmp_path
     report = judge(
         chain,
         carriers=(head_record(chain, chain.anchor),),
-        presented=verify.PresentedManifest(corpus_id=CUT8_REMINTED_ID),
+        presented=log_seam.PresentedManifest(corpus_id=CUT8_REMINTED_ID),
     )
 
     assert report.outcome == "refuted"
@@ -1576,7 +1578,7 @@ def test_genesis_form_malformation_and_world_id_mismatch_split(tmp_path: Path) -
         other,
         subject=WorldSubject(WORLD_ID),
         carriers=(head_export(other, other.tip),),
-        presented=verify.PresentedWorldIds(configured=WORLD_ID, mirrored=WORLD_ID),
+        presented=log_seam.PresentedWorldIds(configured=WORLD_ID, mirrored=WORLD_ID),
     )
 
     assert mismatch.outcome == "validated"

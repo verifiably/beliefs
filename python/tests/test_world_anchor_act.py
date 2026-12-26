@@ -47,7 +47,8 @@ from beliefs.errors import (
     WorldUninitialized,
 )
 from beliefs.identity import v1
-from beliefs.world import anchors, epoch, logmodel, registry, verify
+from beliefs.world import anchors, epoch, logmodel, registry
+from beliefs.world._log import seam as log_seam
 
 WORLD_ID = "f" * 32
 OTHER_WORLD_ID = "e" * 32
@@ -109,7 +110,7 @@ def unreached_capture(root: Path, paths: tuple[str, ...]) -> tuple[tuple[str, ob
     raise AssertionError(f"{root}: these acts state no surface ({paths})")
 
 
-def make_seam(heads: Heads) -> verify.LogSeam:
+def make_seam(heads: Heads) -> log_seam.LogSeam:
     """A seam over the production locks, with the head read stubbed.
 
     The two locks are deliberately *not* stubbed: an arm asserting that the act
@@ -122,7 +123,7 @@ def make_seam(heads: Heads) -> verify.LogSeam:
         with registry._world_lock_for(Path(root)):
             yield
 
-    return verify.LogSeam(
+    return log_seam.LogSeam(
         inspect_registered=unreached_inspection,
         inspect_detached=unreached_inspection,
         capture=unreached_capture,

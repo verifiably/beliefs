@@ -240,7 +240,7 @@ def test_root_spelling_does_not_change_order(make_writer, dataset, alias):
 def test_bounded_scan_keeps_one_tip_and_checks_the_last_file(make_writer, dataset, fields, monkeypatch):
     from errno import EMFILE
 
-    from beliefs.world.verify import registered_surface_paths
+    from beliefs.world._log.replay import registered_surface_paths
 
     w = make_writer()
     w.import_bundle([dataset(i) for i in range(17)], **fields)

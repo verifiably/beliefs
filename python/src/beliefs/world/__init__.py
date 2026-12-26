@@ -7,7 +7,7 @@ read surface in `beliefs.world.read`; the log-anchoring codecs and the two acts 
 them — the anchor act and the head export — in
 `beliefs.world.anchors`, its Science-typed chain views in
 `beliefs.world.logmodel` and the engine seam every verification act is handed
-in `beliefs.world.verify`; this module is the package's import
+in `beliefs.world._log.seam` (with the evaluator in `beliefs.world.verify`); this module is the package's import
 surface and re-exports them unchanged. The private names below are the seams
 `beliefs.root`, `beliefs.corpus`, and the suite already reach for through
 `beliefs.world`, kept importable so the promotion moves no caller. Anything
@@ -17,6 +17,12 @@ where the binding the implementation reads lives.
 
 from __future__ import annotations
 
+from beliefs.world._log.seam import (
+    LogSeam,
+    PresentedIdentity,
+    PresentedManifest,
+    PresentedWorldIds,
+)
 from beliefs.world.anchors import (
     HEAD_ARTIFACT_DOMAIN,
     LOG_HEAD_DOMAIN,
@@ -176,12 +182,6 @@ from beliefs.world.rules import (
 from beliefs.world.rules import _HeldRule as _HeldRule
 from beliefs.world.rules import _resolve_rule_binding as _resolve_rule_binding
 from beliefs.world.selection import Selection, Unresolved, evaluate_query
-from beliefs.world.verify import (
-    LogSeam,
-    PresentedIdentity,
-    PresentedManifest,
-    PresentedWorldIds,
-)
 from beliefs.world.view import DamageReport, DriftReport, WorldReadView, open_world_view
 
 __all__ = [

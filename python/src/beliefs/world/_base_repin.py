@@ -14,7 +14,9 @@ from beliefs.contract import DomainContract
 from beliefs.errors import RepinRefused
 from beliefs.profile import ProfileSpec
 from beliefs.world import _repin_qualification as q
-from beliefs.world import registry, verify
+from beliefs.world import registry
+from beliefs.world._log import replay as _log_replay
+from beliefs.world._log.seam import LogSeam
 from beliefs.world._repin_evidence import Images, Result, Row, images, receipt_bytes, request_bytes
 from beliefs.world.anchors import parse_corpus_genesis
 from beliefs.world.logmodel import RegisteredEntryView, SettledEntryView, WellFormedView
@@ -109,14 +111,14 @@ class Offline:
     write_root: Path
     available: tuple[DomainContract, ...]
     writer: ProfileSpec
-    log: verify.LogSeam
+    log: LogSeam
     world_tip: str
 
-    def disk(self, path: Path, chain: WellFormedView, kind: verify.RootKind) -> dict[str, object]:
+    def disk(self, path: Path, chain: WellFormedView, kind: _log_replay.RootKind) -> dict[str, object]:
         if chain.pending:
             raise RepinRefused(f"{path}: pending registration")
-        disk = self.log.capture(path, verify.registered_surface_paths(path, kind))
-        result = verify.replay(chain, disk, self.log.absent_state, None, state_facts=self.log.state_facts)
+        disk = self.log.capture(path, _log_replay.registered_surface_paths(path, kind))
+        result = _log_replay.replay(chain, disk, self.log.absent_state, None, state_facts=self.log.state_facts)
         if result.refuted:
             raise RepinRefused(f"{path}: replay disagreements: {result.disagreements}")
         for finding in result.findings:

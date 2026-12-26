@@ -19,9 +19,9 @@ from beliefs.corpus import Finding
 from beliefs.errors import CorpusStateMalformed, MountPinUnresolved, RecordError, RepinRefused, ResolutionRefused
 from beliefs.identity import v1
 from beliefs.intents.publish import encode_publish_intent
+from beliefs.world._log.replay import registered_surface_paths
 from beliefs.world._repin_evidence import images
 from beliefs.world.logmodel import EntryView, IntentEntryView, RegisteredEntryView, SettledEntryView
-from beliefs.world.verify import registered_surface_paths
 
 
 def note():

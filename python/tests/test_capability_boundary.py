@@ -49,7 +49,8 @@ VIEW_MODULE = "world/logmodel.py"
 vocabulary the seam speaks *instead of* the engine's, so a dependency of its
 own would be a second place engine shape could enter."""
 
-SEAM_MODULE = "world/verify.py"
+SEAM_MODULE = "world/_log/seam.py"
+SEAM_MODULES = ("world/_log/seam.py", "world/verify.py")
 HOLDINGS_SEAM_MODULE = "holdings/seam.py"
 
 ENGINE_COMMANDS = (
@@ -337,9 +338,11 @@ class TestTheWorldPackageHoldsNoEngineCapability:
         assert foreign == [], f"{VIEW_MODULE} imports {foreign}"
 
     def test_the_seam_module_imports_neither_the_engine_nor_the_composition_root(self):
-        imported = imported_modules(parsed(PACKAGE / SEAM_MODULE))
-        assert not any(name == "atoms" or name.startswith("atoms.") for name in imported)
-        assert composition_root_imports(parsed(PACKAGE / SEAM_MODULE)) == []
+        for module in SEAM_MODULES:
+            tree = parsed(PACKAGE / module)
+            imported = imported_modules(tree)
+            assert not any(name == "atoms" or name.startswith("atoms.") for name in imported), module
+            assert composition_root_imports(tree) == [], module
 
     def test_the_holdings_seam_module_imports_only_the_standard_library(self):
         imported = imported_modules(parsed(PACKAGE / HOLDINGS_SEAM_MODULE))

@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Literal
 from beliefs.tree import tree_record_hex
 
 if TYPE_CHECKING:
-    from beliefs.world.verify import RootKind
+    from beliefs.world._log.replay import RootKind
 
 RECORD_CEILING = 8 * 1024 * 1024
 """Maximum bytes in a qualifying published record."""

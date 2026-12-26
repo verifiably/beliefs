@@ -4,7 +4,7 @@ from nodes.core.node import Node
 
 from beliefs import root, stored
 from beliefs.publication import MARKER_KIND, marker_consistent
-from beliefs.world.verify import CORPUS_MANIFEST
+from beliefs.world._log.replay import CORPUS_MANIFEST
 
 from ._model import Origin
 from ._replay import Timeline

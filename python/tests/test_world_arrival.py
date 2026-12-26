@@ -66,6 +66,9 @@ from beliefs.errors import (
     SubjectMismatch,
 )
 from beliefs.world import anchors, logmodel, registry, verify
+from beliefs.world._log import arrival as log_arrival
+from beliefs.world._log import replay as log_replay
+from beliefs.world._log import seam as log_seam
 
 WORLD_ID = "f" * 32
 
@@ -93,13 +96,13 @@ def unreached_head(root: Path) -> logmodel.ChainHead:
     raise AssertionError(f"{root}: arrival inspects a chain — it does not read a head")
 
 
-def make_seam(inspections: Inspections, captures: Captures) -> verify.LogSeam:
+def make_seam(inspections: Inspections, captures: Captures) -> log_seam.LogSeam:
     @contextmanager
     def world_lock(root: Path) -> Iterator[None]:
         with registry._world_lock_for(Path(root)):
             yield
 
-    return verify.LogSeam(
+    return log_seam.LogSeam(
         inspect_registered=unreached_registered,
         inspect_detached=inspections,
         capture=captures,
@@ -127,7 +130,7 @@ def arrive(
     inspections = inspections if inspections is not None else Inspections()
     captures = captures if captures is not None else Captures()
     inspections.set(corpus_root_path, view)
-    return verify._admit_arrival(
+    return log_arrival._admit_arrival(
         world,
         corpus_root_path,
         registry.ReplicaOf(parent),
@@ -424,9 +427,9 @@ class TestTheRefusalOrdering:
             anchors.CorpusSubject(ALPHA),
             view,
             verify.ObserverSet((corpus_anchor(view),)),
-            tuple((path, state(path)) for path in verify.registered_surface_paths(root, "corpus")),
+            tuple((path, state(path)) for path in log_replay.registered_surface_paths(root, "corpus")),
             (),
-            verify.PresentedManifest(BETA),
+            log_seam.PresentedManifest(BETA),
             ABSENT,
             science_root._log_seam().state_facts,
         )
@@ -517,13 +520,13 @@ class TestTheHold:
         inspections, captures = Inspections(), Captures()
         inspections.probe = probe("inspect")
         captures.probe = probe("capture")
-        real_records = verify.capture_records
+        real_records = log_arrival.capture_records
 
-        def capture_records(target: Path, kind: verify.RootKind):
+        def capture_records(target: Path, kind: log_replay.RootKind):
             probe("records")(target)
             return real_records(target, kind)
 
-        monkeypatch.setattr(verify, "capture_records", capture_records)
+        monkeypatch.setattr(log_arrival, "capture_records", capture_records)
         view = surfaced(root, "corpus", science_root.GENESIS_PAYLOAD)
 
         arrive(world, root, view, inspections=inspections, captures=captures)
@@ -554,13 +557,13 @@ class TestTheHold:
             return real(target)
 
         monkeypatch.setattr(registry, "load_manifest", watched)
-        real_records = verify.capture_records
+        real_records = log_arrival.capture_records
 
-        def capture_records(target: Path, kind: verify.RootKind):
+        def capture_records(target: Path, kind: log_replay.RootKind):
             events.append("records")
             return real_records(target, kind)
 
-        monkeypatch.setattr(verify, "capture_records", capture_records)
+        monkeypatch.setattr(log_arrival, "capture_records", capture_records)
         inspections, captures = Inspections(), Captures()
         inspections.probe = lambda _root: events.append("inspect")
         captures.probe = lambda _root: events.append("capture")
@@ -576,7 +579,7 @@ class TestTheHold:
         assert events == ["inspect", "manifest", "capture", "records"]
 
     def test_the_manifest_is_never_supplied_and_the_subject_comes_from_the_provenance(self):
-        parameters = inspect.signature(verify._admit_arrival).parameters
+        parameters = inspect.signature(log_arrival._admit_arrival).parameters
         assert list(parameters) == [
             "world",
             "corpus_root",
@@ -601,7 +604,7 @@ class TestTheHold:
         record, _ = arrive(world, root, view, observers=(corpus_anchor(view),))
 
         assert world.registry().admissions == (record,)
-        source = inspect.getsource(verify._admit_arrival)
+        source = inspect.getsource(log_arrival._admit_arrival)
         assert "world.registry()" not in source and "world.status(" not in source
 
     def test_the_locks_are_released_when_the_act_refuses(self, tmp_path):
@@ -622,7 +625,7 @@ class TestTheHold:
         inspections, captures = Inspections(), Captures()
 
         with pytest.raises(TypeError):
-            verify._admit_arrival(
+            log_arrival._admit_arrival(
                 world,
                 root,
                 registry.Fresh(),  # type: ignore[arg-type]
@@ -630,7 +633,7 @@ class TestTheHold:
                 seam=make_seam(inspections, captures),
             )
         with pytest.raises(ValueError):
-            verify._admit_arrival(
+            log_arrival._admit_arrival(
                 world,
                 root,
                 registry.ReplicaOf(ALPHA),
@@ -688,7 +691,7 @@ def test_an_unrepresentable_entry_at_a_modeled_path_refuses_with_no_report(tmp_p
     root = corpus_at(tmp_path / "arriving", ALPHA)
     (root / "verification").mkdir()
     os.mkfifo(root / "verification" / "v1.md")
-    assert "verification/v1.md" in verify.registered_surface_paths(root, "corpus")
+    assert "verification/v1.md" in log_replay.registered_surface_paths(root, "corpus")
     world = make_world(tmp_path, root)
 
     with pytest.raises(LogEvidenceRefused) as caught:

@@ -40,6 +40,8 @@ from beliefs.root import (
 )
 from beliefs.tree import object_path, tree_digest, tree_file_bytes, tree_record_path
 from beliefs.world import anchors, registry, verify
+from beliefs.world._log import audit as log_audit
+from beliefs.world._log import replay as log_replay
 from beliefs.world.logmodel import WellFormedView
 
 OTHER_STORE_ID = "6" * 32
@@ -494,20 +496,20 @@ class TestTheHeldBoundary:
 
         inspections.probe = probe("inspect")
         captures.probe = probe("disk")
-        real_records = verify.capture_records
+        real_records = log_audit.capture_records
 
-        def capture_records(target: Path, kind: verify.RootKind, *, held_trees: tuple[str, ...] = ()):
+        def capture_records(target: Path, kind: log_replay.RootKind, *, held_trees: tuple[str, ...] = ()):
             probe("records")(target)
             return real_records(target, kind, held_trees=held_trees)
 
-        monkeypatch.setattr(verify, "capture_records", capture_records)
+        monkeypatch.setattr(log_audit, "capture_records", capture_records)
         granted: list[Path] = []
 
         def grant(target: Path) -> None:
             probe("grant")(target)
             granted.append(target)
 
-        report = verify._restore_root(
+        report = log_audit._restore_root(
             root,
             anchors.StoreSubject("5" * 32),
             verify.ObserverSet((_store_record("5" * 32, view.genesis.digest, view.tip),)),

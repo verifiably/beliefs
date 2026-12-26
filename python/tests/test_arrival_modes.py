@@ -31,6 +31,7 @@ from beliefs.root import (
     restore_root,
 )
 from beliefs.world import anchors, registry, verify
+from beliefs.world._log import seam as log_seam
 
 WORLD_ID = "f" * 32
 PARENT_ID = "a1" * 16
@@ -93,7 +94,7 @@ def _recording_seam(monkeypatch) -> list[str]:
         calls.append("preimage")
         return production.read_preimage(root, txid, path, max_bytes)
 
-    recording = verify.LogSeam(
+    recording = log_seam.LogSeam(
         inspect_registered=registered,
         inspect_detached=detached,
         capture=production.capture,

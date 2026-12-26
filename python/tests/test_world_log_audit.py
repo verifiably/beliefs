@@ -66,6 +66,11 @@ from beliefs.errors import (
     WorldIdMismatch,
 )
 from beliefs.world import anchors, epoch, logmodel, registry, verify
+from beliefs.world._log import arrival as log_arrival
+from beliefs.world._log import audit as log_audit
+from beliefs.world._log import order as log_order
+from beliefs.world._log import replay as log_replay
+from beliefs.world._log import seam as log_seam
 
 WORLD_ID = "f" * 32
 OTHER_WORLD_ID = "e" * 32
@@ -163,20 +168,20 @@ class Preimages:
     and recording every request with the lock state it was made under."""
 
     def __init__(self) -> None:
-        self.evidence: dict[tuple[str, str], verify.PreimageEvidence] = {}
+        self.evidence: dict[tuple[str, str], log_seam.PreimageEvidence] = {}
         self.calls: list[tuple[Path, str, str, int]] = []
         self.probe: object = None
 
-    def set(self, txid: str, path: str, evidence: verify.PreimageEvidence) -> None:
+    def set(self, txid: str, path: str, evidence: log_seam.PreimageEvidence) -> None:
         self.evidence[(txid, path)] = evidence
 
-    def __call__(self, root: Path, txid: str, path: str, max_bytes: int) -> verify.PreimageEvidence:
+    def __call__(self, root: Path, txid: str, path: str, max_bytes: int) -> log_seam.PreimageEvidence:
         self.calls.append((Path(root).resolve(), txid, path, max_bytes))
         if callable(self.probe):
             self.probe(Path(root).resolve())
         return self.evidence.get(
             (txid, path),
-            verify.PreimageUnavailable("this arm set no preimage for that removal"),
+            log_seam.PreimageUnavailable("this arm set no preimage for that removal"),
         )
 
 
@@ -213,7 +218,7 @@ def make_seam(
     detached: Inspections | None = None,
     preimages: Preimages | None = None,
     state_facts=opaque_facts,
-) -> verify.LogSeam:
+) -> log_seam.LogSeam:
     """A seam over the production locks, with inspection and capture stubbed.
 
     `detached` is the arrival boundary's mode: audit consumes registered
@@ -227,7 +232,7 @@ def make_seam(
         with registry._world_lock_for(Path(root)):
             yield
 
-    return verify.LogSeam(
+    return log_seam.LogSeam(
         inspect_registered=inspections,
         inspect_detached=detached if detached is not None else unreached_detached,
         capture=captures,
@@ -298,7 +303,7 @@ def settlement(entry_digest: str, registration_digest: str, txid: str, *, commit
     )
 
 
-def surfaced(root: Path, kind: verify.RootKind, payload: bytes) -> logmodel.WellFormedView:
+def surfaced(root: Path, kind: log_replay.RootKind, payload: bytes) -> logmodel.WellFormedView:
     """The chain that brought `root`'s present surface into existence.
 
     The required empty genesis, then one committed transaction creating
@@ -313,7 +318,7 @@ def surfaced(root: Path, kind: verify.RootKind, payload: bytes) -> logmodel.Well
     *claim* being judged, never evidence that the change was undetectable.
     Replay's own detection is `test_world_log_replay`'s to arm.
     """
-    paths = verify.registered_surface_paths(root, kind)
+    paths = log_replay.registered_surface_paths(root, kind)
     created = registration(
         digest(f"creation:{root}"),
         "tx-0",
@@ -370,7 +375,7 @@ def audit(
     history: Mapping[str, bytes] | None = None,
     preimages: Preimages | None = None,
 ) -> verify.LogReport:
-    return verify._audit_log(
+    return log_audit._audit_log(
         config,
         subject,
         target_root,
@@ -421,9 +426,9 @@ class TestTheAuditAct:
         inspections, captures = Inspections(), Captures()
         inspections.set(root, surfaced(root, "corpus", science_root.GENESIS_PAYLOAD))
         captured = (("run/a.md", b"record"),)
-        monkeypatch.setattr(verify, "capture_records", lambda _root, _kind: captured)
+        monkeypatch.setattr(log_audit, "capture_records", lambda _root, _kind: captured)
 
-        _, _, records, _ = verify._assemble_evaluation_inputs(
+        _, _, records, _ = log_audit._assemble_evaluation_inputs(
             make_seam(inspections, captures),
             "corpus",
             root,
@@ -640,13 +645,13 @@ class TestTheAuditAct:
 
         inspections.probe = probe("inspect")
         captures.probe = probe("disk")
-        real_records = verify.capture_records
+        real_records = log_audit.capture_records
 
-        def capture_records(target: Path, kind: verify.RootKind):
+        def capture_records(target: Path, kind: log_replay.RootKind):
             probe("records")(target)
             return real_records(target, kind)
 
-        monkeypatch.setattr(verify, "capture_records", capture_records)
+        monkeypatch.setattr(log_audit, "capture_records", capture_records)
 
         audit(config_for(tmp_path, root), anchors.CorpusSubject(ALPHA), root, inspections, captures)
 
@@ -672,13 +677,13 @@ class TestTheAuditAct:
 
         inspections.probe = probe("inspect")
         captures.probe = probe("disk")
-        real_records = verify.capture_records
+        real_records = log_audit.capture_records
 
-        def capture_records(target: Path, kind: verify.RootKind):
+        def capture_records(target: Path, kind: log_replay.RootKind):
             probe("records")(target)
             return real_records(target, kind)
 
-        monkeypatch.setattr(verify, "capture_records", capture_records)
+        monkeypatch.setattr(log_audit, "capture_records", capture_records)
 
         audit(config_for(tmp_path, world_id=WORLD_ID), anchors.WorldSubject(WORLD_ID), root, inspections, captures)
 
@@ -710,7 +715,7 @@ class TestTheAuditAct:
         report = audit(config, anchors.WorldSubject(WORLD_ID), root, inspections, captures)
 
         assert report.outcome == "unresolvable"
-        assert "world" not in inspect.signature(verify._audit_log).parameters
+        assert "world" not in inspect.signature(log_audit._audit_log).parameters
         assert world.registry() == registry.RegistryView()
 
     def test_the_lock_is_released_when_the_act_refuses(self, tmp_path):
@@ -817,7 +822,7 @@ class TestTheAuditAct:
             state_facts,
             history=None,
             *,
-            preimages=verify.NO_PREIMAGES,
+            preimages=log_replay.NO_PREIMAGES,
         ):
             seen.append(
                 (
@@ -845,7 +850,7 @@ class TestTheAuditAct:
                 preimages=preimages,
             )
 
-        monkeypatch.setattr(verify, "evaluate_log", recording)
+        monkeypatch.setattr(log_audit, "evaluate_log", recording)
 
         report = audit(config_for(tmp_path, root), anchors.CorpusSubject(ALPHA), root, inspections, captures)
 
@@ -854,9 +859,9 @@ class TestTheAuditAct:
         assert (subject, chain_view, presented) == (
             anchors.CorpusSubject(ALPHA),
             view,
-            verify.PresentedManifest(ALPHA),
+            log_seam.PresentedManifest(ALPHA),
         )
-        assert disk == tuple((path, state(path)) for path in verify.registered_surface_paths(root, "corpus"))
+        assert disk == tuple((path, state(path)) for path in log_replay.registered_surface_paths(root, "corpus"))
         assert records == ()
         assert state_facts is make_seam(inspections, captures).state_facts
         assert (absent_state, history) == (ABSENT, None)
@@ -894,7 +899,7 @@ class TestThePreimageReads:
         root, removed, payload, view = self._removed(tmp_path)
         inspections, captures, preimages = Inspections(), Captures(), Preimages()
         inspections.set(root, view)
-        preimages.set("tx-1", removed, verify.PreimageRead(payload))
+        preimages.set("tx-1", removed, log_seam.PreimageRead(payload))
 
         report = audit(
             config_for(tmp_path, root),
@@ -918,7 +923,7 @@ class TestThePreimageReads:
         root, removed, payload, view = self._removed(tmp_path)
         inspections, captures, preimages = Inspections(), Captures(), Preimages()
         inspections.set(root, view)
-        preimages.set("tx-1", removed, verify.PreimageRead(payload))
+        preimages.set("tx-1", removed, log_seam.PreimageRead(payload))
         held = _operation_lock_for(root)
         observed: list[tuple[str, str]] = []
 
@@ -933,13 +938,13 @@ class TestThePreimageReads:
         inspections.probe = probe("inspect")
         captures.probe = probe("disk")
         preimages.probe = probe("preimage")
-        real_records = verify.capture_records
+        real_records = log_audit.capture_records
 
-        def capture_records(target: Path, kind: verify.RootKind):
+        def capture_records(target: Path, kind: log_replay.RootKind):
             probe("records")(target)
             return real_records(target, kind)
 
-        monkeypatch.setattr(verify, "capture_records", capture_records)
+        monkeypatch.setattr(log_audit, "capture_records", capture_records)
 
         audit(
             config_for(tmp_path, root),
@@ -1023,7 +1028,7 @@ class TestThePreimageReads:
         inspections, captures, preimages = Inspections(), Captures(), Preimages()
         inspections.set(root, view)
 
-        report = verify._audit_log(
+        report = log_audit._audit_log(
             config_for(tmp_path, root),
             anchors.CorpusSubject(ALPHA),
             root,
@@ -1045,7 +1050,7 @@ class TestThePreimageReads:
             raise LogEvidenceRefused("preimage", "MetadataStoreInvalid", "leaf hash mismatch")
 
         with pytest.raises(LogEvidenceRefused) as caught:
-            verify._audit_log(
+            log_audit._audit_log(
                 config_for(tmp_path, root),
                 anchors.CorpusSubject(ALPHA),
                 root,
@@ -1070,13 +1075,13 @@ class TestThePreimageReads:
             return read
 
         monkeypatch.setattr(science_root, "read_preimage", lambda *a, **k: b"bytes")
-        assert science_root._read_preimage(Path("/r"), "t", "p", 5) == verify.PreimageRead(b"bytes")
+        assert science_root._read_preimage(Path("/r"), "t", "p", 5) == log_seam.PreimageRead(b"bytes")
         monkeypatch.setattr(
             science_root,
             "read_preimage",
             raising(PreconditionRefused("root lifecycle state read-only-serviceable does not grant writability")),
         )
-        assert science_root._read_preimage(Path("/r"), "t", "p", 5) == verify.PreimageUnavailable(
+        assert science_root._read_preimage(Path("/r"), "t", "p", 5) == log_seam.PreimageUnavailable(
             "root lifecycle state read-only-serviceable does not grant writability"
         )
         for error, name in (
@@ -1297,7 +1302,7 @@ def world_chain(first_identity: str, *, committed: bool = True, trailing: bool =
 def ordered(config: registry.WorldConfig, first: str, second: str, view: logmodel.ChainView) -> str:
     inspections, captures = Inspections(), Captures()
     inspections.set(config.world_root, view)
-    return verify._epochs_ordered(config, first, second, seam=make_seam(inspections, captures))
+    return log_order._epochs_ordered(config, first, second, seam=make_seam(inspections, captures))
 
 
 class TestTheOrderedCutsPredicate:
@@ -1306,24 +1311,24 @@ class TestTheOrderedCutsPredicate:
         view; `_epochs_ordered` keeps its contract and routes through it."""
         sequence = Sequence(tmp_path)
         view = world_chain(sequence.first)
-        assert verify._ordered_by_descent(view, sequence.first, FIRST_SETTLEMENT, ABSENT) == "ordered"
-        assert verify._ordered_by_descent(view, sequence.first, WORLD_GENESIS, ABSENT) == "unordered"
+        assert log_order._ordered_by_descent(view, sequence.first, FIRST_SETTLEMENT, ABSENT) == "ordered"
+        assert log_order._ordered_by_descent(view, sequence.first, WORLD_GENESIS, ABSENT) == "unordered"
         assert (
-            verify._ordered_by_descent(
+            log_order._ordered_by_descent(
                 world_chain(sequence.first, committed=False), sequence.first, FIRST_SETTLEMENT, ABSENT
             )
             == "unordered"
         )
-        assert verify._ordered_by_descent(view, sequence.first, digest("not-in-the-chain"), ABSENT) == "unordered"
+        assert log_order._ordered_by_descent(view, sequence.first, digest("not-in-the-chain"), ABSENT) == "unordered"
 
         seen: list[tuple[str, str]] = []
-        original = verify._ordered_by_descent
+        original = log_order._ordered_by_descent
 
         def spy(view_, e1, built_from, absent_state):
             seen.append((e1, built_from))
             return original(view_, e1, built_from, absent_state)
 
-        monkeypatch.setattr(verify, "_ordered_by_descent", spy)
+        monkeypatch.setattr(log_order, "_ordered_by_descent", spy)
         assert ordered(sequence.config, sequence.first, sequence.second, view) == "ordered"
         assert seen == [(sequence.first, FIRST_SETTLEMENT)]
 
@@ -1401,7 +1406,7 @@ class TestTheOrderedCutsPredicate:
         observed: list[bool] = []
         inspections.probe = lambda _root: observed.append(held.acquire(blocking=False))
 
-        answer = verify._epochs_ordered(
+        answer = log_order._epochs_ordered(
             sequence.config, sequence.first, sequence.second, seam=make_seam(inspections, captures)
         )
 
@@ -1435,7 +1440,7 @@ class TestTheOrderedCutsPredicate:
         # docstring is stripped because it says so in prose, which is the one
         # place the word belongs.
         assert [name for name in dir(epoch.Epoch) if "sequence" in name] == []
-        code, _docstring, rest = inspect.getsource(verify._epochs_ordered).split('"""')
+        code, _docstring, rest = inspect.getsource(log_order._epochs_ordered).split('"""')
         assert "sequence" not in code + rest
 
 
@@ -1525,7 +1530,7 @@ class Relation:
 
     def order(self, a: Event, b: Event, *, world_view: logmodel.ChainView | None = None) -> str:
         self.inspections.set(self.world.config.world_root, world_view if world_view is not None else self.world_chain())
-        return verify._event_order(self.world.config, a, b, seam=make_seam(self.inspections, self.captures))
+        return log_order._event_order(self.world.config, a, b, seam=make_seam(self.inspections, self.captures))
 
 
 def l8_pair(tmp_path: Path) -> tuple[Relation, Event, Event, str, str]:
@@ -1694,7 +1699,7 @@ class TestTheEventLevelRelation:
         )
         relation.inspections.set(relation.world.config.world_root, relation.world_chain())
         with pytest.raises(EventCorpusUnresolvable):
-            verify._event_order(
+            log_order._event_order(
                 two_carriers,
                 A(ALPHA, A_INTENT.digest),
                 A(ALPHA, A_LATER.digest),
@@ -1706,7 +1711,7 @@ class TestTheEventLevelRelation:
             (*relation.world.config.corpus_roots, relation.alpha),
         )
         assert (
-            verify._event_order(
+            log_order._event_order(
                 repeated,
                 A(ALPHA, A_INTENT.digest),
                 A(ALPHA, A_LATER.digest),
@@ -1716,7 +1721,7 @@ class TestTheEventLevelRelation:
         )
         none = registry.WorldConfig(relation.world.config.world_root, relation.world.config.world_id, (relation.beta,))
         with pytest.raises(EventCorpusUnresolvable):
-            verify._event_order(
+            log_order._event_order(
                 none,
                 A(ALPHA, A_INTENT.digest),
                 A(ALPHA, A_LATER.digest),
@@ -1772,7 +1777,7 @@ class TestTheEventLevelRelation:
         assert caught.value is corpus_refusal
 
     def test_sequence_numbers_are_read_by_nothing(self):
-        for core in (verify._ordered_by_descent, verify._witnessed, verify._event_order):
+        for core in (log_order._ordered_by_descent, log_order._witnessed, log_order._event_order):
             code, _docstring, rest = inspect.getsource(core).split('"""', 2)
             assert "sequence" not in code + rest, core.__name__
 
@@ -1832,7 +1837,7 @@ class TestThePublicWrappers:
         assert {"audit_log", "epochs_ordered"} <= set(science_root.__all__)
 
     def test_the_act_cores_take_the_seam_as_a_parameter(self):
-        for core in (verify._audit_log, verify._epochs_ordered):
+        for core in (log_audit._audit_log, log_order._epochs_ordered):
             parameters = inspect.signature(core).parameters
             assert parameters["seam"].kind is inspect.Parameter.KEYWORD_ONLY
             assert parameters["seam"].default is inspect.Parameter.empty
@@ -1850,7 +1855,7 @@ class TestThePublicWrappers:
         assert seen == [(config, a, b, science_root._log_seam())]
         assert list(inspect.signature(science_root.event_order).parameters) == ["config", "a", "b"]
         assert {"event_order", "Event", "Order"} <= set(science_root.__all__)
-        assert inspect.signature(verify._event_order).parameters["seam"].kind is inspect.Parameter.KEYWORD_ONLY
+        assert inspect.signature(log_order._event_order).parameters["seam"].kind is inspect.Parameter.KEYWORD_ONLY
 
 
 # --- one evaluator, two boundaries ----------------------------------------
@@ -1909,7 +1914,7 @@ def test_one_evaluator_one_inspection_contract(tmp_path, monkeypatch):
         state_facts,
         history=None,
         *,
-        preimages=verify.NO_PREIMAGES,
+        preimages=log_replay.NO_PREIMAGES,
     ):
         seen.append((subject, chain_view))
         return evaluate(
@@ -1925,11 +1930,12 @@ def test_one_evaluator_one_inspection_contract(tmp_path, monkeypatch):
             preimages=preimages,
         )
 
-    monkeypatch.setattr(verify, "evaluate_log", recording)
+    monkeypatch.setattr(log_audit, "evaluate_log", recording)
+    monkeypatch.setattr(log_arrival, "evaluate_log", recording)
 
     registered, unreached_at_audit = Inspections(), Inspections()
     registered.set(root, view)
-    verify._audit_log(
+    log_audit._audit_log(
         config,
         anchors.CorpusSubject(ALPHA),
         root,
@@ -1940,7 +1946,7 @@ def test_one_evaluator_one_inspection_contract(tmp_path, monkeypatch):
 
     detached, unreached_at_arrival = Inspections(), Inspections()
     detached.set(root, view)
-    record, report = verify._admit_arrival(
+    record, report = log_arrival._admit_arrival(
         world,
         root,
         registry.ReplicaOf(ALPHA),
@@ -1954,13 +1960,31 @@ def test_one_evaluator_one_inspection_contract(tmp_path, monkeypatch):
     assert registered.roots == [root.resolve()] and detached.roots == [root.resolve()]
     assert unreached_at_audit.roots == [] and unreached_at_arrival.roots == []
 
+    import ast
+
     package = Path(verify.__file__).parent.parent
+    allowed_modules = {"world/verify.py", "world/_log/audit.py", "world/_log/arrival.py"}
     elsewhere = sorted(
-        str(path.relative_to(package))
+        path.relative_to(package).as_posix()
         for path in package.rglob("*.py")
-        if path.name != "verify.py" and "evaluate_log(" in path.read_text(encoding="utf-8")
+        if path.relative_to(package).as_posix() not in allowed_modules
+        and "evaluate_log(" in path.read_text(encoding="utf-8")
     )
     assert elsewhere == []
+    callers: set[str] = set()
+    for rel_mod in sorted(allowed_modules):
+        tree = ast.parse((package / rel_mod).read_text(encoding="utf-8"))
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and any(
+                isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name) and sub.func.id == "evaluate_log"
+                for sub in ast.walk(node)
+            ):
+                callers.add(f"{rel_mod}:{node.name}")
+    assert callers == {
+        "world/_log/audit.py:_audit_log",
+        "world/_log/audit.py:_restore_root",
+        "world/_log/arrival.py:_admit_arrival",
+    }
 
     # --- clause 4: detached mode requires no metadata root ----------------------
     seam = science_root._log_seam()
@@ -2083,7 +2107,7 @@ def test_a_chain_record_contradiction_at_audit_refuses_with_no_report(tmp_path, 
 # `inspect_chain` itself says whether the fabrication is well formed.
 
 
-def real_seam() -> verify.LogSeam:
+def real_seam() -> log_seam.LogSeam:
     """A seam whose inspection and capture are the production ones.
 
     The registered slot is wired to the production seam's *detached* inspection:
@@ -2094,7 +2118,7 @@ def real_seam() -> verify.LogSeam:
     in this module.
     """
     production = science_root._log_seam()
-    return verify.LogSeam(
+    return log_seam.LogSeam(
         inspect_registered=production.inspect_detached,
         inspect_detached=unreached_detached,
         capture=production.capture,
@@ -2113,7 +2137,7 @@ def real_audit(
     *,
     observers: tuple[verify.ObserverCarrier, ...] = (),
 ) -> verify.LogReport:
-    return verify._audit_log(
+    return log_audit._audit_log(
         config,
         subject,
         target_root,
@@ -2205,7 +2229,7 @@ def test_coordinated_truncation_without_exported_holder_is_undetected(tmp_path):
     assert not (chain.root / "epochs").exists()
     assert len(chain.removed) == 2
     assert chain.anchor in chain.removed
-    assert verify.registered_surface_paths(chain.root, "world") == (WORLD_MIRROR,)
+    assert log_replay.registered_surface_paths(chain.root, "world") == (WORLD_MIRROR,)
 
     truncated = real_audit(world_config_at(chain.root, CUT8_WORLD_ID), anchors.WorldSubject(CUT8_WORLD_ID), chain.root)
     untouched_chain = settled_world(tmp_path / "untouched")

@@ -5,7 +5,7 @@ from authority import FULL
 from profiles import BASE, pins_for
 
 from beliefs import root, stored
-from beliefs.world.verify import registered_surface_paths
+from beliefs.world._log.replay import registered_surface_paths
 
 
 @pytest.fixture

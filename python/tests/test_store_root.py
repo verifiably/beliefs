@@ -25,7 +25,7 @@ from beliefs.root import (
     init_store_root,
     store_identity,
 )
-from beliefs.world.verify import registered_surface_paths
+from beliefs.world._log.replay import registered_surface_paths
 
 _HEX32 = re.compile(r"^[0-9a-f]{32}$")
 

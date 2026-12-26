@@ -33,9 +33,9 @@ from beliefs.report import AssessmentRunIntent
 from beliefs.spec import FrozenSpec, SuccessorAdmitted, SuccessorRefused, admit_successor
 from beliefs.stored import AssessmentRef
 from beliefs.verification import Verification
+from beliefs.world._log.seam import LogSeam
 from beliefs.world.logmodel import IntentEntryView, WellFormedView
 from beliefs.world.records import RECORD_NAMESPACES, CapturedSurface, capture_surface
-from beliefs.world.verify import LogSeam
 
 __all__ = ["admit_spec_successor"]
 

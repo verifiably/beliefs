@@ -9,10 +9,10 @@ from nodes.core.node import Node
 from beliefs import root
 from beliefs.corpus import ReadView
 from beliefs.errors import LogEvidenceRefused, ManifestMalformed
+from beliefs.world._log.replay import CORPUS_MANIFEST, registered_surface_paths
 from beliefs.world.anchors import parse_corpus_genesis
 from beliefs.world.logmodel import AbsentView, MalformedView
 from beliefs.world.registry import CorpusManifest, _decode_manifest
-from beliefs.world.verify import CORPUS_MANIFEST, registered_surface_paths
 
 from ._model import CorpusOrder, OrderUnavailable
 from ._origins import classify_records

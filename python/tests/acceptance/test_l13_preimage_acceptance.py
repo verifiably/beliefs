@@ -28,6 +28,7 @@ from nodes.core.write_plan import CreateOp, DeleteOp
 from test_permit_boundary import WRITE_ENTRY_POINTS
 
 from beliefs import root as science_root
+from beliefs.corpus import Finding
 from beliefs.errors import LogEvidenceRefused, PreimageMismatch
 from beliefs.root import (
     admit_arrival,
@@ -40,6 +41,9 @@ from beliefs.root import (
     restore_root,
 )
 from beliefs.world import anchors, registry, verify
+from beliefs.world._log import audit as log_audit
+from beliefs.world._log import replay as log_replay
+from beliefs.world._log import seam as log_seam
 from beliefs.world.logmodel import (
     GenesisEntryView,
     IntentEntryView,
@@ -150,7 +154,7 @@ def _arrived(base: Path, source: Path, *, tag: str = "a", history: dict[str, byt
     return report
 
 
-def _findings(report: verify.LogReport, ref: str = RECORD) -> list[verify.Finding]:
+def _findings(report: verify.LogReport, ref: str = RECORD) -> list[Finding]:
     return [finding for finding in report.findings if finding.ref == ref]
 
 
@@ -161,9 +165,11 @@ def _codes(report: verify.LogReport, ref: str = RECORD) -> list[str]:
 def _removed_digest(root: Path) -> str:
     view = science_root._log_seam().inspect_registered(root)
     assert type(view) is WellFormedView
-    removal = [r for r in verify.committed_removals(view, science_root._log_seam().absent_state) if r.path == RECORD]
+    removal = [
+        r for r in log_replay.committed_removals(view, science_root._log_seam().absent_state) if r.path == RECORD
+    ]
     assert len(removal) == 1
-    digest = verify.removed_digest(removal[0].state, science_root._log_seam().state_facts)
+    digest = log_replay.removed_digest(removal[0].state, science_root._log_seam().state_facts)
     assert digest is not None
     return digest
 
@@ -183,7 +189,7 @@ def test_a_logged_removal_is_in_the_timeline_and_draws_record_removed_durably(la
     assert (removed.code, removed.severity, removed.ref) == ("record-removed", "warning", RECORD)
     view = science_root._log_seam().inspect_registered(source)
     assert type(view) is WellFormedView
-    txid = verify.committed_removals(view, science_root._log_seam().absent_state)[0].txid
+    txid = log_replay.committed_removals(view, science_root._log_seam().absent_state)[0].txid
     assert removed.detail == f"txid={txid}"
     assert removed.message == "a committed transaction removed a registered-surface record"
 
@@ -309,7 +315,7 @@ def test_retirement_appends_a_status_event_and_deletes_nothing_durably(lane):
     assert set(before) <= set(after) and len(after) == len(before) + 1
     view = science_root._log_seam().inspect_registered(config.world_root)
     assert type(view) is WellFormedView
-    assert verify.committed_removals(view, science_root._log_seam().absent_state) == ()
+    assert log_replay.committed_removals(view, science_root._log_seam().absent_state) == ()
 
 
 def test_preimage_gc_appears_in_no_chain_and_a_read_appends_nothing_durably(lane):
@@ -339,7 +345,7 @@ def _probing_seam(monkeypatch, root: Path, observed: list[tuple[str, str]]):
     from beliefs.errors import BuildContended
 
     production = science_root._log_seam()
-    production_capture_records = verify.capture_records
+    production_capture_records = log_audit.capture_records
     held = _operation_lock_for(root)
 
     def read(target: Path, txid: str, path: str, max_bytes: int):
@@ -358,7 +364,7 @@ def _probing_seam(monkeypatch, root: Path, observed: list[tuple[str, str]]):
         observed.append(("record-capture", str(held._holder)))
         return result
 
-    seam = verify.LogSeam(
+    seam = log_seam.LogSeam(
         inspect_registered=production.inspect_registered,
         inspect_detached=production.inspect_detached,
         capture=capture,
@@ -371,7 +377,7 @@ def _probing_seam(monkeypatch, root: Path, observed: list[tuple[str, str]]):
         read_preimage=read,
     )
     monkeypatch.setattr(science_root, "_LOG_SEAM", seam)
-    monkeypatch.setattr(verify, "capture_records", capture_records)
+    monkeypatch.setattr(log_audit, "capture_records", capture_records)
     return seam
 
 
@@ -401,7 +407,7 @@ def test_the_reads_are_inside_the_hold_after_the_captures_with_the_chains_argume
     assert type(view) is WellFormedView
     expected = [
         (r.txid, r.path, int(dict(science_root._log_seam().state_facts(r.state))["byte_len"]))
-        for r in verify.committed_removals(view, science_root._log_seam().absent_state)
+        for r in log_replay.committed_removals(view, science_root._log_seam().absent_state)
     ]
     assert calls == expected and len(calls) == 2
 
@@ -436,7 +442,7 @@ def test_a_preimage_that_hashes_elsewhere_refuses_before_any_finding_durably(lan
     monkeypatch.setattr(
         science_root,
         "_LOG_SEAM",
-        replace(production, read_preimage=lambda *_: verify.PreimageRead(OTHER_VERSION)),
+        replace(production, read_preimage=lambda *_: log_seam.PreimageRead(OTHER_VERSION)),
     )
     with pytest.raises(PreimageMismatch, match=RECORD):
         _audit(lane, source)

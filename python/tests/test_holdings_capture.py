@@ -24,7 +24,8 @@ from beliefs.errors import CaptureDrift, CorpusStateMalformed, CoverageUnknown, 
 from beliefs.holdings.boundary import ActContext, PublishedObservation, recheck
 from beliefs.holdings.project import capture_coverage
 from beliefs.holdings.records import Absent, StoreLocator, holdings_observation
-from beliefs.world import logmodel, registry, verify
+from beliefs.world import logmodel, registry
+from beliefs.world._log import seam as log_seam
 
 OPAQUE_ABSENT = object()
 
@@ -411,7 +412,7 @@ def test_a_frozen_stand_in_registration_cannot_enter_the_projection(tmp_path):
 def test_an_unwired_state_encoder_propagates_its_refusal(tmp_path):
     world, _root = admitted(tmp_path)
     production = science_root._log_seam()
-    unwired = verify.LogSeam(
+    unwired = log_seam.LogSeam(
         inspect_registered=production.inspect_registered,
         inspect_detached=production.inspect_detached,
         capture=production.capture,

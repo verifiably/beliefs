@@ -203,6 +203,16 @@ from beliefs.world import (
 )
 from beliefs.world import registry as _registry
 from beliefs.world._base_repin import Offline, check_paths, replacement
+from beliefs.world._log.arrival import _admit_arrival
+from beliefs.world._log.audit import _audit_log, _restore_root
+from beliefs.world._log.order import Ordering, _epochs_ordered, _event_order
+from beliefs.world._log.replay import held_states, registered_surface_paths
+from beliefs.world._log.seam import (
+    LogSeam,
+    PreimageEvidence,
+    PreimageRead,
+    PreimageUnavailable,
+)
 from beliefs.world._repin_evidence import parse_request
 from beliefs.world.anchors import (
     _anchor_heads,
@@ -230,19 +240,7 @@ from beliefs.world.records import RECORD_CEILING
 from beliefs.world.rules import RuleBinding, install_rule_binding, shipped_rule_bundles
 from beliefs.world.verify import (
     LogReport,
-    LogSeam,
     ObserverSet,
-    Ordering,
-    PreimageEvidence,
-    PreimageRead,
-    PreimageUnavailable,
-    _admit_arrival,
-    _audit_log,
-    _epochs_ordered,
-    _event_order,
-    _restore_root,
-    held_states,
-    registered_surface_paths,
 )
 
 __all__ = [
@@ -280,7 +278,9 @@ __all__ = [
     "durable_executor_factory",
     "durable_operation_port",
     "epochs_ordered",
+    "evaluate_copy",
     "event_order",
+    "export_chain_head",
     "export_head_artifact",
     "fork_corpus",
     "fork_store",
@@ -2118,7 +2118,7 @@ def audit_log(
     nothing and mints nothing.
 
     The wrapper is the whole of what this module adds — the production seam.
-    The act is `beliefs.world.verify._audit_log`, which takes the world
+    The act is `beliefs.world._log.audit._audit_log`, which takes the world
     **configuration** rather than an opened `World` precisely so that it runs
     on the worlds `open_world` refuses,
     and an **explicit** target root, which is never associated to the subject
@@ -2138,7 +2138,7 @@ def admit_arrival(
     """Admit an arriving replica, its traveled chain verified first.
 
     The wrapper is the whole of what this module adds — the production seam.
-    The act is `beliefs.world.verify._admit_arrival`, which loads the arriving
+    The act is `beliefs.world._log.arrival._admit_arrival`, which loads the arriving
     root's manifest itself under that root's own lock, verifies against
     `Corpus(provenance.parent_corpus_id)` — the chain a replica carries is its
     parent's — and commits through the one admission core `World.admit` commits

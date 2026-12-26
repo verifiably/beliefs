@@ -260,6 +260,10 @@ def test_store_genesis_id_mismatch_is_a_subject_finding(tmp_path):
 
 def test_store_subject_unsupported_is_deleted():
     assert not hasattr(science_errors, "StoreSubjectUnsupported")
-    source = Path(verify.__file__).read_text(encoding="utf-8")
-    assert "_refuse_store_subject" not in source
-    assert "StoreSubjectUnsupported" not in source
+    verify_path = Path(verify.__file__)
+    modules = [verify_path, *sorted((verify_path.parent / "_log").glob("*.py"))]
+    assert len(modules) >= 6
+    for path in modules:
+        source = path.read_text(encoding="utf-8")
+        assert "_refuse_store_subject" not in source, path
+        assert "StoreSubjectUnsupported" not in source, path

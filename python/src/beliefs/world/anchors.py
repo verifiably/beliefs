@@ -52,7 +52,7 @@ from beliefs.errors import (
 from beliefs.identity import v1
 from beliefs.permit import require_actor as _require_actor
 from beliefs.world import registry
-from beliefs.world.verify import LogSeam
+from beliefs.world._log.seam import LogSeam
 
 __all__ = [
     "CORPUS_GENESIS_DOMAIN",

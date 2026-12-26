@@ -35,9 +35,10 @@ from beliefs.root import (
     restore_root,
 )
 from beliefs.world import Fresh, WorldConfig
+from beliefs.world._log.audit import _restore_root
 from beliefs.world.anchors import CorpusSubject, decode_head_artifact
 from beliefs.world.registry import load_manifest
-from beliefs.world.verify import ArtifactCarrier, ObserverSet, _restore_root
+from beliefs.world.verify import ArtifactCarrier, ObserverSet
 
 V2 = coordination_profile(None, version=2)
 _counter = count()

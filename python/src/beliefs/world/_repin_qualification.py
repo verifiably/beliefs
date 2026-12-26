@@ -23,10 +23,10 @@ from beliefs.intents.shapes import Unrecognized, decode_intent
 from beliefs.mount import compile_mount_profile
 from beliefs.profile import ProfileSpec
 from beliefs.world import live
+from beliefs.world._log.replay import registered_surface_paths
 from beliefs.world._repin_evidence import Images, Row
 from beliefs.world.logmodel import EntryView, IntentEntryView, RegisteredEntryView, SettledEntryView
 from beliefs.world.registry import corpus_state_identity
-from beliefs.world.verify import registered_surface_paths
 
 SCRATCH = Path("/tmp")
 StateFacts = Callable[[object], tuple[tuple[str, str], ...]]

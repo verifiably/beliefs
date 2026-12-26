@@ -41,6 +41,7 @@ from beliefs.errors import (
 )
 from beliefs.identity import v1
 from beliefs.world import anchors, logmodel, verify
+from beliefs.world._log import seam as log_seam
 
 # --- shared fixtures -----------------------------------------------------
 
@@ -473,7 +474,7 @@ def test_the_absent_chain_converts_to_the_absent_view():
 
 def test_an_unwired_state_facts_seam_refuses_loudly():
     production = science_root._log_seam()
-    seam = verify.LogSeam(
+    seam = log_seam.LogSeam(
         inspect_registered=production.inspect_registered,
         inspect_detached=production.inspect_detached,
         capture=production.capture,
@@ -489,7 +490,7 @@ def test_an_unwired_state_facts_seam_refuses_loudly():
 
 def test_an_unwired_read_preimage_seam_refuses_loudly():
     production = science_root._log_seam()
-    seam = verify.LogSeam(
+    seam = log_seam.LogSeam(
         inspect_registered=production.inspect_registered,
         inspect_detached=production.inspect_detached,
         capture=production.capture,

@@ -43,6 +43,8 @@ from test_world_log_codecs import RECORD as RECORD_PATH
 from beliefs import root as science_root
 from beliefs.errors import PreimageMismatch
 from beliefs.world import verify
+from beliefs.world._log import replay as log_replay
+from beliefs.world._log import seam as log_seam
 from beliefs.world.anchors import AnchorActOrigin, CorpusSubject, LogHeadRecord
 from beliefs.world.epoch import CURRENT_POINTER, EPOCH_MEMBERS
 from beliefs.world.logmodel import (
@@ -219,7 +221,7 @@ def removed_verification(base: Path) -> tuple[Chain, bytes]:
 
 
 def removals_txid(view) -> str:
-    (removal,) = verify.committed_removals(view, ENGINE_ABSENT)
+    (removal,) = log_replay.committed_removals(view, ENGINE_ABSENT)
     return removal.txid
 
 
@@ -242,7 +244,7 @@ def test_the_corpus_projection_is_the_claimed_records_and_the_manifest(tmp_path)
     write(root / ".#~chain" / "0123")
     (root / "verification" / "squat.md").symlink_to(root / "verification" / "v1.md")
 
-    assert verify.registered_surface_paths(root, "corpus") == (
+    assert log_replay.registered_surface_paths(root, "corpus") == (
         "assessment/a1.md",
         "corpus.yaml",
         "verification/squat.md",
@@ -257,7 +259,7 @@ def test_the_corpus_projection_is_sorted_over_whole_paths(tmp_path):
     write(root / "verification" / "v.md")
     write(root / "verification.md")
 
-    assert verify.registered_surface_paths(root, "corpus") == ("verification.md", "verification/v.md")
+    assert log_replay.registered_surface_paths(root, "corpus") == ("verification.md", "verification/v.md")
 
 
 def test_the_corpus_projection_does_not_follow_a_symlinked_directory(tmp_path):
@@ -266,7 +268,7 @@ def test_the_corpus_projection_does_not_follow_a_symlinked_directory(tmp_path):
     write(tmp_path / "elsewhere" / "smuggled.md")
     (root / "mirror").symlink_to(tmp_path / "elsewhere")
 
-    assert verify.registered_surface_paths(root, "corpus") == ("verification/v1.md",)
+    assert log_replay.registered_surface_paths(root, "corpus") == ("verification/v1.md",)
 
 
 def test_the_world_projection_is_the_three_grammars_and_the_mirror(tmp_path):
@@ -285,7 +287,7 @@ def test_the_world_projection_is_the_three_grammars_and_the_mirror(tmp_path):
     # dangling link are different states, and only the surface can say which.
     (root / "registry" / "bb.yaml").symlink_to(root / "registry" / "gone.yaml")
 
-    assert verify.registered_surface_paths(root, "world") == (
+    assert log_replay.registered_surface_paths(root, "world") == (
         "epochs/current",
         "epochs/ee/manifest.yaml",
         "registry/aa.yaml",
@@ -303,20 +305,20 @@ def test_a_non_directory_occupying_a_grammars_name_is_a_claimed_path(tmp_path):
     write(root / "world.yaml")
     write(root / "registry")
 
-    assert verify.registered_surface_paths(root, "world") == ("registry", "world.yaml")
+    assert log_replay.registered_surface_paths(root, "world") == ("registry", "world.yaml")
 
 
 def test_an_unclaimed_kind_refuses(tmp_path):
     # "store" joined the projection with the root-lifecycle slice; "holdings"
     # is the next planned kind and stays unclaimed until its own slice.
     with pytest.raises(ValueError):
-        verify.registered_surface_paths(tmp_path, "holdings")  # pyright: ignore[reportArgumentType]
+        log_replay.registered_surface_paths(tmp_path, "holdings")  # pyright: ignore[reportArgumentType]
 
 
 @pytest.mark.parametrize("kind", ["corpus", "world"])
 def test_a_missing_root_refuses_rather_than_projecting_an_empty_surface(tmp_path, kind):
     with pytest.raises(FileNotFoundError):
-        verify.registered_surface_paths(tmp_path / "gone", kind)
+        log_replay.registered_surface_paths(tmp_path / "gone", kind)
 
 
 @pytest.mark.parametrize("kind", ["corpus", "world"])
@@ -324,7 +326,7 @@ def test_a_root_that_is_not_a_directory_refuses(tmp_path, kind):
     write(tmp_path / "a-file")
 
     with pytest.raises(FileNotFoundError):
-        verify.registered_surface_paths(tmp_path / "a-file", kind)
+        log_replay.registered_surface_paths(tmp_path / "a-file", kind)
 
 
 def test_no_declared_layout_name_can_begin_with_a_dot():
@@ -337,10 +339,10 @@ def test_no_declared_layout_name_can_begin_with_a_dot():
     surface.
     """
     named = (
-        verify.CORPUS_MANIFEST,
-        verify.WORLD_MANIFEST,
+        log_replay.CORPUS_MANIFEST,
+        log_replay.WORLD_MANIFEST,
         CURRENT_POINTER,
-        *verify.WORLD_NAMESPACES,
+        *log_replay.WORLD_NAMESPACES,
         *EPOCH_MEMBERS,
     )
     assert [name for name in named if name.startswith(".")] == []
@@ -353,13 +355,13 @@ def test_no_declared_layout_name_can_begin_with_a_dot():
 
 
 def test_a_committed_history_validates_against_the_disk_it_produced():
-    result = verify.replay(CREATED, MATCHING_DISK, ABSENT, None, state_facts=opaque_facts)
+    result = log_replay.replay(CREATED, MATCHING_DISK, ABSENT, None, state_facts=opaque_facts)
 
-    assert result == verify.ReplayResult(refuted=False, disagreements=(), findings=())
+    assert result == log_replay.ReplayResult(refuted=False, disagreements=(), findings=())
 
 
 def test_a_raw_delete_refutes():
-    result = verify.replay(CREATED, (("corpus.yaml", MANIFEST),), ABSENT, None, state_facts=opaque_facts)
+    result = log_replay.replay(CREATED, (("corpus.yaml", MANIFEST),), ABSENT, None, state_facts=opaque_facts)
 
     assert result.refuted
     assert result.disagreements == ("head:verification/v1.md",)
@@ -368,7 +370,7 @@ def test_a_raw_delete_refutes():
 def test_a_raw_create_refutes():
     disk = MATCHING_DISK + (("verification/v2.md", OTHER),)
 
-    result = verify.replay(CREATED, disk, ABSENT, None, state_facts=opaque_facts)
+    result = log_replay.replay(CREATED, disk, ABSENT, None, state_facts=opaque_facts)
 
     assert result.refuted
     assert result.disagreements == ("head:verification/v2.md",)
@@ -381,9 +383,9 @@ def test_a_rolled_back_creation_is_no_transition():
         settlement("b" * 64, "tx-2", committed=False),
     )
 
-    result = verify.replay(view, (("corpus.yaml", MANIFEST),), ABSENT, None, state_facts=opaque_facts)
+    result = log_replay.replay(view, (("corpus.yaml", MANIFEST),), ABSENT, None, state_facts=opaque_facts)
 
-    assert result == verify.ReplayResult(refuted=False, disagreements=(), findings=())
+    assert result == log_replay.ReplayResult(refuted=False, disagreements=(), findings=())
 
 
 def test_an_unsettled_registration_is_no_transition():
@@ -392,9 +394,9 @@ def test_an_unsettled_registration_is_no_transition():
         registration("c" * 64, "tx-3", (("verification/v2.md", ABSENT),), (("verification/v2.md", OTHER),)),
     )
 
-    result = verify.replay(view, (("corpus.yaml", MANIFEST),), ABSENT, None, state_facts=opaque_facts)
+    result = log_replay.replay(view, (("corpus.yaml", MANIFEST),), ABSENT, None, state_facts=opaque_facts)
 
-    assert result == verify.ReplayResult(refuted=False, disagreements=(), findings=())
+    assert result == log_replay.ReplayResult(refuted=False, disagreements=(), findings=())
 
 
 def test_an_initial_fingerprint_disagreement_refutes():
@@ -404,7 +406,7 @@ def test_an_initial_fingerprint_disagreement_refutes():
         settlement("d" * 64, "tx-4", committed=True),
     )
 
-    result = verify.replay(view, (("corpus.yaml", RECORD),), ABSENT, None, state_facts=opaque_facts)
+    result = log_replay.replay(view, (("corpus.yaml", RECORD),), ABSENT, None, state_facts=opaque_facts)
 
     assert result.refuted
     assert result.disagreements == ("initial:corpus.yaml@tx-4",)
@@ -422,7 +424,7 @@ def test_a_disagreement_does_not_truncate_the_removal_inventory():
         settlement("e" * 64, "tx-5", committed=True),
     )
 
-    result = verify.replay(view, SURVIVING_DISK, ABSENT, None, state_facts=opaque_facts)
+    result = log_replay.replay(view, SURVIVING_DISK, ABSENT, None, state_facts=opaque_facts)
 
     assert result.refuted
     # The head comparison is skipped — every `head:` entry past a divergence
@@ -437,10 +439,10 @@ def test_a_disagreement_does_not_truncate_the_removal_inventory():
 def test_the_baseline_is_replayed_from_the_genesis():
     view = chain(genesis(("corpus.yaml", MANIFEST)))
 
-    assert not verify.replay(view, (("corpus.yaml", MANIFEST),), ABSENT, None, state_facts=opaque_facts).refuted
-    assert verify.replay(view, (("corpus.yaml", RECORD),), ABSENT, None, state_facts=opaque_facts).disagreements == (
-        "head:corpus.yaml",
-    )
+    assert not log_replay.replay(view, (("corpus.yaml", MANIFEST),), ABSENT, None, state_facts=opaque_facts).refuted
+    assert log_replay.replay(
+        view, (("corpus.yaml", RECORD),), ABSENT, None, state_facts=opaque_facts
+    ).disagreements == ("head:corpus.yaml",)
 
 
 # --- the policy pass -----------------------------------------------------
@@ -460,10 +462,10 @@ def replayed(
     disk=SURVIVING_DISK,
     history=None,
     *,
-    preimages=verify.NO_PREIMAGES,
+    preimages=log_replay.NO_PREIMAGES,
     state_facts=opaque_facts,
 ):
-    return verify.replay(view, disk, ABSENT, history, state_facts=state_facts, preimages=preimages)
+    return log_replay.replay(view, disk, ABSENT, history, state_facts=state_facts, preimages=preimages)
 
 
 def test_committed_removals_are_the_declared_absent_finals_of_committed_transitions_in_chain_order():
@@ -475,17 +477,17 @@ def test_committed_removals_are_the_declared_absent_finals_of_committed_transiti
         settlement("f" * 64, "tx-6", committed=True),
         registration("d" * 64, "tx-7", (("verification/v1.md", RECORD),), (("verification/v1.md", ABSENT),)),
     )
-    assert verify.committed_removals(rolled, ABSENT) == (
-        verify.Removal(txid="tx-6", path="verification/v2.md", state=OTHER),
+    assert log_replay.committed_removals(rolled, ABSENT) == (
+        log_replay.Removal(txid="tx-6", path="verification/v2.md", state=OTHER),
     )
     # A replacement and a creation are not removals.
-    assert verify.committed_removals(CREATED, ABSENT) == ()
+    assert log_replay.committed_removals(CREATED, ABSENT) == ()
 
 
 def test_removed_digest_is_the_file_content_hash_in_history_key_form_and_none_otherwise():
-    assert verify.removed_digest(RECORD, opaque_facts) == REMOVED_DIGEST
-    assert verify.removed_digest(SYMLINKED, symlink_facts) is None
-    assert verify.removed_digest(ABSENT, opaque_facts) is None
+    assert log_replay.removed_digest(RECORD, opaque_facts) == REMOVED_DIGEST
+    assert log_replay.removed_digest(SYMLINKED, symlink_facts) is None
+    assert log_replay.removed_digest(ABSENT, opaque_facts) is None
 
 
 def test_a_committed_removal_is_a_finding_even_with_no_history():
@@ -536,7 +538,7 @@ def test_two_held_copies_resolve_from_the_matching_one_alone():
 
 
 def test_a_preimage_resolves_and_is_named_as_the_source():
-    preimages = {("tx-5", "verification/v1.md"): verify.PreimageRead(FAILED_V1)}
+    preimages = {("tx-5", "verification/v1.md"): log_seam.PreimageRead(FAILED_V1)}
 
     result = replayed(preimages=preimages)
 
@@ -545,7 +547,7 @@ def test_a_preimage_resolves_and_is_named_as_the_source():
 
 
 def test_a_preimage_and_a_held_copy_together_classify_once_from_the_preimage():
-    preimages = {("tx-5", "verification/v1.md"): verify.PreimageRead(FAILED_V1)}
+    preimages = {("tx-5", "verification/v1.md"): log_seam.PreimageRead(FAILED_V1)}
 
     result = replayed(history=held(FAILED_V1), preimages=preimages)
 
@@ -554,7 +556,7 @@ def test_a_preimage_and_a_held_copy_together_classify_once_from_the_preimage():
 
 
 def test_a_preimage_that_does_not_hash_to_the_declared_digest_refuses_before_any_finding():
-    preimages = {("tx-5", "verification/v1.md"): verify.PreimageRead(verification_bytes("v1", "passed"))}
+    preimages = {("tx-5", "verification/v1.md"): log_seam.PreimageRead(verification_bytes("v1", "passed"))}
 
     with pytest.raises(PreimageMismatch, match="tx-5"):
         replayed(preimages=preimages)
@@ -562,7 +564,7 @@ def test_a_preimage_that_does_not_hash_to_the_declared_digest_refuses_before_any
 
 def test_an_unavailable_preimage_is_the_absence_finding_with_the_engine_reason():
     preimages = {
-        ("tx-5", "verification/v1.md"): verify.PreimageUnavailable(
+        ("tx-5", "verification/v1.md"): log_seam.PreimageUnavailable(
             "root lifecycle state read-only-serviceable does not grant writability"
         )
     }
@@ -576,7 +578,7 @@ def test_an_unavailable_preimage_is_the_absence_finding_with_the_engine_reason()
 
 
 def test_an_unavailable_preimage_still_resolves_through_a_held_copy():
-    preimages = {("tx-5", "verification/v1.md"): verify.PreimageUnavailable("refused")}
+    preimages = {("tx-5", "verification/v1.md"): log_seam.PreimageUnavailable("refused")}
 
     result = replayed(history=held(FAILED_V1), preimages=preimages)
 
@@ -619,7 +621,7 @@ def test_the_classification_table_over_both_channels(source):
         if source == "preimage":
             return (
                 replayed(
-                    preimages={("tx-5", "verification/v1.md"): verify.PreimageRead(payload)},
+                    preimages={("tx-5", "verification/v1.md"): log_seam.PreimageRead(payload)},
                     state_facts=facts,
                 ),
                 digest,
@@ -664,7 +666,7 @@ def test_a_creation_is_not_a_removal():
 
 
 def test_a_well_formed_history_validates():
-    assert verify.validate_history(held(b"a record")) is None
+    assert log_replay.validate_history(held(b"a record")) is None
 
 
 @pytest.mark.parametrize(
@@ -682,22 +684,22 @@ def test_a_well_formed_history_validates():
 )
 def test_a_malformed_history_key_refuses(key):
     with pytest.raises(ValueError, match="is not a content hash"):
-        verify.validate_history({key: b"a record"})
+        log_replay.validate_history({key: b"a record"})
 
 
 def test_a_key_its_bytes_do_not_hash_to_refuses():
     with pytest.raises(ValueError):
-        verify.validate_history({f"sha256:{hashlib.sha256(b'one').hexdigest()}": b"another"})
+        log_replay.validate_history({f"sha256:{hashlib.sha256(b'one').hexdigest()}": b"another"})
 
 
 def test_a_history_value_that_is_not_bytes_refuses():
     with pytest.raises(ValueError):
-        verify.validate_history({f"sha256:{hashlib.sha256(b'one').hexdigest()}": "one"})  # pyright: ignore[reportArgumentType]
+        log_replay.validate_history({f"sha256:{hashlib.sha256(b'one').hexdigest()}": "one"})  # pyright: ignore[reportArgumentType]
 
 
 def test_replay_refuses_a_corrupt_history_rather_than_naming_a_digest_it_never_checked():
     with pytest.raises(ValueError):
-        verify.replay(
+        log_replay.replay(
             REMOVED,
             SURVIVING_DISK,
             ABSENT,
@@ -772,10 +774,10 @@ def test_rolled_back_creation_absence_is_not_refuted(tmp_path):
     disk = cut8_disk(chain)
     assert dict(disk)[RECORD_PATH] == ENGINE_ABSENT
 
-    result = verify.replay(view, disk, ENGINE_ABSENT, None, state_facts=PRODUCTION_FACTS)
+    result = log_replay.replay(view, disk, ENGINE_ABSENT, None, state_facts=PRODUCTION_FACTS)
     report = cut8_judge(chain, cut8_anchor(chain, chain.tip))
 
-    assert result == verify.ReplayResult(refuted=False, disagreements=(), findings=())
+    assert result == log_replay.ReplayResult(refuted=False, disagreements=(), findings=())
     assert report.outcome == "validated"
     assert report.findings == ()
 
@@ -796,7 +798,7 @@ def test_committed_creation_raw_deleted_is_refuted(tmp_path):
 
     (chain.root / RECORD_PATH).unlink()
     disk = cut8_disk(chain)
-    result = verify.replay(view, disk, ENGINE_ABSENT, None, state_facts=PRODUCTION_FACTS)
+    result = log_replay.replay(view, disk, ENGINE_ABSENT, None, state_facts=PRODUCTION_FACTS)
     report = cut8_judge(chain, cut8_anchor(chain, chain.tip))
 
     assert result.refuted
@@ -878,13 +880,13 @@ def test_all_four_state_classes_round_trip(tmp_path):
 
     (created,) = [entry for entry in view.entries if type(entry) is RegisteredEntryView]
     assert created.final == disk
-    assert verify.replay(view, disk, ENGINE_ABSENT, None, state_facts=PRODUCTION_FACTS) == verify.ReplayResult(
+    assert log_replay.replay(view, disk, ENGINE_ABSENT, None, state_facts=PRODUCTION_FACTS) == log_replay.ReplayResult(
         False, (), ()
     )
 
     for index, (path, _state) in enumerate(disk):
         rotated = disk[:index] + ((path, disk[(index + 1) % len(disk)][1]),) + disk[index + 1 :]
-        result = verify.replay(view, rotated, ENGINE_ABSENT, None, state_facts=PRODUCTION_FACTS)
+        result = log_replay.replay(view, rotated, ENGINE_ABSENT, None, state_facts=PRODUCTION_FACTS)
         assert result.refuted, path
         assert result.disagreements == (f"head:{path}",)
 
@@ -892,7 +894,7 @@ def test_all_four_state_classes_round_trip(tmp_path):
     (chain.root / "link").symlink_to("d")
     (chain.root / "f.txt").chmod(0o755)
     moved = cut8_disk(chain)
-    result = verify.replay(view, moved, ENGINE_ABSENT, None, state_facts=PRODUCTION_FACTS)
+    result = log_replay.replay(view, moved, ENGINE_ABSENT, None, state_facts=PRODUCTION_FACTS)
     assert result.refuted
     assert set(result.disagreements) == {"head:link", "head:f.txt"}
 
@@ -923,7 +925,7 @@ def test_log_appends_are_not_recursively_registered(tmp_path):
     assert (chain.root / CHAIN_LEAF).is_dir()
     assert CHAIN_LEAF.startswith(SCRATCH_SIGIL)
     assert STAGING_LEAF.startswith(SCRATCH_SIGIL)
-    assert verify.registered_surface_paths(chain.root, "corpus") == (MANIFEST_PATH,)
+    assert log_replay.registered_surface_paths(chain.root, "corpus") == (MANIFEST_PATH,)
 
     with pytest.raises(PlanRefusedError, match="engine-reserved leaf"):
         science_root._refuse_malformed([CreateOp(path=f"{CHAIN_LEAF}/{'a' * 64}", content=b"forged")])
@@ -948,7 +950,7 @@ def test_cooperative_verification_removal_is_in_timeline_with_finding(tmp_path):
     ]
     assert len(removals) == 1
 
-    result = verify.replay(view, disk, ENGINE_ABSENT, None, state_facts=PRODUCTION_FACTS)
+    result = log_replay.replay(view, disk, ENGINE_ABSENT, None, state_facts=PRODUCTION_FACTS)
 
     assert not result.refuted
     assert [(finding.code, finding.ref, finding.detail) for finding in result.findings[:1]] == [
@@ -970,7 +972,7 @@ def test_failing_classification_resolves_through_history_naming_digest(tmp_path)
     history = held(removed_bytes)
     digest = next(iter(history))
 
-    result = verify.replay(view, disk, ENGINE_ABSENT, history, state_facts=PRODUCTION_FACTS)
+    result = log_replay.replay(view, disk, ENGINE_ABSENT, history, state_facts=PRODUCTION_FACTS)
 
     codes = [finding.code for finding in result.findings]
     assert codes == ["record-removed", "failing-verification-removed"]
@@ -991,7 +993,7 @@ def test_without_history_deletion_detected_classification_absent(tmp_path):
     disk = cut8_disk(chain)
 
     for history in (None, held(verification_bytes("v9", "failed")), held(verification_bytes("v1", "passed"))):
-        result = verify.replay(view, disk, ENGINE_ABSENT, history, state_facts=PRODUCTION_FACTS)
+        result = log_replay.replay(view, disk, ENGINE_ABSENT, history, state_facts=PRODUCTION_FACTS)
 
         assert not result.refuted
         assert [finding.code for finding in result.findings] == ["record-removed", "removal-unclassified"]
@@ -1018,11 +1020,11 @@ def test_history_validation_refusals_and_digest_named_findings(tmp_path, key):
     **refuses the act**; keys are exactly `sha256:<64 lowercase hex>`; and every
     classified finding names the matched digest."""
     with pytest.raises(ValueError, match="is not a content hash"):
-        verify.validate_history({key: b"a record"})
-    assert verify.CONTENT_HASH.pattern == r"^sha256:[0-9a-f]{64}$"
-    assert verify.validate_history(held(b"a record")) is None
+        log_replay.validate_history({key: b"a record"})
+    assert log_replay.CONTENT_HASH.pattern == r"^sha256:[0-9a-f]{64}$"
+    assert log_replay.validate_history(held(b"a record")) is None
     with pytest.raises(ValueError):
-        verify.validate_history({f"sha256:{hashlib.sha256(b'one').hexdigest()}": b"another"})
+        log_replay.validate_history({f"sha256:{hashlib.sha256(b'one').hexdigest()}": b"another"})
 
     chain, removed_bytes = removed_verification(tmp_path)
     view = cut8_view(chain)
@@ -1030,7 +1032,7 @@ def test_history_validation_refusals_and_digest_named_findings(tmp_path, key):
 
     # The refusal reaches the act itself, before any digest is named.
     with pytest.raises(ValueError):
-        verify.replay(view, disk, ENGINE_ABSENT, {key: b"a record"}, state_facts=PRODUCTION_FACTS)
+        log_replay.replay(view, disk, ENGINE_ABSENT, {key: b"a record"}, state_facts=PRODUCTION_FACTS)
 
     # And every classification that *is* produced names the digest it matched.
     for payload, code in (
@@ -1039,7 +1041,7 @@ def test_history_validation_refusals_and_digest_named_findings(tmp_path, key):
     ):
         history = held(payload)
         matched = next(iter(history))
-        result = verify.replay(view, disk, ENGINE_ABSENT, history, state_facts=PRODUCTION_FACTS)
+        result = log_replay.replay(view, disk, ENGINE_ABSENT, history, state_facts=PRODUCTION_FACTS)
         assert [finding.code for finding in result.findings] == ["record-removed", code]
         if code == "failing-verification-removed":
             assert f"digest={matched}" in result.findings[1].detail
@@ -1060,6 +1062,6 @@ def test_held_states_follows_committed_finals_over_the_genesis_baseline():
         settlement("c" * 64, "remove", committed=True),
     )
     modeled = {"base": MANIFEST, "new": RECORD, removed: ABSENT}
-    assert verify.held_states(view) == modeled
-    replay = verify.replay(view, tuple(modeled.items()), ABSENT, None, state_facts=lambda _: ())
+    assert log_replay.held_states(view) == modeled
+    replay = log_replay.replay(view, tuple(modeled.items()), ABSENT, None, state_facts=lambda _: ())
     assert not replay.refuted and replay.disagreements == ()

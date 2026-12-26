@@ -57,6 +57,8 @@ from beliefs.root import (
 )
 from beliefs.spec import freeze
 from beliefs.world import Fresh, ReplicaOf, WorldConfig, anchors, epoch, events, registry, verify
+from beliefs.world._log import order as log_order
+from beliefs.world._log.seam import LogSeam
 from beliefs.world.logmodel import (
     IntentEntryView,
     MalformedView,
@@ -231,7 +233,7 @@ def unordered_both_ways(built, x: Event, y: Event) -> None:
     assert built.order(x, y) == "unordered" and built.order(y, x) == "unordered"
 
 
-def seam_with_view(root: Path, view) -> verify.LogSeam:
+def seam_with_view(root: Path, view) -> LogSeam:
     """The production seam, answering `view` for `root` and the engine's
     inspection for every other root."""
     production = log_seam()
@@ -336,7 +338,7 @@ def test_co_appearance_is_unordered_and_later_cuts_holding_both_do_not_reverse_a
 
 def test_epoch_sequence_numbers_are_read_by_nothing_durably(world):
     assert [name for name in dir(epoch.Epoch) if "sequence" in name] == []
-    for core in (verify._ordered_by_descent, verify._witnessed, verify._event_order):
+    for core in (log_order._ordered_by_descent, log_order._witnessed, log_order._event_order):
         code, _docstring, rest = inspect.getsource(core).split('"""', 2)
         assert "sequence" not in code + rest, core.__name__
 
@@ -420,8 +422,8 @@ def test_a_pending_or_rolled_back_registration_has_no_moment_durably(world):
     fabricated = chain(live.genesis, *live.entries[1:], pending, rolled, rolled_back)
     seam = seam_with_view(world.alpha, fabricated)
     for digest_ in (pending.digest, rolled.digest, rolled_back.digest):
-        assert verify._event_order(world.config, first, Event(world.a, digest_), seam=seam) == "unordered"
-        assert verify._event_order(world.config, Event(world.a, digest_), first, seam=seam) == "unordered"
+        assert log_order._event_order(world.config, first, Event(world.a, digest_), seam=seam) == "unordered"
+        assert log_order._event_order(world.config, Event(world.a, digest_), first, seam=seam) == "unordered"
 
 
 def test_same_chain_independence_from_a_malformed_carrier_and_world_chain_durably(world, work_directory):
@@ -514,10 +516,10 @@ def test_recovery_precedes_resolution_on_both_paths_durably(world, monkeypatch):
     )
     original = registry._scan_registry
     monkeypatch.setattr(registry, "_scan_registry", lambda root: order.append("scan") or original(root))
-    assert verify._event_order(world.config, first, second, seam=seam) == "a-precedes-b"
+    assert log_order._event_order(world.config, first, second, seam=seam) == "a-precedes-b"
     assert order[:2] == ["inspect-world", "scan"]
     order.clear()
-    verify._event_order(world.config, first, b, seam=seam)
+    log_order._event_order(world.config, first, b, seam=seam)
     assert order[:2] == ["inspect-world", "scan"]
 
 
@@ -544,7 +546,7 @@ def test_one_world_inspection_and_the_world_lock_released_before_sorted_unnested
         return production.inspect_registered(root)
 
     assert (
-        verify._event_order(world.config, a, b, seam=replace(production, inspect_registered=inspect_registered))
+        log_order._event_order(world.config, a, b, seam=replace(production, inspect_registered=inspect_registered))
         == "a-precedes-b"
     )
     assert seen.count(world.config.world_root) == 1
