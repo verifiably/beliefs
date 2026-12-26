@@ -31,7 +31,7 @@ identity and leaves this one still. It is not an input to any claim.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from functools import cache
@@ -1089,115 +1089,8 @@ def compile_profile(
     — and the claims typed against it are indistinguishable from real ones, down
     to agreeing byte-for-byte with the other implementation.
     """
-    if not isinstance(base, BaseContract):
-        raise UnparsedContract(
-            f"the base contract is a {type(base).__name__}, not a parsed BaseContract — use "
-            "parse_base_contract(document, source=...) or load_base_contract(path). A profile compiled from "
-            "an authored grammar would resolve claims against polarities and layers nobody declared."
-        )
-    if coordination is not None and not isinstance(coordination, CoordinationContract):
-        raise UnparsedContract(
-            f"the coordination contract is a {type(coordination).__name__}, not a parsed "
-            "CoordinationContract — use parse_coordination_contract or load_coordination_contract."
-        )
-    if coordination is not None:
-        unknown_kinds = set(coordination.query_kinds) - {
-            name for name, kind in base.kinds.items() if kind.role == "world"
-        }
-        unknown_relations = set(coordination.query_relations) - {
-            name for name, relation in base.relations.items() if relation.group == "world"
-        }
-        if unknown_kinds or unknown_relations:
-            raise ProfileError("coordination query vocabulary is outside the kernel inventory")
-    activated = list(domains)
-    for contract in activated:
-        if not isinstance(contract, DomainContract):
-            raise UnparsedContract(
-                f"a domain contract is a {type(contract).__name__}, not a parsed DomainContract — use "
-                "parse_domain_contract(document, source=..., base=..., predecessor=...) or "
-                "load_domain_contract(path, base=...). Operators are domain-issued, and an authored "
-                "contract issues them on no authority."
-            )
-        # Provenance is not enough on its own: two contracts can each be entirely
-        # genuine and still not belong together. A domain's layer selections are
-        # checked once, at parse, against whatever base it was given, and the
-        # compiled operator then carries them as facts — so a domain parsed under
-        # a wider base and compiled under a narrower one yields a claim standing
-        # on a layer the compiled base does not declare, with no forgery
-        # anywhere. The check that was missing is between the two contracts.
-        if contract.base_identity != base.content_identity:
-            raise ContractMismatch(
-                f"domain contract {contract.namespace!r} was typed against base contract "
-                f"{contract.base_identity[:12]}…, and this profile is being compiled with "
-                f"{base.content_identity[:12]}…. A domain selects its layers from the base vocabulary and "
-                "may not extend it; that check ran at parse time against a different document, so "
-                "nothing here can stand behind it."
-            )
-
-    seen: dict[str, DomainContract] = {}
-    for contract in activated:
-        if contract.namespace in seen:
-            raise DuplicateContribution(
-                f"two contracts contribute to namespace {contract.namespace!r}. Contributions in different "
-                "namespaces compose; two to one namespace are refused at compile, never last-writer-wins."
-            )
-        seen[contract.namespace] = contract
-
-    kinds = {
-        name: CompiledKind(
-            name,
-            decl.role,
-            decl.domain,
-            decl.facets,
-            tuple(sorted(key for key, use in decl.facets.items() if use.covered)),
-            "science",
-        )
-        for name, decl in base.kinds.items()
-    }
-    facets = {
-        key: CompiledFacet(key, decl.shape, frozenset(), decl.fields, "science") for key, decl in base.facets.items()
-    }
-    if coordination is not None:
-        for name in coordination.kinds:
-            if name in kinds:
-                raise DuplicateContribution(f"coordination kind {name!r} already declared by the base contract")
-            kinds[name] = CompiledKind(
-                name,
-                "coordination",
-                None,
-                MappingProxyType({"coordination": FacetUse(True, False)}),
-                (),
-                "coordination",
-            )
-        if "coordination" in facets:
-            raise DuplicateContribution("facet 'coordination' already declared by the base contract")
-        facets["coordination"] = CompiledFacet(
-            "coordination", "reader", frozenset(), MappingProxyType({}), "coordination"
-        )
-    for namespace in sorted(seen):
-        for key, facet in seen[namespace].facets.items():
-            for kind in facet.attaches_to:
-                if kind not in kinds or kinds[kind].role != "world":
-                    raise ProfileError(f"{key}: attaches_to names {kind!r}, not a world kind")
-            facets[key] = CompiledFacet(key, facet.shape, frozenset(facet.attaches_to), facet.fields, namespace)
-    for key, facet in facets.items():
-        for name, field in facet.fields.items():
-            for kind in field.kinds:
-                if kind not in kinds:
-                    raise ProfileError(f"{key}: field {name!r} names kind {kind!r}, not in the compiled inventory")
-    registry = Registry()
-    for name, kind in kinds.items():
-        registry.register(
-            KindSpec(
-                name=name,
-                required_facets={key for key, use in kind.facets.items() if use.required},
-                optional_facets=(
-                    {key for key, use in kind.facets.items() if not use.required}
-                    | {key for key, facet in facets.items() if name in facet.attaches_to}
-                    | ({"semantic-identity"} if kind.domain is not None else set())
-                ),
-            )
-        )
+    seen = _validate_inputs(base, domains, coordination)
+    kinds, facets, registry = _compile_kinds_and_facets(base, seen, coordination)
 
     # Sorted for a reproducible construction order, which helps a reader diffing
     # two profiles. It is **not** what makes merge order inert: identity.v1 sorts
@@ -1223,13 +1116,6 @@ def compile_profile(
         for contract in contracts
         for name, decl in contract.quantity_kinds.items()
     }
-
-    def resolve_measurement(contract: DomainContract, reference: str, table: Mapping[str, object], where: str) -> str:
-        term = _local_term(contract, reference)
-        if term not in table:
-            raise ProfileError(f"{contract.namespace}: {where} names {term!r}, which no activated contract declares")
-        return term
-
     functionals = {
         contract.term(name): CompiledFunctional(contract.term(name), contract.namespace, decl)
         for contract in contracts
@@ -1271,9 +1157,9 @@ def compile_profile(
     }
     _measurement_declarations = tuple(
         CompiledMeasurements(
-            resolve_measurement(contract, decl.sort, sorts, "measurements sort"),
+            _resolve_measurement(contract, decl.sort, sorts, "measurements sort"),
             frozenset(
-                resolve_measurement(contract, ref, quantity_kinds, "measurements quantity kind")
+                _resolve_measurement(contract, ref, quantity_kinds, "measurements quantity kind")
                 for ref in decl.quantity_kinds
             ),
             contract.namespace,
@@ -1283,8 +1169,8 @@ def compile_profile(
     )
     _aspect_declarations = tuple(
         CompiledAspects(
-            resolve_measurement(contract, decl.quantity_kind, quantity_kinds, "aspects quantity kind"),
-            frozenset(resolve_measurement(contract, ref, sorts, "aspects sort") for ref in decl.aspect_sorts),
+            _resolve_measurement(contract, decl.quantity_kind, quantity_kinds, "aspects quantity kind"),
+            frozenset(_resolve_measurement(contract, ref, sorts, "aspects sort") for ref in decl.aspect_sorts),
             contract.namespace,
         )
         for contract in contracts
@@ -1294,79 +1180,7 @@ def compile_profile(
     for row in _measurement_declarations:
         measurements[row.sort] = measurements.get(row.sort, frozenset()) | row.quantity_kinds
 
-    units = {
-        contract.term(name): CompiledUnit(
-            contract.term(name),
-            decl.symbol,
-            resolve_measurement(contract, decl.quantity_kind, quantity_kinds, f"units.{name}: quantity_kind"),
-            decl.external,
-            contract.namespace,
-            calendar=decl.calendar,
-        )
-        for contract in contracts
-        for name, decl in contract.units.items()
-    }
-    for unit in units.values():
-        if unit.calendar and quantity_kinds[unit.quantity_kind].dimension != {"T": 1}:
-            raise ProfileError(f"{unit.term}: a calendar unit requires physical dimension exactly {{T: 1}}")
-    constants = {
-        contract.term(name): CompiledConstant(
-            contract.term(name),
-            decl.value,
-            resolve_measurement(contract, decl.unit, units, f"constants.{name}: unit"),
-            decl.exact,
-            decl.value_text,
-            contract.namespace,
-        )
-        for contract in contracts
-        for name, decl in contract.constants.items()
-    }
-    conversions: dict[str, CompiledConversion] = {}
-    pairs: set[frozenset[str]] = set()
-    for contract in contracts:
-        for name, decl in contract.conversions.items():
-            where = f"conversions.{name}"
-            from_unit = resolve_measurement(contract, decl.from_unit, units, f"{where}: from")
-            to_unit = resolve_measurement(contract, decl.to_unit, units, f"{where}: to")
-            pair = frozenset({from_unit, to_unit})
-            if pair in pairs:
-                raise ProfileError(f"{contract.namespace}: {where}: two conversions join the same unit pair")
-            pairs.add(pair)
-            constant = (
-                resolve_measurement(contract, decl.constant, constants, f"{where}: constant")
-                if decl.constant is not None
-                else None
-            )
-            from_kind, to_kind = units[from_unit].quantity_kind, units[to_unit].quantity_kind
-            role: Literal["multiply", "divide"] | None = None
-            if from_kind == to_kind:
-                if constant is not None:
-                    raise ProfileError(f"{contract.namespace}: {where}: conversion within a kind refuses a constant")
-            else:
-                if constant is None:
-                    raise ProfileError(
-                        f"{contract.namespace}: {where}: conversion between quantity kinds needs a constant"
-                    )
-                role = _constant_role(
-                    quantity_kinds[from_kind].dimension,
-                    quantity_kinds[to_kind].dimension,
-                    quantity_kinds[units[constants[constant].unit].quantity_kind].dimension,
-                    where,
-                )
-            conversions[contract.term(name)] = CompiledConversion(
-                contract.term(name),
-                from_unit,
-                to_unit,
-                decl.kind,
-                decl.factor,
-                decl.offset,
-                decl.exact,
-                decl.error,
-                constant,
-                role,
-                decl.number_text,
-                contract.namespace,
-            )
+    units, constants, conversions = _compile_units_and_conversions(contracts, quantity_kinds)
     transformations = {
         contract.term(name): CompiledTransformation(
             contract.term(name),
@@ -1409,27 +1223,7 @@ def compile_profile(
         for decl in contract.estimands.values():
             compiled = _compile_estimand(contract, decl, sorts, templates, instantiations, bridges)
             estimands[compiled.target] = compiled
-    duration_conventions: dict[str, CompiledDurationConvention] = {}
-    for contract in contracts:
-        for name, decl in contract.duration_conventions.items():
-            term = contract.term(name)
-            conversion_term = resolve_measurement(
-                contract, decl.conversion, conversions, f"duration_conventions.{name}: conversion"
-            )
-            conversion = conversions[conversion_term]
-            source, target = units[conversion.from_unit], units[conversion.to_unit]
-            if (
-                conversion.kind != "multiplicative"
-                or not conversion.exact
-                or conversion.error is not None
-                or conversion.constant is not None
-                or source.calendar == target.calendar
-                or source.quantity_kind != target.quantity_kind
-            ):
-                raise ProfileError(
-                    f"{term}: a duration convention requires an exact multiplicative conversion joining one calendar and one noncalendar unit of the same quantity kind, without error or constant"
-                )
-            duration_conventions[term] = CompiledDurationConvention(term, conversion_term, contract.namespace)
+    duration_conventions = _compile_duration_conventions(contracts, conversions, units)
     scope_relations = {
         contract.term(name): _compile_scope_relation(contract, decl, sorts, dimensions)
         for contract in contracts
@@ -1683,6 +1477,246 @@ def _constant_role(
 def _local_term(contract: DomainContract, reference: str) -> str:
     """A local name namespaced into ``contract``; a ``<namespace>/<name>`` reference as written."""
     return reference if "/" in reference else contract.term(reference)
+
+
+def _resolve_measurement(contract: DomainContract, reference: str, table: Mapping[str, object], where: str) -> str:
+    term = _local_term(contract, reference)
+    if term not in table:
+        raise ProfileError(f"{contract.namespace}: {where} names {term!r}, which no activated contract declares")
+    return term
+
+
+def _validate_inputs(
+    base: BaseContract,
+    domains: Iterable[DomainContract],
+    coordination: CoordinationContract | None,
+) -> dict[str, DomainContract]:
+    if not isinstance(base, BaseContract):
+        raise UnparsedContract(
+            f"the base contract is a {type(base).__name__}, not a parsed BaseContract — use "
+            "parse_base_contract(document, source=...) or load_base_contract(path). A profile compiled from "
+            "an authored grammar would resolve claims against polarities and layers nobody declared."
+        )
+    if coordination is not None and not isinstance(coordination, CoordinationContract):
+        raise UnparsedContract(
+            f"the coordination contract is a {type(coordination).__name__}, not a parsed "
+            "CoordinationContract — use parse_coordination_contract or load_coordination_contract."
+        )
+    if coordination is not None:
+        unknown_kinds = set(coordination.query_kinds) - {
+            name for name, kind in base.kinds.items() if kind.role == "world"
+        }
+        unknown_relations = set(coordination.query_relations) - {
+            name for name, relation in base.relations.items() if relation.group == "world"
+        }
+        if unknown_kinds or unknown_relations:
+            raise ProfileError("coordination query vocabulary is outside the kernel inventory")
+    activated = list(domains)
+    for contract in activated:
+        if not isinstance(contract, DomainContract):
+            raise UnparsedContract(
+                f"a domain contract is a {type(contract).__name__}, not a parsed DomainContract — use "
+                "parse_domain_contract(document, source=..., base=..., predecessor=...) or "
+                "load_domain_contract(path, base=...). Operators are domain-issued, and an authored "
+                "contract issues them on no authority."
+            )
+        # Provenance is not enough on its own: two contracts can each be entirely
+        # genuine and still not belong together. A domain's layer selections are
+        # checked once, at parse, against whatever base it was given, and the
+        # compiled operator then carries them as facts — so a domain parsed under
+        # a wider base and compiled under a narrower one yields a claim standing
+        # on a layer the compiled base does not declare, with no forgery
+        # anywhere. The check that was missing is between the two contracts.
+        if contract.base_identity != base.content_identity:
+            raise ContractMismatch(
+                f"domain contract {contract.namespace!r} was typed against base contract "
+                f"{contract.base_identity[:12]}…, and this profile is being compiled with "
+                f"{base.content_identity[:12]}…. A domain selects its layers from the base vocabulary and "
+                "may not extend it; that check ran at parse time against a different document, so "
+                "nothing here can stand behind it."
+            )
+
+    seen: dict[str, DomainContract] = {}
+    for contract in activated:
+        if contract.namespace in seen:
+            raise DuplicateContribution(
+                f"two contracts contribute to namespace {contract.namespace!r}. Contributions in different "
+                "namespaces compose; two to one namespace are refused at compile, never last-writer-wins."
+            )
+        seen[contract.namespace] = contract
+    return seen
+
+
+def _compile_kinds_and_facets(
+    base: BaseContract,
+    seen: Mapping[str, DomainContract],
+    coordination: CoordinationContract | None,
+) -> tuple[dict[str, CompiledKind], dict[str, CompiledFacet], Registry]:
+    kinds = {
+        name: CompiledKind(
+            name,
+            decl.role,
+            decl.domain,
+            decl.facets,
+            tuple(sorted(key for key, use in decl.facets.items() if use.covered)),
+            "science",
+        )
+        for name, decl in base.kinds.items()
+    }
+    facets = {
+        key: CompiledFacet(key, decl.shape, frozenset(), decl.fields, "science") for key, decl in base.facets.items()
+    }
+    if coordination is not None:
+        for name in coordination.kinds:
+            if name in kinds:
+                raise DuplicateContribution(f"coordination kind {name!r} already declared by the base contract")
+            kinds[name] = CompiledKind(
+                name,
+                "coordination",
+                None,
+                MappingProxyType({"coordination": FacetUse(True, False)}),
+                (),
+                "coordination",
+            )
+        if "coordination" in facets:
+            raise DuplicateContribution("facet 'coordination' already declared by the base contract")
+        facets["coordination"] = CompiledFacet(
+            "coordination", "reader", frozenset(), MappingProxyType({}), "coordination"
+        )
+    for namespace in sorted(seen):
+        for key, facet in seen[namespace].facets.items():
+            for kind in facet.attaches_to:
+                if kind not in kinds or kinds[kind].role != "world":
+                    raise ProfileError(f"{key}: attaches_to names {kind!r}, not a world kind")
+            facets[key] = CompiledFacet(key, facet.shape, frozenset(facet.attaches_to), facet.fields, namespace)
+    for key, facet in facets.items():
+        for name, field in facet.fields.items():
+            for kind in field.kinds:
+                if kind not in kinds:
+                    raise ProfileError(f"{key}: field {name!r} names kind {kind!r}, not in the compiled inventory")
+    registry = Registry()
+    for name, kind in kinds.items():
+        registry.register(
+            KindSpec(
+                name=name,
+                required_facets={key for key, use in kind.facets.items() if use.required},
+                optional_facets=(
+                    {key for key, use in kind.facets.items() if not use.required}
+                    | {key for key, facet in facets.items() if name in facet.attaches_to}
+                    | ({"semantic-identity"} if kind.domain is not None else set())
+                ),
+            )
+        )
+    return kinds, facets, registry
+
+
+def _compile_units_and_conversions(
+    contracts: Sequence[DomainContract],
+    quantity_kinds: Mapping[str, CompiledQuantityKind],
+) -> tuple[dict[str, CompiledUnit], dict[str, CompiledConstant], dict[str, CompiledConversion]]:
+    units = {
+        contract.term(name): CompiledUnit(
+            contract.term(name),
+            decl.symbol,
+            _resolve_measurement(contract, decl.quantity_kind, quantity_kinds, f"units.{name}: quantity_kind"),
+            decl.external,
+            contract.namespace,
+            calendar=decl.calendar,
+        )
+        for contract in contracts
+        for name, decl in contract.units.items()
+    }
+    for unit in units.values():
+        if unit.calendar and quantity_kinds[unit.quantity_kind].dimension != {"T": 1}:
+            raise ProfileError(f"{unit.term}: a calendar unit requires physical dimension exactly {{T: 1}}")
+    constants = {
+        contract.term(name): CompiledConstant(
+            contract.term(name),
+            decl.value,
+            _resolve_measurement(contract, decl.unit, units, f"constants.{name}: unit"),
+            decl.exact,
+            decl.value_text,
+            contract.namespace,
+        )
+        for contract in contracts
+        for name, decl in contract.constants.items()
+    }
+    conversions: dict[str, CompiledConversion] = {}
+    pairs: set[frozenset[str]] = set()
+    for contract in contracts:
+        for name, decl in contract.conversions.items():
+            where = f"conversions.{name}"
+            from_unit = _resolve_measurement(contract, decl.from_unit, units, f"{where}: from")
+            to_unit = _resolve_measurement(contract, decl.to_unit, units, f"{where}: to")
+            pair = frozenset({from_unit, to_unit})
+            if pair in pairs:
+                raise ProfileError(f"{contract.namespace}: {where}: two conversions join the same unit pair")
+            pairs.add(pair)
+            constant = (
+                _resolve_measurement(contract, decl.constant, constants, f"{where}: constant")
+                if decl.constant is not None
+                else None
+            )
+            from_kind, to_kind = units[from_unit].quantity_kind, units[to_unit].quantity_kind
+            role: Literal["multiply", "divide"] | None = None
+            if from_kind == to_kind:
+                if constant is not None:
+                    raise ProfileError(f"{contract.namespace}: {where}: conversion within a kind refuses a constant")
+            else:
+                if constant is None:
+                    raise ProfileError(
+                        f"{contract.namespace}: {where}: conversion between quantity kinds needs a constant"
+                    )
+                role = _constant_role(
+                    quantity_kinds[from_kind].dimension,
+                    quantity_kinds[to_kind].dimension,
+                    quantity_kinds[units[constants[constant].unit].quantity_kind].dimension,
+                    where,
+                )
+            conversions[contract.term(name)] = CompiledConversion(
+                contract.term(name),
+                from_unit,
+                to_unit,
+                decl.kind,
+                decl.factor,
+                decl.offset,
+                decl.exact,
+                decl.error,
+                constant,
+                role,
+                decl.number_text,
+                contract.namespace,
+            )
+    return units, constants, conversions
+
+
+def _compile_duration_conventions(
+    contracts: Sequence[DomainContract],
+    conversions: Mapping[str, CompiledConversion],
+    units: Mapping[str, CompiledUnit],
+) -> dict[str, CompiledDurationConvention]:
+    duration_conventions: dict[str, CompiledDurationConvention] = {}
+    for contract in contracts:
+        for name, decl in contract.duration_conventions.items():
+            term = contract.term(name)
+            conversion_term = _resolve_measurement(
+                contract, decl.conversion, conversions, f"duration_conventions.{name}: conversion"
+            )
+            conversion = conversions[conversion_term]
+            source, target = units[conversion.from_unit], units[conversion.to_unit]
+            if (
+                conversion.kind != "multiplicative"
+                or not conversion.exact
+                or conversion.error is not None
+                or conversion.constant is not None
+                or source.calendar == target.calendar
+                or source.quantity_kind != target.quantity_kind
+            ):
+                raise ProfileError(
+                    f"{term}: a duration convention requires an exact multiplicative conversion joining one calendar and one noncalendar unit of the same quantity kind, without error or constant"
+                )
+            duration_conventions[term] = CompiledDurationConvention(term, conversion_term, contract.namespace)
+    return duration_conventions
 
 
 def _resolve_sort(contract: DomainContract, name: str, sorts: Mapping[str, CompiledSort], *, where: str) -> str:

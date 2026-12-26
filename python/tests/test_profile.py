@@ -1269,3 +1269,54 @@ class TestEdges:
     def test_the_v1_edges_table_is_gone(self, compiled):
         assert not hasattr(compiled, "edges")
         assert not hasattr(compiled, "estimand")
+
+
+class TestKindAndFacetCompileGuards:
+    """Compile-time guards on coordination contracts and facet references."""
+
+    def test_unparsed_coordination_contract_refuses(self, base_contract):
+        with pytest.raises(UnparsedContract, match="not a parsed CoordinationContract"):
+            compile_profile(base_contract, [], coordination="forged")  # type: ignore[arg-type]
+
+    def test_coordination_query_vocabulary_outside_kernel_refuses(self, base_contract):
+        document = copy.deepcopy(COORDINATION_DOCUMENT)
+        document["query_vocabulary"]["kinds"] = ["no-such-kind"]
+        with pytest.raises(ProfileError, match="coordination query vocabulary is outside the kernel inventory"):
+            compile_profile(base_contract, [], coordination=coordination_contract(document))
+
+    def test_coordination_kind_colliding_with_base_refuses(self, base_contract):
+        document = copy.deepcopy(COORDINATION_DOCUMENT)
+        document["kinds"]["dataset"] = copy.deepcopy(document["kinds"]["project"])
+        with pytest.raises(DuplicateContribution, match="already declared by the base contract"):
+            compile_profile(base_contract, [], coordination=coordination_contract(document))
+
+    def test_base_declaring_coordination_facet_refuses(self):
+        from importlib import resources
+
+        raw = yaml.safe_load(
+            resources.files("beliefs").joinpath("contracts/science/CONTRACT.yaml").read_text(encoding="utf-8")
+        )
+        raw["facets"]["coordination"] = {"shape": "reader", "reader": "decode.claim_from_stored"}
+        custom_base = base.parse_base_contract(raw, source="<base-with-coordination-facet>")
+        with pytest.raises(DuplicateContribution, match="facet 'coordination' already declared by the base contract"):
+            compile_profile(custom_base, [], coordination=coordination_contract())
+
+    def test_domain_facet_attaches_to_non_world_kind_refuses(self, base_contract, parse, testing_document):
+        testing_document["facets"] = {
+            "testing-extra": {
+                "attaches_to": ["project"],
+                "fields": {"label": {"type": "string", "required": False}},
+            }
+        }
+        with pytest.raises(ProfileError, match="not a world kind"):
+            compile_profile(base_contract, [parse(testing_document)], coordination=coordination_contract())
+
+    def test_domain_facet_ref_field_naming_unknown_kind_refuses(self, base_contract, parse, testing_document):
+        testing_document["facets"] = {
+            "testing-extra": {
+                "attaches_to": ["dataset"],
+                "fields": {"target": {"type": "ref", "required": False, "kinds": ["no-such-kind"]}},
+            }
+        }
+        with pytest.raises(ProfileError, match="not in the compiled inventory"):
+            compile_profile(base_contract, [parse(testing_document)])
