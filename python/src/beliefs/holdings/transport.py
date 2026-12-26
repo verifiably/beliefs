@@ -24,6 +24,7 @@ from typing import Any, final
 from urllib.parse import urljoin, urlsplit
 
 from beliefs.errors import MalformedRecord
+from beliefs.holdings._resume import PartialDownload
 from beliefs.holdings.records import UrlLocator
 from beliefs.sealed import sealed
 
@@ -35,9 +36,11 @@ __all__ = [
     "Approved",
     "Failed",
     "NotAttempted",
+    "PartialDownload",
     "PinnedHTTPSConnection",
     "PinningUnavailable",
     "Refused",
+    "ResumeResult",
     "RetrievalBounds",
     "Retrieved",
     "UrlSeam",
@@ -167,6 +170,15 @@ class Failed:
             raise MalformedRecord("a redirect-refused Failed names its hop")
         if self.retry_after is not None and self.category != "status":
             raise MalformedRecord("Failed retry_after is set only for a status failure")
+
+
+@sealed
+@final
+@dataclass(frozen=True)
+class ResumeResult:
+    outcome: Retrieved | Failed | NotAttempted
+    partial: PartialDownload | None
+    ranged: bool
 
 
 @dataclass(frozen=True)
