@@ -12,18 +12,23 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import math
+import os
+import secrets
 import socket
 import ssl
-from collections.abc import Callable
-from dataclasses import dataclass
+import stat
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-from http.client import HTTPException, HTTPSConnection
+from http.client import HTTPException, HTTPSConnection, IncompleteRead
 from pathlib import Path
-from typing import Any, final
+from typing import Any, BinaryIO, final
 from urllib.parse import urljoin, urlsplit
 
 from beliefs.errors import MalformedRecord
+from beliefs.holdings import _resume
 from beliefs.holdings._resume import PartialDownload
 from beliefs.holdings.records import UrlLocator
 from beliefs.sealed import sealed
@@ -374,59 +379,155 @@ def retrieve(
             encoding = response.getheader("Content-Encoding")
             if encoding is not None and encoding.strip().lower() != "identity":
                 return Failed("content-encoding is not identity", "content-encoding", status=response.status)
-            return _stream(response, response.getheader("Content-Length"), bounds, scratch)
+            with ExitStack() as files:
+                return _receive(files, scratch, response, bounds).outcome
         finally:
             connection.close()
     return Failed(f"redirect limit {bounds.max_redirects} exceeded", "redirect-limit")
 
 
-def _stream(response: Any, declared_length: str | None, bounds: RetrievalBounds, scratch: Path) -> Retrieved | Failed:
+def _new_name() -> str:
+    return f"retrieve-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%f')}-{secrets.randbits(64)}"
+
+
+@dataclass
+class _Work:
+    path: Path
+    handle: BinaryIO
+    hasher: Any = field(default_factory=hashlib.sha256)
+    size: int = 0
+    keep: bool = False
+
+    def append(self, chunk: bytes) -> None:
+        if self.handle.write(chunk) != len(chunk):
+            raise OSError("short scratch write")
+        self.hasher.update(chunk)
+        self.size += len(chunk)
+
+    @property
+    def digest(self) -> str:
+        return "sha256:" + self.hasher.hexdigest()
+
+
+@contextmanager
+def _working_file(scratch: Path) -> Iterator[_Work]:
+    """Release a file only on a clean exit, including connection and file close."""
     scratch.mkdir(parents=True, exist_ok=True)
-    target = scratch / f"retrieve-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%f')}-{id(response)}"
+    path = scratch / _new_name()
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
-        outcome = _stream_into(response, declared_length, bounds, target)
+        with os.fdopen(fd, "wb") as handle:
+            work = _Work(path, handle)
+            yield work
     except BaseException:
-        target.unlink(missing_ok=True)  # an unexpected failure propagates, and leaves no scratch file behind
+        path.unlink(missing_ok=True)
         raise
-    if isinstance(outcome, Failed):
-        target.unlink(missing_ok=True)
-    return outcome
+    if not work.keep:
+        path.unlink(missing_ok=True)
 
 
-def _stream_into(
-    response: Any, declared_length: str | None, bounds: RetrievalBounds, target: Path
-) -> Retrieved | Failed:
-    hasher = hashlib.sha256()
-    size = 0
-    with target.open("wb") as handle:
-        while True:
-            try:
-                chunk = response.read(min(CHUNK, bounds.max_bytes - size + 1))  # never past the ceiling plus one
-            except (OSError, HTTPException) as caught:
-                category = _transport_category(caught)
-                return Failed(f"transport failure: {category}", category, status=response.status)
-            if not chunk:
-                break
-            size += len(chunk)
-            if size > bounds.max_bytes:
-                return Failed(
-                    f"exceeded the {bounds.max_bytes}-byte streaming ceiling", "byte-bound", status=response.status
-                )
-            hasher.update(chunk)
-            handle.write(chunk)
-    if declared_length is not None:
+def _require_regular(info: os.stat_result) -> None:
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        raise MalformedRecord("partial must be a regular single-link file")
+
+
+def _prepare(files: ExitStack, scratch: Path, partial: PartialDownload, bounds: RetrievalBounds) -> _Work | None:
+    """Verify and copy the input before the paced connection. Only a stale prefix can fall back."""
+    if partial.size >= bounds.max_bytes or (partial.total is not None and partial.total > bounds.max_bytes):
+        return None
+    source = scratch / partial.name
+    try:
+        _require_regular(source.lstat())
+        fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd, "rb") as handle:
+        info = os.fstat(fd)
+        _require_regular(info)
+        if info.st_size != partial.size:
+            return None
+        work = files.enter_context(_working_file(scratch))
+        while chunk := handle.read(CHUNK):
+            work.append(chunk)
+    if work.size != partial.size or work.digest != partial.digest:
+        files.close()
+        return None
+    return work
+
+
+def _progress(
+    work: _Work,
+    resource: str | None,
+    proof: _resume.Proof | None,
+    original: PartialDownload | None,
+) -> PartialDownload | None:
+    """A failed final read cannot promote an unconfirmed complete file."""
+    if resource is None or proof is None or proof.validator is None:
+        return None
+    if work.size == (original.size if original else 0) or work.size == proof.total:
+        return original
+    saved = PartialDownload(work.path.name, resource, work.size, work.digest, proof.total, *proof.validator)
+    work.keep = True
+    return saved
+
+
+def _receive(
+    files: ExitStack,
+    scratch: Path,
+    response: Any,
+    bounds: RetrievalBounds,
+    *,
+    resource: str | None = None,
+    partial: PartialDownload | None = None,
+    work: _Work | None = None,
+) -> ResumeResult:
+    """One bounded stream. Only opt-in calls (with a resource binding) require proof."""
+    ranged = work is not None
+    status = response.status
+    proof = None
+    if resource is not None:
+        if status == 200:
+            files.close()  # A full response replaces even a verified prefix.
+            work = partial = None
+        proof = _resume.proof(response.getheaders(), response.chunked, partial)
+        if isinstance(proof, str):
+            return ResumeResult(Failed(proof, proof, status), None, ranged)
+        if proof.total is not None and proof.total > bounds.max_bytes:
+            return ResumeResult(Failed("declared size exceeds byte bound", "byte-bound", status), None, ranged)
+
+    if work is None:
+        work = files.enter_context(_working_file(scratch))
+    while True:
         try:
-            expected = int(declared_length)
-        except ValueError:
-            return Failed("malformed content-length", "length-malformed", status=response.status)
-        if size < expected:
-            return Failed(f"body shorter than content-length {expected}", "length-mismatch", status=response.status)
-        if size > expected:
-            return Failed(f"body longer than content-length {expected}", "length-mismatch", status=response.status)
-    return Retrieved(
-        digest=f"sha256:{hasher.hexdigest()}",
-        size=size,
-        path=target,
-        status=response.status,
-        headers=_allowed_headers(response),
-    )
+            chunk = response.read(min(CHUNK, bounds.max_bytes - work.size + 1))
+        except (OSError, HTTPException) as caught:
+            category = _transport_category(caught)
+            failure = Failed(f"transport failure: {category}", category, status)
+            recoverable = category in ("timeout", "connection") or isinstance(caught, IncompleteRead)
+            saved = _progress(work, resource, proof, partial) if recoverable else None
+            return ResumeResult(failure, saved, ranged)
+        if not chunk:
+            break
+        size = work.size + len(chunk)
+        if size > bounds.max_bytes:
+            failure = Failed(f"exceeded the {bounds.max_bytes}-byte streaming ceiling", "byte-bound", status)
+            return ResumeResult(failure, None, ranged)
+        if proof and proof.total is not None and size > proof.total:
+            return ResumeResult(Failed("body longer than declared", "length-mismatch", status), None, ranged)
+        work.append(chunk)
+
+    expected = proof.total if proof else None
+    if proof is None:
+        declared = response.getheader("Content-Length")
+        if declared is not None:
+            try:
+                expected = int(declared)
+            except ValueError:
+                return ResumeResult(Failed("malformed content-length", "length-malformed", status), None, ranged)
+    if expected is not None and work.size != expected:
+        how = "shorter" if work.size < expected else "longer"
+        failure = Failed(f"body {how} than content-length {expected}", "length-mismatch", status)
+        return ResumeResult(failure, _progress(work, resource, proof, partial), ranged)
+    result = Retrieved(work.digest, work.size, work.path, status, _allowed_headers(response))
+    work.keep = True
+    return ResumeResult(result, None, ranged)
