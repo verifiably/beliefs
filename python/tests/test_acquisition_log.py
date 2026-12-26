@@ -7,6 +7,7 @@ import hashlib
 from typing import Any
 
 import pytest
+from fixtures.resume import BOUNDS, TAG, URL, Exchange, Response, digest
 
 from beliefs.errors import MalformedRecord
 from beliefs.holdings.acquisition_log import (
@@ -22,7 +23,8 @@ from beliefs.holdings.acquisition_log import (
     parse_acquisition_log,
     render_acquisition_log,
 )
-from beliefs.holdings.transport import FAILURE_CATEGORIES, REFUSAL_CATEGORIES
+from beliefs.holdings.records import url_locator
+from beliefs.holdings.transport import FAILURE_CATEGORIES, REFUSAL_CATEGORIES, Failed, Retrieved, retrieve_resumable
 from beliefs.identity import v1
 from beliefs.report import SetSummary
 from beliefs.tree import TreeMember, make_tree, tree_digest
@@ -163,6 +165,51 @@ def test_a_fetched_log_round_trips():
     assert parse_acquisition_log(data) == log
     assert render_acquisition_log(parse_acquisition_log(data)) == data
     assert v1.decode(lines_of(log)[0])["format"] == LOG_FORMAT  # pyright: ignore[reportIndexIssue]
+
+
+def test_resumed_attempt_evidence(tmp_path):
+    locator = url_locator(URL)
+    start = Exchange(Response(200, {"Content-Length": "6", "ETag": TAG}, b"abc"))
+    first = retrieve_resumable(locator, BOUNDS, start.seam(), tmp_path)
+    assert isinstance(first.outcome, Failed) and first.partial is not None
+    end = Exchange(
+        Response(
+            206,
+            {
+                "Content-Length": "3",
+                "Content-Range": "bytes 3-5/6",
+                "ETag": TAG,
+                "Date": "Sun, 06 Nov 1994 08:50:37 GMT",
+                "Set-Cookie": "private",
+            },
+            b"def",
+        )
+    )
+    last = retrieve_resumable(locator, BOUNDS, end.seam(), tmp_path, partial=first.partial)
+    assert isinstance(last.outcome, Retrieved)
+    attempts = (
+        got("failed", status=first.outcome.status, failure=first.outcome.category),
+        got(status=last.outcome.status, headers=last.outcome.headers),
+    )
+    line = fetched_line(1, URL, "data", last.outcome.digest, attempts=attempts, size=last.outcome.size)
+    data = render_acquisition_log(AcquisitionLog(fetched_header({"seeds": [URL]}), (line,)))
+    replay = parse_acquisition_log(data)
+    assert render_acquisition_log(replay) == data
+    assert replay.lines == (
+        fetched_line(
+            1,
+            URL,
+            "data",
+            digest(b"abcdef"),
+            size=6,
+            attempts=(
+                got("failed", status=200, failure="length-mismatch"),
+                got(status=206, headers=(("content-length", "3"), ("etag", TAG))),
+            ),
+        ),
+    )
+    for private in (first.partial.name, first.partial.resource, "content-range", "private", "08:50:37", "if-range"):
+        assert private.encode() not in data
 
 
 def test_an_imported_log_round_trips_with_absent_fields_absent():

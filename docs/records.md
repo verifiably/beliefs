@@ -923,6 +923,17 @@ A completed attempt is `{started_at, completed_at, outcome, status?, headers?, f
 `last-modified` and `etag`. `result` is `fetched`, `failed` (its retry budget is spent) or
 `abandoned` (never fetched, given up at a partial seal).
 
+An acquisition caller can use `retrieve_resumable` to continue a verified prefix.
+A successful HTTP 206 attempt records status 206 and the allowed response headers.
+Its `content-length`, when present, counts only the suffix. The request line's
+`size` and `digest` cover the complete member. For example, after a three-byte
+prefix and a three-byte suffix, the attempt can report `content-length` of
+`3` while the request records size `6` and the SHA-256 of all six bytes.
+Earlier failed attempts stay in order. The log omits range fields, private
+scratch names, the resource binding, response Date and retry state. It cannot
+reconstruct every byte offset. Ordinary URL looks still request a whole file
+and discard failed downloads.
+
 In a fetched-origin log, every completed attempt records its start and completion time.
 An open attempt recovered without its close is exactly `{outcome: interrupted, started_at}`.
 It stays in order when retrieval resumes. Only an abandoned request may have an empty

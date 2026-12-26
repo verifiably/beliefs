@@ -696,16 +696,28 @@ def test_a_url_look_appends_a_recheck_intent_and_publishes_found_fulfilling_it(c
     result.retrieved.path.unlink()
 
 
-def test_an_inconclusive_url_look_mints_nothing_and_leaves_the_standing_observation(certified_work, tmp_path):
+@pytest.mark.parametrize(
+    ("response", "reason"),
+    [
+        (Scripted(404, {}, (b"",)), "status 404"),
+        (Scripted(200, {"Content-Length": "6", "ETag": '"v1"'}, (b"abc",)), "body shorter than content-length 6"),
+        (Scripted(206, {"Content-Range": "bytes 3-5/6", "ETag": '"v1"'}, (b"def",)), "status 206"),
+    ],
+)
+def test_an_inconclusive_url_look_mints_nothing_and_leaves_the_standing_observation(
+    certified_work, tmp_path, response, reason
+):
     ctx, _ = context(certified_work)
     seam, _ = scripted_seam({"/data": Scripted(200, {"Content-Length": "7"}, (b"payload",))})
     standing = look(ctx, DATA, bounds=BOUNDS, seam=seam, scratch=tmp_path / "s")
     assert isinstance(standing, PublishedLook)
     standing.retrieved.path.unlink()
     identity = standing.record.identity()
-    failing, _ = scripted_seam({"/data": Scripted(404, {}, (b"",))})
+    failing, log = scripted_seam({"/data": response})
     result = look(ctx, DATA, bounds=BOUNDS, seam=failing, scratch=tmp_path / "s", standing=(standing.record,))
-    assert result == InconclusiveLook("retrieval-failed", "status 404")
+    assert result == InconclusiveLook("retrieval-failed", reason)
+    assert log.requests == [("GET", "/data", {"Host": "example.org", "Accept-Encoding": "identity"})]
+    assert not list((tmp_path / "s").iterdir())
     assert standing.record.identity() == identity
     assert len(list((ctx.observer_root / "holdings-observation").iterdir())) == 1
     assert len(_intents(ctx.observer_root)) == 2
