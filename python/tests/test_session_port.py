@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from authority import FULL
+from fixtures.boundary import _assessment
 from fixtures_cut3 import (
     DATA_ADDRESS,
     freeze_context,
@@ -29,7 +30,6 @@ from session_route_fixtures import (
     _registrations,
     _run_session_port,
 )
-from test_boundary import _assessment
 from test_operation_writes import proposition
 from test_session_writer import make_session
 
