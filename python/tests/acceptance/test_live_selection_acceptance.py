@@ -12,9 +12,9 @@ import pytest
 from authority import FULL
 from coordination_fixtures import coordination_profile, raw_coordination_node
 from dataset_fixtures import dataset_ref, pinned
+from fixtures.world_receipts import hold_shipped
 from fixtures_cut4 import raw_write
 from test_evaluation import GENE
-from test_world_receipts import hold_shipped
 from test_world_selection import PROJECT, query, topic_nodes
 from test_world_view import damage
 from test_world_view_acceptance import durable_world  # noqa: F401

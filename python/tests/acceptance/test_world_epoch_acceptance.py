@@ -12,18 +12,26 @@ from itertools import count
 from pathlib import Path
 
 import pytest
-import test_world_build
 from atoms.chain.model import RegisteredEntry
 from authority import ACTOR, FULL
 from dataset_fixtures import dataset_ref, pinned
+from fixtures.world_build import (
+    ALPHA,
+    BETA,
+    RETRACTION_VERSIONS,
+    SYMBOL_KINDS,
+    corpus_at,
+    genesis_of,
+    sample_nodes,
+    tip_of,
+)
+from fixtures.world_receipts import corpora, document, publish, world_over
 from fixtures_cut6 import PINS
 from nodes.core.corpus import Corpus
 from nodes.core.write_plan import DefaultExecutor
 from profiles import WITH_BIOLOGY
 from test_durable_families import chain_entries
-from test_world_build import ALPHA, BETA, SYMBOL_KINDS, corpus_at, genesis_of, sample_nodes, tip_of
 from test_world_read import RETIRED, linked_nodes
-from test_world_receipts import corpora, document, publish, world_over
 
 from beliefs import root, stored
 from beliefs.errors import EpochCurrent, EpochUnknown
@@ -36,7 +44,7 @@ def shipped_bindings(world: registry.World, *, retraction: str = "v2") -> epoch.
     """Hold this package's shipped rules in `world` and name one per kind as one
     build input; `retraction` picks the retraction-enumeration version."""
     root.install_shipped_world_rules(world)
-    wanted = test_world_build.RETRACTION_VERSIONS[retraction]
+    wanted = RETRACTION_VERSIONS[retraction]
     held = {
         SYMBOL_KINDS[bundle.symbol]: rules.binding_for(bundle)
         for bundle in rules.shipped_rule_bundles()

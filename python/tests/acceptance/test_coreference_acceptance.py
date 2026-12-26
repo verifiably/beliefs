@@ -9,6 +9,7 @@ from hashlib import sha256
 import pytest
 from authority import FULL
 from dataset_fixtures import pinned as seed_pinned
+from fixtures.world_receipts import document, hold_shipped, outcomes, publish, repackage
 from fixtures_cut4 import path_for, raw_write, reopen
 from nodes.core.node import Node
 from profiles import BASE
@@ -18,7 +19,6 @@ from test_deletion_acceptance import _audit_log
 from test_durable_families import proposition
 from test_facet_seams import IMPORT
 from test_local_standing import raw_retraction, retracts
-from test_world_receipts import document, hold_shipped, outcomes, publish, repackage
 from test_world_view_acceptance import durable_world as durable_world  # noqa: PLC0414
 
 from beliefs import corpus, relocation, stored

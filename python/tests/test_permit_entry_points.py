@@ -80,7 +80,7 @@ def _nothing(_work: Path, _request) -> None:
 
 
 def _writer(authority: Authority, work: Path, *, port: bool = False, profile=BASE) -> CorpusWriter:
-    from test_corpus_write import Recorder
+    from fixtures.corpus_write import Recorder
 
     if not port:
         return CorpusWriter(work / "corpus", Recorder, authority=authority, profile=profile)
@@ -98,7 +98,7 @@ def _writer(authority: Authority, work: Path, *, port: bool = False, profile=BAS
 
 
 def _reset_recorder() -> None:
-    from test_corpus_write import Recorder
+    from fixtures.corpus_write import Recorder
 
     Recorder.plans = []
 
@@ -106,7 +106,7 @@ def _reset_recorder() -> None:
 def _corpus_probe(work: Path):
     """Every plan the recorder applied, and the corpus tree itself: a late check
     that let a plan through shows in both."""
-    from test_corpus_write import Recorder
+    from fixtures.corpus_write import Recorder
 
     result = (list(Recorder.plans), _tree(work / "corpus"))
     if not _STATE.get(work, {}).get("port"):
@@ -135,7 +135,7 @@ def _prepare_corpus(minter=None, *, port: bool = False, profile=BASE):
 
 
 def _add(authority, work):
-    from test_corpus_write import observed_dataset
+    from fixtures.corpus_write import observed_dataset
 
     return _writer(authority, work).add(observed_dataset())
 
@@ -312,7 +312,7 @@ def _prepare_import(work: Path, _request) -> None:
 
 
 def _import_bundle(authority, work):
-    from test_corpus_write import Recorder
+    from fixtures.corpus_write import Recorder
     from test_import_bundle import FakePort, prop
 
     writer = CorpusWriter(
@@ -577,8 +577,8 @@ def _build_epoch(authority, work):
 
 
 def _prepare_epoch_import(work: Path, _request) -> None:
+    from fixtures.world_receipts import published_world
     from test_world_import_epoch import exported, replica_world
-    from test_world_receipts import published_world
 
     _world, _bindings, roots, published = published_world(work)
     _STATE[work] = {
@@ -737,7 +737,7 @@ def _mint_proposition(writer):
 
 
 def _mint_dataset(writer):
-    from test_corpus_write import observed_dataset
+    from fixtures.corpus_write import observed_dataset
 
     return writer.add(observed_dataset())
 
@@ -832,7 +832,7 @@ def _refuse(authority, work):
 
 def _staging_writer(authority: Authority, work: Path) -> CorpusWriter:
     from coordination_fixtures import coordination_profile
-    from test_corpus_write import Recorder
+    from fixtures.corpus_write import Recorder
 
     return CorpusWriter(work / "corpus", Recorder, authority=authority, profile=coordination_profile(None, version=2))
 

@@ -7,9 +7,9 @@ from hashlib import sha256
 from pathlib import Path
 
 from authority import ACTOR, FULL
+from fixtures.corpus_write import OperationRecorder
 from nodes.core.node import Node
 from profiles import pins_for
-from test_corpus_write import OperationRecorder
 from test_dependencies import Records
 from test_stored import DefaultExecutor
 

@@ -30,8 +30,8 @@ from pathlib import Path
 import pytest
 import yaml
 from authority import ACTOR, FULL
+from fixtures.world_build import ALPHA, BETA, corpus_at
 from nodes.core.write_plan import DefaultExecutor
-from test_world_build import ALPHA, BETA, corpus_at
 from test_world_epoch import Recorder, admitted_world, publish
 
 from beliefs import root as science_root

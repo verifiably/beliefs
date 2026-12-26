@@ -14,12 +14,12 @@ from authority import ACTOR, FULL
 from dataset_fixtures import dataset_ref, pinned
 from domain_facet_fixtures import CLAIM_FACET, profile_with
 from domain_facet_fixtures import testing_contract as _testing_contract
+from fixtures.corpus_write import OperationRecorder
 from fixtures_cut3 import MEASUREMENT_RECORDS, freeze_context, frozen_fixture_spec, only_assessed_key
 from fixtures_cut3 import report as acquisition_report
 from nodes.core.errors import RefError
 from nodes.core.write_plan import DefaultExecutor
 from profiles import pins_for
-from test_corpus_write import OperationRecorder
 from test_procedure import OBS, procedure
 from verification_fixtures import publish_corpus
 

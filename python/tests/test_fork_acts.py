@@ -21,8 +21,8 @@ from atoms.coordinator.commands import (
 from atoms.coordinator.root import _lifecycle_view
 from atoms.fs.linux import LinuxBackend
 from authority import FULL
+from fixtures.world_build import corpus_at
 from test_holdings_boundary import _locator, _tree_of, context
-from test_world_build import corpus_at
 
 from beliefs import root as science_root
 from beliefs.errors import CorpusRootRefused

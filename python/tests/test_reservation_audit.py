@@ -8,13 +8,13 @@ from dataclasses import replace
 
 import pytest
 from authority import ACTOR, FULL
+from fixtures.corpus_write import OperationRecorder
 from fixtures_cut3 import carry_registers
 from fixtures_cut4 import raw_write, reopen
 from nodes.core.node import Node
 from nodes.core.relations import Relation
 from nodes.core.write_plan import DefaultExecutor
 from profiles import WITH_BIOLOGY, pins_for
-from test_corpus_write import OperationRecorder
 from test_reservation import _event
 from test_reservation_boundary import (
     _T,
@@ -316,7 +316,7 @@ def test_misplaced_world_kind_tokens_and_unscoped_applies_audit_as_facet_payload
 
 
 def _world_of(tmp_path, placement):
-    from test_world_receipts import corpora, hold_shipped, publish, world_over
+    from fixtures.world_receipts import corpora, hold_shipped, publish, world_over
 
     roots = corpora(tmp_path, placement)
     world = world_over(tmp_path, roots)
@@ -337,7 +337,7 @@ def _stamped(value: ReservationAssignment) -> Node:
 
 
 def test_world_audit_skips_a_considered_event_recorded_in_an_absent_corpus(tmp_path):
-    from test_world_build import ALPHA, BETA
+    from fixtures.world_build import ALPHA, BETA
     from test_world_view import make_absent
 
     from beliefs.world.view import open_world_view
@@ -360,7 +360,7 @@ def test_world_audit_skips_a_considered_event_recorded_in_an_absent_corpus(tmp_p
 
 
 def test_world_audit_reports_dangling_refs_and_forks_under_the_holding_corpus(tmp_path):
-    from test_world_build import ALPHA, BETA
+    from fixtures.world_build import ALPHA, BETA
 
     event = stored.stamp_semantic_identity(_knowledge("2026-11-01T00:00:00Z"))
     dangling = _root(("exposure-event:" + "9" * 64,), chain="third")

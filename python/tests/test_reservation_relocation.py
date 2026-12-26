@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 from authority import ACTOR, FULL
 from coordination_fixtures import content_for
+from fixtures.world_receipts import hold_shipped
 from fixtures_cut6 import PINS
 from nodes.core.frontmatter import node_to_markdown
 from nodes.core.node import Node
@@ -24,7 +25,6 @@ from session_doors_fixture import PUBLISHES, V2, Clock
 from test_relocation import CONSOLIDATE_FIELDS, MOVE_FIELDS, _writer
 from test_reservation import _event
 from test_reservation import _knowledge_event as _shared_knowledge_event
-from test_world_receipts import hold_shipped
 
 from beliefs import relocation, stored
 from beliefs.claim import Referent, build_claim

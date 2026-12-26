@@ -10,6 +10,8 @@ import pytest
 from authority import FULL
 from dataset_fixtures import dataset_ref, pinned
 from domain_facet_fixtures import kwargs_for, over_kwargs, profile_with, seed
+from fixtures.world_build import ALPHA, BETA, sample_nodes, slug_for
+from fixtures.world_receipts import corpora, hold_shipped, publish, world_over
 from fixtures_cut3 import only_assessed_key
 from fixtures_cut4 import raw_write, reopen
 from nodes.core.corpus import Corpus
@@ -18,8 +20,6 @@ from nodes.core.frontmatter import node_to_markdown
 from nodes.core.relations import Relation
 from nodes.core.write_plan import DefaultExecutor
 from profiles import BASE, pins_for
-from test_world_build import ALPHA, BETA, sample_nodes, slug_for
-from test_world_receipts import corpora, hold_shipped, publish, world_over
 from verification_fixtures import publish_corpus, self_consistent_forgery
 
 from beliefs import stored
@@ -1232,7 +1232,7 @@ class TestServedSurface:
         assert sum(1 for n in view.iter_stored() if n.uid == shared.uid) == 1
 
     def test_holders_disagree_refuses(self, tmp_path):
-        from test_world_build import GAMMA
+        from fixtures.world_build import GAMMA
 
         world, roots, published, shared = overlap_world(tmp_path, holders=(ALPHA, BETA, GAMMA))
         revise_in_place(roots[GAMMA], shared.id)
@@ -1242,7 +1242,7 @@ class TestServedSurface:
         assert all(corpus_id in str(caught.value) for corpus_id in (ALPHA, BETA, GAMMA))
 
     def test_owners_check_narrowed(self, tmp_path):
-        from test_world_build import GAMMA
+        from fixtures.world_build import GAMMA
 
         world, roots, published, shared = overlap_world(tmp_path, extra={GAMMA: sample_nodes("gamma")})
         assert open_world_view(world, published).holders_of(shared.id) == (ALPHA, BETA)
@@ -1288,8 +1288,8 @@ class TestServedSurface:
 def test_old_epoch_after_repin_reports_live_pin_drift(tmp_path, testing_document):
     from domain_facet_fixtures import seed_nodes
     from fixtures.repin import PortableFactory, repin_chain
+    from fixtures.world_build import ChainHeads
     from profiles import biology
-    from test_world_receipts import ChainHeads
 
     from beliefs.belief import Belief, Refused
     from beliefs.evaluation import evaluate_over, gather

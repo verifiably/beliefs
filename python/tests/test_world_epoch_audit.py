@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 import yaml
+from fixtures.world_build import ALPHA, BETA
+from fixtures.world_receipts import document, hold_shipped, publish, published_world, repackage
 from test_snapshot_retraction import retracted_world
-from test_world_build import ALPHA, BETA
 from test_world_import_epoch import exported, replica_world
-from test_world_receipts import document, hold_shipped, publish, published_world, repackage
 
 from beliefs.errors import EpochMalformed
 from beliefs.world import derive, epoch, registry
@@ -317,7 +317,7 @@ def test_base_transition_preserves_epoch_and_exposes_drift(certified_work):
     epoch_id = frozen(
         certified_work,
         """
-from test_world_receipts import hold_shipped,publish
+from fixtures.world_receipts import hold_shipped,publish
 args=offline(work,ids=("a",))
 world=root.open_world(WorldConfig(work/"world","f"*32,(work/"a",)),authority=FULL)
 print(publish(world,("a"*32,),hold_shipped(world)).packaging_identity)

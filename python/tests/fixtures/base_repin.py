@@ -115,10 +115,10 @@ def scientific_world(work):
     from coordination_fixtures import content_for
     from domain_facet_fixtures import seed
     from nodes.core.node import Node
-    from test_world_receipts import hold_shipped, publish
 
     from beliefs.coordination import coordination_revision
     from beliefs.corpus import CoordinationResolver
+    from fixtures.world_receipts import hold_shipped, publish
 
     p = work / "a"
     profile, _ = scientific_profile()

@@ -9,6 +9,7 @@ import pytest
 from authority import ACTOR, FULL
 from dataset_fixtures import dataset_ref, pinned
 from domain_facet_fixtures import kwargs_for, over_kwargs
+from fixtures.world_receipts import hold_shipped, publish
 from fixtures_cut3 import only_assessed_key, typed_estimand
 from fixtures_cut4 import path_for, raw_write
 from nodes.core.errors import RefError
@@ -19,7 +20,6 @@ from test_local_standing import retracts
 from test_relocation import MOVE_FIELDS
 from test_standing_read import TestTheAmendedG8Clause as _G8
 from test_standing_read import verification_for
-from test_world_receipts import hold_shipped, publish
 from test_world_view_acceptance import durable_world as durable_world  # noqa: PLC0414 - register the shared fixture
 from test_world_view_acceptance import evaluation_world, world_kwargs
 

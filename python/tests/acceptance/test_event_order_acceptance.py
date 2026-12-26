@@ -20,10 +20,10 @@ import pytest
 from atoms.chain.model import GenesisEntry, encode_entry, entry_digest
 from atoms.core.scratch import CHAIN_LEAF
 from authority import FULL
+from fixtures.world_receipts import hold_shipped, publish
 from fixtures_cut3 import TESTING_CLAIM, TESTING_PROFILE, freeze_context, run_assessment, spec_draft, spec_rules
 from profiles import pins_for
 from test_world_log_audit import ABSENT, chain, digest, registration, settlement, state
-from test_world_receipts import hold_shipped, publish
 
 from beliefs import root as science_root
 from beliefs import stored

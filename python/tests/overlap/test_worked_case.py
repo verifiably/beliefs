@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from authority import ACTOR
+from fixtures.world_receipts import hold_shipped, publish, world_over
 from fixtures_cut4 import reopen
 from profiles import pins_for
 from test_belief import (
@@ -27,7 +28,6 @@ from test_evaluation import PROPOSITION_REF, _fixture
 from test_relocation import CONSOLIDATE_FIELDS, MOVE_FIELDS
 from test_retract import retraction_for
 from test_snapshot_retraction import writer_at
-from test_world_receipts import hold_shipped, publish, world_over
 
 from beliefs import evaluation, relocation, stored
 from beliefs.belief import AcceptancePolicy, Belief, Reached, evaluate, evaluate_traced

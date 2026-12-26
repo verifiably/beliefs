@@ -7,13 +7,13 @@ from dataclasses import replace
 import pytest
 import yaml
 from authority import ACTOR
+from fixtures.corpus_write import OperationRecorder, admissible
 from fixtures_cut3 import report as sample_report
 from fixtures_cut6 import OTHER_BIOLOGY_ID, PINS
 from nodes.core.errors import RefError
 from nodes.core.node import Node
 from nodes.core.relations import Relation
 from test_belief import scenario as belief_scenario
-from test_corpus_write import OperationRecorder, admissible
 from test_relocation import CONSOLIDATE_FIELDS, MOVE_FIELDS, _node, _writer
 from test_source_address import entry, raw_source
 from test_world_epoch import derivation_bindings, make_world, publish

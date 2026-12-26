@@ -7,12 +7,12 @@ from dataclasses import replace
 
 import pytest
 from authority import FULL
+from fixtures.corpus_write import OperationRecorder
 from fixtures_cut3 import carry_registers
 from fixtures_cut4 import reopen
 from nodes.core.node import Node
 from nodes.core.write_plan import DefaultExecutor
 from profiles import WITH_BIOLOGY, pins_for
-from test_corpus_write import OperationRecorder
 from test_reservation import _event
 from test_reservation_boundary import _code, _import, _node, _root, _successor, _supersede
 

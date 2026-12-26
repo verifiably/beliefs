@@ -4,12 +4,12 @@ import re
 
 import pytest
 from dataset_fixtures import dataset
+from fixtures.world_build import ALPHA
+from fixtures.world_receipts import corpora, hold_shipped, publish, world_over
 from fixtures_cut4 import path_for, reopen
 from nodes.core.errors import ValidationError
 from nodes.core.frontmatter import node_from_markdown
 from test_relation_boundary import _import, _open_writer
-from test_world_build import ALPHA
-from test_world_receipts import corpora, hold_shipped, publish, world_over
 
 from beliefs import stored
 from beliefs.errors import CorpusStateMalformed

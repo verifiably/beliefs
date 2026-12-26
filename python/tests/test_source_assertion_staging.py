@@ -6,11 +6,11 @@ from typing import cast
 
 import pytest
 from authority import ACTOR, FULL
+from fixtures.corpus_write import OperationRecorder
 from nodes.core.frontmatter import node_to_markdown
 from nodes.core.relations import Relation
 from nodes.core.write_plan import DefaultExecutor
 from profiles import WITH_BIOLOGY, pins_for
-from test_corpus_write import OperationRecorder
 
 from beliefs import stored
 from beliefs.corpus import CorpusWriter

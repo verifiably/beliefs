@@ -6,12 +6,12 @@ from dataclasses import replace
 
 import pytest
 from authority import ACTOR, FULL
+from fixtures.corpus_write import OperationRecorder
 from fixtures_cut3 import carry_registers, typed_target
 from nodes.core.node import Node
 from nodes.core.write_plan import DefaultExecutor
 from profiles import WITH_BIOLOGY, pins_for
 from test_composite_boundary import SNAPSHOT, A, B, C, _claim
-from test_corpus_write import OperationRecorder
 from test_reservation import _assignment, _event, _knowledge_event
 from test_reservation_boundary import _root
 from test_source_assertion_boundary import _assertion

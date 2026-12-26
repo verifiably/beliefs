@@ -19,12 +19,12 @@ from coordination_fixtures import pins_for
 from dataset_fixtures import dataset_ref, pinned
 from domain_facet_fixtures import CLAIM_FACET, kwargs_for, over_kwargs, profile_with, seed_nodes
 from domain_facet_fixtures import testing_contract as _testing_contract
+from fixtures.world_receipts import hold_shipped, publish
 from fixtures_cut3 import MEASUREMENT_RECORDS, carry_registers, only_assessed_key
 from profiles import biology
 from test_mount_citations import assessment, frozen_over, run_over
 from test_session_acceptance import fresh
 from test_session_mounts_acceptance import library_on, state
-from test_world_receipts import hold_shipped, publish
 from test_world_view import make_absent
 
 from beliefs import stored

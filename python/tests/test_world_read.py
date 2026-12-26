@@ -36,11 +36,8 @@ from types import ModuleType
 
 import pytest
 from dataset_fixtures import dataset_ref, pinned
-from nodes.core.corpus import Corpus
-from nodes.core.errors import NodesError
-from nodes.core.node import Node
-from test_world_build import ALPHA, BETA, GAMMA, corpus_at, sample_nodes, slug_for
-from test_world_receipts import (
+from fixtures.world_build import ALPHA, BETA, GAMMA, corpus_at, sample_nodes, slug_for
+from fixtures.world_receipts import (
     corpora,
     document,
     hold_shipped,
@@ -49,6 +46,9 @@ from test_world_receipts import (
     repackage,
     world_over,
 )
+from nodes.core.corpus import Corpus
+from nodes.core.errors import NodesError
+from nodes.core.node import Node
 
 from beliefs import stored
 from beliefs.errors import ResolutionRefused, SemanticHashMissing, SemanticHashStale
@@ -314,7 +314,7 @@ class TestTheBoundStamp:
         # The world moves underneath the publication. Every answer stays bound
         # to the epoch it came from, still declaring the states that epoch
         # observed — which are no longer the present ones.
-        from test_world_receipts import extra_node
+        from fixtures.world_receipts import extra_node
 
         extra_node(roots[ALPHA], "after-publication")
         moved = registry.corpus_state_identity(roots[ALPHA])
@@ -425,7 +425,7 @@ class TestTheBoundStamp:
         exactly where it was — which is the whole reason a receipt outcome is
         not a belief member.
         """
-        from test_world_receipts import extra_node, outcomes
+        from fixtures.world_receipts import extra_node, outcomes
 
         from beliefs import closure
         from beliefs.world import derive, rules

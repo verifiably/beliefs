@@ -409,9 +409,9 @@ def test_merge_self_check(tmp_path, conflict, order):
     holders before collapsing anything: through `validate_receipt` the
     verdict is `unresolvable`, never `retracted` and never an exception, and
     `reported_receipt` carries the conflict's finding beside it."""
+    from fixtures.world_build import ALPHA, BETA
     from fixtures_cut4 import raw_write
     from nodes.core.node import new_uid
-    from test_world_build import ALPHA, BETA
     from test_world_standing import support_in
     from test_world_view import split_evaluation_world
 

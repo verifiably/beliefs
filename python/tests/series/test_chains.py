@@ -356,7 +356,7 @@ def test_native_observation_verification_and_audit(chain_profile, tmp_path, cond
         )
         assert outcome.checked and outcome.contradiction is None
 
-        from test_world_receipts import hold_shipped, publish, world_over
+        from fixtures.world_receipts import hold_shipped, publish, world_over
 
         from beliefs.world.view import open_world_view
 

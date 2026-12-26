@@ -23,13 +23,13 @@ from authority import ACTOR, FULL
 from coordination_fixtures import content_for, coordination_profile, raw_add
 from dataset_fixtures import dataset_ref
 from durable_fixture import pinned
+from fixtures.world_receipts import hold_shipped
 from fixtures_cut4 import raw_write
 from nodes.core.frontmatter import node_to_markdown
 from nodes.core.node import Node
 from nodes.core.paths import path_for_node_id
 from nodes.core.relations import Relation
 from profiles import BASE, WITH_BIOLOGY, WITH_BIOLOGY_OTHER, pins_for
-from test_world_receipts import hold_shipped
 from test_world_selection import topic_nodes
 
 from beliefs import publish as act

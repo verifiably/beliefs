@@ -5,10 +5,10 @@ from typing import Any
 import pytest
 from authority import ACTOR, FULL
 from dataset_fixtures import dataset_ref, pinned
+from fixtures.corpus_write import OperationRecorder
 from nodes.core.relations import Relation
 from nodes.core.write_plan import DefaultExecutor
 from profiles import BASE, pins_for
-from test_corpus_write import OperationRecorder
 
 from beliefs import stored
 from beliefs.corpus import CorpusWriter

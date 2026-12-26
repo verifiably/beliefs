@@ -11,13 +11,13 @@ from authority import FULL
 from coordination_fixtures import coordination_profile, raw_coordination_node
 from dataset_fixtures import dataset_ref
 from durable_fixture import pinned
+from fixtures.world_receipts import hold_shipped
 from fixtures_cut4 import path_for, raw_write
 from nodes.core.frontmatter import node_to_markdown
 from nodes.core.node import Node
 from nodes.core.relations import Relation
 from profiles import BASE
 from test_evaluation import CLAIM_FACET, GENE, PHENO
-from test_world_receipts import hold_shipped
 from test_world_selection import PROJECT, REVISION, TOPIC, query, topic_nodes
 from test_world_view import damage
 from test_world_view_acceptance import durable_world  # noqa: F401

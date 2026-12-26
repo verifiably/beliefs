@@ -14,6 +14,7 @@ from dataset_fixtures import dataset_ref
 from dataset_fixtures import pinned as seed_pinned
 from domain_facet_fixtures import kwargs_for, over_kwargs, profile_with, seed
 from durable_fixture import pinned
+from fixtures.world_receipts import hold_shipped, publish
 from fixtures_cut3 import TESTING_PROFILE, only_assessed_key
 from fixtures_cut4 import path_for, raw_write
 from nodes.core.errors import RefError
@@ -21,7 +22,6 @@ from nodes.core.frontmatter import node_to_markdown
 from nodes.core.relations import Relation
 from profiles import BASE, pins_for
 from test_evaluation import EX, GENE
-from test_world_receipts import hold_shipped, publish
 from test_world_view import chain_nodes
 from verification_fixtures import publish_corpus, self_consistent_forgery
 

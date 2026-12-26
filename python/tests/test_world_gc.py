@@ -41,8 +41,9 @@ from typing import Any, cast
 import pytest
 import yaml
 from authority import ACTOR, narrowed
+from fixtures.world_build import ALPHA, BETA, GAMMA, ChainHeads
+from fixtures.world_receipts import producer_successor
 from nodes.core.write_plan import DefaultExecutor, DeleteOp
-from test_world_build import ALPHA, BETA, GAMMA, ChainHeads
 from test_world_epoch import (
     CountingLock,
     admitted_world,
@@ -50,7 +51,6 @@ from test_world_epoch import (
     epochs_tree,
     publish,
 )
-from test_world_receipts import producer_successor
 
 import beliefs
 from beliefs.errors import EpochCurrent, EpochMalformed, EpochUnknown, PermitExceeded

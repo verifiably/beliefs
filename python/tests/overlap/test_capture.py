@@ -4,12 +4,12 @@ from dataclasses import replace
 
 import pytest
 from dataset_fixtures import dataset
+from fixtures.world_build import ALPHA, BETA, GAMMA
+from fixtures.world_receipts import corpora, hold_shipped, publish, world_over
 from fixtures_cut4 import raw_write
 from profiles import BASE, WITH_BIOLOGY, pins_for
 from test_local_standing import retracts
 from test_relation_audit import _seed_raw
-from test_world_build import ALPHA, BETA, GAMMA
-from test_world_receipts import corpora, hold_shipped, publish, world_over
 from test_world_view import damage
 
 from beliefs import evaluation, stored

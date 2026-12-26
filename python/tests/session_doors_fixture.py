@@ -18,8 +18,8 @@ from types import SimpleNamespace
 
 from authority import ACTOR, FULL
 from coordination_fixtures import content_for, coordination_profile
+from fixtures.world_receipts import hold_shipped
 from profiles import BASE, pins_for
-from test_world_receipts import hold_shipped
 from test_world_selection import topic_nodes
 
 from beliefs import stored

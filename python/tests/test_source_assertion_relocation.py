@@ -8,6 +8,8 @@ from typing import cast
 import pytest
 from authority import ACTOR, FULL
 from coordination_fixtures import content_for
+from fixtures.corpus_write import OperationRecorder
+from fixtures.world_receipts import hold_shipped
 from fixtures_cut4 import path_for, raw_write
 from fixtures_cut6 import PINS
 from nodes.core.frontmatter import node_to_markdown
@@ -15,7 +17,6 @@ from nodes.core.node import Node
 from nodes.core.write_plan import DefaultExecutor
 from profiles import WITH_BIOLOGY, biology, pins_for
 from session_doors_fixture import PUBLISHES, V2, Clock
-from test_corpus_write import OperationRecorder
 from test_relocation import CONSOLIDATE_FIELDS, MOVE_FIELDS, _files, _recording_port, _writer
 from test_reservation_relocation import _addresses, _corpus
 from test_source_assertion_routes import (
@@ -27,7 +28,6 @@ from test_source_assertion_routes import (
     _source,
     _with_assesses,
 )
-from test_world_receipts import hold_shipped
 
 from beliefs import relocation, stored
 from beliefs import root as science_root

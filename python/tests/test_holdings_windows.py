@@ -9,12 +9,12 @@ from typing import Any, cast
 import pytest
 from authority import FULL
 from dataset_fixtures import pinned
+from fixtures.world_build import ChainHeads
 from fixtures_cut6 import PINS
 from nodes.core.frontmatter import node_to_markdown
 from nodes.core.paths import path_for_node_id
 from nodes.core.write_plan import CreateOp, DefaultExecutor
 from profiles import WITH_BIOLOGY
-from test_world_build import ChainHeads
 
 from beliefs import root as science_root
 from beliefs import stored

@@ -8,6 +8,8 @@ import pytest
 # These checks fail if acceptance is applied after correction validation/folding.
 from authority import ACTOR
 from domain_facet_fixtures import LOCAL_CORPUS_ID, over_kwargs, profile_with
+from fixtures.world_build import ALPHA, BETA
+from fixtures.world_receipts import document, hold_shipped, publish, repackage
 from fixtures_cut3 import only_assessed_key
 from fixtures_cut4 import raw_write, reopen
 from nodes.core.node import Node
@@ -16,8 +18,6 @@ from test_evaluation import PROPOSITION_REF, _fixture
 from test_local_standing import retracts
 from test_relocation import MOVE_FIELDS
 from test_snapshot_retraction import broken_counter, snapshot_retraction
-from test_world_build import ALPHA, BETA
-from test_world_receipts import document, hold_shipped, publish, repackage
 from test_world_standing import support_in, writer_at
 from test_world_view import overlap_evaluation_world, split_evaluation_world, world_kwargs
 

@@ -7,14 +7,14 @@ from typing import TypedDict, cast
 
 import pytest
 from authority import ACTOR, FULL
+from fixtures.corpus_write import OperationRecorder
+from fixtures.world_receipts import hold_shipped, publish, world_over
 from fixtures_cut4 import path_for, raw_write
 from nodes.core.node import Node
 from nodes.core.relations import Relation
 from nodes.core.write_plan import DefaultExecutor
 from profiles import WITH_BIOLOGY, pins_for
-from test_corpus_write import OperationRecorder
 from test_relocation import MOVE_FIELDS
-from test_world_receipts import hold_shipped, publish, world_over
 
 from beliefs import relocation, stored
 from beliefs import root as science_root

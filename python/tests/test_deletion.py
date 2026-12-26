@@ -94,7 +94,7 @@ def test_delete_removes_exactly_one_record_and_mints_nothing(tmp_path):
     # wires `Recorder` (test_corpus_write.py's plan-tracking executor) as that
     # executor to observe it, alongside an `OperationRecorder` operation port
     # to observe that no intent and no fulfillment are ever recorded.
-    from test_corpus_write import OperationRecorder, Recorder
+    from fixtures.corpus_write import OperationRecorder, Recorder
 
     Recorder.plans = []
     port = OperationRecorder(tmp_path, authority=FULL, profile=WITH_BIOLOGY)

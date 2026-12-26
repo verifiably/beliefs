@@ -3,8 +3,8 @@
 from dataclasses import replace
 
 import pytest
+from fixtures.world_receipts import hold_shipped, publish, world_over
 from fixtures_cut4 import path_for, raw_write
-from test_world_receipts import hold_shipped, publish, world_over
 
 from beliefs import audit, stored
 from beliefs.errors import SemanticHashMissing, SemanticHashStale

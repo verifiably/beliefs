@@ -14,10 +14,10 @@ from authority import ACTOR, FULL, narrowed
 from coordination_fixtures import coordination_profile, mounted_root, raw_add, raw_coordination_node
 from dataset_fixtures import pinned
 from domain_facet_fixtures import testing_contract as _testing_contract
+from fixtures.corpus_write import OperationRecorder
 from fixtures_cut3 import TESTING_CLAIM
 from nodes.core.write_plan import DefaultExecutor
 from profiles import BASE, WITH_BIOLOGY, pins_for
-from test_corpus_write import OperationRecorder
 from test_operation_writes import RecordingPort, proposition
 
 from beliefs import session as session_module

@@ -7,10 +7,10 @@ import shutil
 import pytest
 import yaml
 from dataset_fixtures import pinned
+from fixtures.world_build import ALPHA, BETA, ChainHeads, sample_nodes, slug_for
+from fixtures.world_receipts import TEST_RECEIPT_KINDS, corpora, hold_shipped, publish, world_over
 from nodes.core.write_plan import DefaultExecutor
 from test_relocation_rows import _belief_digest
-from test_world_build import ALPHA, BETA, ChainHeads, sample_nodes, slug_for
-from test_world_receipts import TEST_RECEIPT_KINDS, corpora, hold_shipped, publish, world_over
 from test_world_view import chain_nodes
 
 from beliefs import stored

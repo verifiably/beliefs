@@ -3,11 +3,11 @@
 
 import pytest
 from authority import FULL
+from fixtures.corpus_write import OperationRecorder
 from nodes.core.corpus import Corpus
 from nodes.core.node import Node
 from nodes.core.write_plan import DefaultExecutor
 from profiles import BASE, WITH_BIOLOGY, WITH_BIOLOGY_OTHER, pins_for
-from test_corpus_write import OperationRecorder
 
 from beliefs import stored
 from beliefs.corpus import CorpusWriter, ReadView

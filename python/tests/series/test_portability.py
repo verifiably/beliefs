@@ -7,10 +7,10 @@ from typing import cast
 import pytest
 from authority import ACTOR, FULL
 from closure_fixtures import make_closure
+from fixtures.corpus_write import OperationRecorder
 from fixtures_cut3 import ESTIMATOR_PROCEDURE, TESTING_CLAIM, spec_draft, spec_rules, typed_estimand
 from profiles import pins_for
 from test_audit import _stated_optionals, run_publication
-from test_corpus_write import OperationRecorder
 from test_stored import DefaultExecutor
 
 from beliefs import audit, stored

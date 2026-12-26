@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from coordination_fixtures import coordination_profile, raw_coordination_node
 from dataset_fixtures import pinned
+from fixtures.world_build import ALPHA, BETA
+from fixtures.world_receipts import corpora, hold_shipped, publish, world_over
 from fixtures_cut3 import TESTING_PROFILE, carry_registers, freeze_context, typed_target
 from fixtures_cut4 import raw_write
 from nodes.core.node import Node
 from nodes.core.relations import Relation
 from profiles import BASE, WITH_BIOLOGY, pins_for
 from test_stored import _testing_writer
-from test_world_build import ALPHA, BETA
-from test_world_receipts import corpora, hold_shipped, publish, world_over
 from test_world_view import make_absent
 
 from beliefs import corpus, stored

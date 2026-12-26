@@ -199,10 +199,10 @@ def test_assessment_value_hands_back_the_bare_run_and_refuses_an_untyped_one():
 from decimal import Decimal
 
 from authority import FULL
+from fixtures.corpus_write import OperationRecorder
 from fixtures_cut3 import TESTING_CLAIM, TESTING_PROFILE, spec_draft, spec_rules
 from nodes.core.write_plan import DefaultExecutor
 from profiles import pins_for
-from test_corpus_write import OperationRecorder
 
 from beliefs.corpus import CorpusWriter
 from beliefs.spec import freeze

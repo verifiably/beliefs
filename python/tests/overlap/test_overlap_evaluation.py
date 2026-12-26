@@ -165,7 +165,7 @@ def test_ancestor_only_endpoint_still_requires_compatible_pins(case):
 
 def test_missing_run_carrier_returns_absence_before_admission(tmp_path, monkeypatch):
     from domain_facet_fixtures import profile_with
-    from test_world_build import BETA
+    from fixtures.world_build import BETA
     from test_world_view import make_absent, split_evaluation_world, world_kwargs
 
     from beliefs.world.view import open_world_view

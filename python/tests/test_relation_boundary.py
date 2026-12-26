@@ -5,12 +5,12 @@ from __future__ import annotations
 import pytest
 from authority import ACTOR, FULL
 from dataset_fixtures import pinned
+from fixtures.corpus_write import OperationRecorder, Recorder
 from fixtures_cut4 import raw_write
 from nodes.core.node import Node
 from nodes.core.relations import Relation
 from nodes.core.write_plan import DefaultExecutor
 from profiles import WITH_BIOLOGY, pins_for
-from test_corpus_write import OperationRecorder, Recorder
 from test_relocation import CONSOLIDATE_FIELDS, _writer
 from test_retract import content_identity, mint_eligible_assessment
 from test_source_assertion_boundary import _assertion
@@ -47,7 +47,7 @@ def _open_writer(tmp_path, profile=WITH_BIOLOGY) -> CorpusWriter:
 
 
 def _eligible_assessment_env(tmp_path) -> tuple[CorpusWriter, Node]:
-    from test_corpus_write import admissible
+    from fixtures.corpus_write import admissible
 
     writer = _open_writer(tmp_path)
     assessment = admissible(writer)

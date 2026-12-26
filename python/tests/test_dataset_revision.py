@@ -2,10 +2,10 @@
 
 import pytest
 from authority import lacking
+from fixtures.corpus_write import OperationRecorder
 from nodes.core.relations import Relation
 from nodes.core.write_plan import DefaultExecutor
 from profiles import WITH_BIOLOGY, pins_for
-from test_corpus_write import OperationRecorder
 
 from beliefs import stored
 from beliefs.corpus import CorpusWriter

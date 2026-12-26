@@ -9,14 +9,14 @@ from pathlib import Path
 import pytest
 from authority import ACTOR, FULL
 from domain_facet_fixtures import over_kwargs, profile_with
+from fixtures.world_build import ALPHA, BETA
+from fixtures.world_receipts import corpora, hold_shipped, publish, world_over
 from fixtures_cut3 import only_assessed_key
 from fixtures_cut4 import raw_write
 from test_local_standing import retracts
 from test_local_standing import retracts as counter_of
 from test_relocation import MOVE_FIELDS
 from test_snapshot_retraction import broken_counter, snapshot_retraction
-from test_world_build import ALPHA, BETA
-from test_world_receipts import corpora, hold_shipped, publish, world_over
 from test_world_view import make_absent, split_evaluation_world, world_kwargs
 
 from beliefs import stored
@@ -37,8 +37,8 @@ from beliefs.world.view import open_world_view
 
 
 def writer_at(root: Path, profile, *, resolver=None) -> CorpusWriter:
+    from fixtures.corpus_write import OperationRecorder
     from nodes.core.write_plan import DefaultExecutor
-    from test_corpus_write import OperationRecorder
 
     writer = CorpusWriter(
         root,
@@ -349,7 +349,7 @@ def test_v2_fold_world(tmp_path):
 
 def test_v1_and_v2_bound_epochs_agree_without_a_split(tmp_path):
     """The semantic change travels in the receipt's rule identity alone."""
-    from test_world_receipts import document
+    from fixtures.world_receipts import document
 
     world, roots, published = split_evaluation_world(tmp_path, beta_refs=())
     profile = profile_with()
@@ -592,7 +592,7 @@ class TestTheSnapshotTarget:
         )
 
     def test_a_rebuild_after_retraction_keeps_the_identity_and_still_refuses(self, tmp_path):
-        from test_world_receipts import hold_shipped, publish
+        from fixtures.world_receipts import hold_shipped, publish
 
         world, roots, published = split_evaluation_world(tmp_path)
         profile = profile_with()
@@ -608,7 +608,7 @@ class TestTheSnapshotTarget:
         assert over_rebuilt.retractions.found == over_old.retractions.found
 
     def test_an_older_snapshots_retraction_is_out_of_the_closure(self, tmp_path):
-        from test_world_receipts import hold_shipped, publish
+        from fixtures.world_receipts import hold_shipped, publish
 
         world, roots, published = split_evaluation_world(tmp_path)
         profile = profile_with()
@@ -642,8 +642,8 @@ class TestTheSnapshotTarget:
         one naming a producer snapshot covering only ALPHA. A raw write around that
         refusal lands in a corpus the live fold never visits for this
         snapshot (BETA is outside `narrow`'s own coverage), so the read is unchanged."""
+        from fixtures.world_receipts import hold_shipped, publish
         from fixtures_cut4 import raw_write
-        from test_world_receipts import hold_shipped, publish
 
         from beliefs.errors import RetractionTargetUnresolvable
 

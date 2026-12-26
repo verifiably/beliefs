@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 import yaml
+from fixtures.world_build import ALPHA, BETA, ChainHeads
+from fixtures.world_receipts import document, hold_shipped, published_world, world_over
 from nodes.core.write_plan import DefaultExecutor
 from test_snapshot_retraction import retracted_world
-from test_world_build import ALPHA, BETA, ChainHeads
-from test_world_receipts import document, hold_shipped, published_world, world_over
 
 from beliefs.errors import EpochImportRefused, EpochUnknown, PermitExceeded
 from beliefs.permit import READ_ONLY

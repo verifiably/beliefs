@@ -18,6 +18,7 @@ import pytest
 from atoms.fs.backend import Backend
 from authority import ACTOR, FULL
 from coordination_fixtures import content_for, coordination_profile, pins_for
+from fixtures.corpus_write import admissible
 from fixtures_cut3 import freeze_context
 from fixtures_cut6 import PINS
 from nodes.core.errors import ExecutionError
@@ -32,7 +33,6 @@ from session_faults import (
     HaltingPort,
     TracingBackend,
 )
-from test_corpus_write import admissible
 from test_durable_families import proposition
 from test_retract import mint_eligible_assessment
 

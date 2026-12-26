@@ -7,10 +7,10 @@ from typing import TypedDict, cast
 
 import pytest
 from authority import ACTOR, FULL, lacking
+from fixtures.corpus_write import Recorder
 from fixtures_cut4 import raw_write
 from nodes.core.write_plan import CreateOp, DeleteOp, ReplaceOp
 from profiles import BASE, WITH_BIOLOGY
-from test_corpus_write import Recorder
 from test_operation_writes import intents_of, primitive_calls, writer_over
 from test_relocation import _recording_port, _writer
 from test_session_writer import DIGEST, make_session

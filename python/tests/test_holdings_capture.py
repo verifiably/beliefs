@@ -11,11 +11,11 @@ from atoms.chain.model import state_to_json
 from atoms.core.fingerprint import PathState
 from authority import FULL
 from dataset_fixtures import pinned
+from fixtures.world_build import ALPHA, BETA, ChainHeads, corpus_at, make_world
 from fixtures_cut6 import PINS
 from nodes.core.projection import to_canonical_json
 from nodes.core.write_plan import DefaultExecutor
 from profiles import WITH_BIOLOGY
-from test_world_build import ALPHA, BETA, ChainHeads, corpus_at, make_world
 
 from beliefs import root as science_root
 from beliefs import stored

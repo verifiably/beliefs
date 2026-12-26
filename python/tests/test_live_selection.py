@@ -8,9 +8,9 @@ from pathlib import Path
 import pytest
 from coordination_fixtures import raw_coordination_node
 from dataset_fixtures import dataset_ref, pinned
+from fixtures.world_build import ALPHA, BETA
+from fixtures.world_receipts import corpora, hold_shipped, publish, world_over
 from fixtures_cut4 import raw_write
-from test_world_build import ALPHA, BETA
-from test_world_receipts import corpora, hold_shipped, publish, world_over
 from test_world_registry import write_manifest
 from test_world_selection import PROJECT, query
 

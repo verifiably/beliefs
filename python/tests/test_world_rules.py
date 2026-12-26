@@ -1241,8 +1241,8 @@ def v2_fixture_without_arm(shipped: rules.RuleBundle) -> rules.RuleBundle:
 
 class TestV2RuleBinding:
     def test_v2_rule_binding(self, tmp_path):
-        from test_world_build import ALPHA, sample_nodes
-        from test_world_receipts import corpora, hold_shipped, publish, world_over
+        from fixtures.world_build import ALPHA, sample_nodes
+        from fixtures.world_receipts import corpora, hold_shipped, publish, world_over
 
         from beliefs.world import derive, read
 

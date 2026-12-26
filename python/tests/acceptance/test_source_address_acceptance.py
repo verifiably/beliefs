@@ -9,6 +9,7 @@ from tempfile import mkdtemp
 
 import pytest
 from authority import ACTOR, FULL
+from fixtures.world_receipts import hold_shipped, publish
 from nodes.core.errors import ExecutionError
 from profiles import BASE, WITH_BIOLOGY, pins_for
 from session_faults import PUBLISH_CALLS_BEFORE_RECORD
@@ -26,7 +27,6 @@ from test_session_acceptance import (
     tree_hash,
     triple,
 )
-from test_world_receipts import hold_shipped, publish
 
 from beliefs import source, stored
 from beliefs.corpus import CorpusWriter, corpus_check

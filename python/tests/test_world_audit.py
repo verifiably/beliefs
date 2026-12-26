@@ -7,14 +7,14 @@ from pathlib import Path
 import pytest
 from coordination_fixtures import raw_add
 from dataset_fixtures import pinned
+from fixtures.world_build import ALPHA, BETA
+from fixtures.world_receipts import corpora, hold_shipped, publish, world_over
 from fixtures_cut3 import freeze_context, typed_applicability, typed_estimand, typed_target
 from fixtures_cut3 import report as acquisition_report
 from fixtures_cut4 import raw_write
 from nodes.core.relations import Relation
 from profiles import BASE, WITH_BIOLOGY
 from test_profile_agreement import foreign_profile  # noqa: F401
-from test_world_build import ALPHA, BETA
-from test_world_receipts import corpora, hold_shipped, publish, world_over
 from test_world_view import damage, make_absent, split_verification_world, two_corpus_world
 
 from beliefs import stored
@@ -220,9 +220,9 @@ def test_corpus_damaged_never_escapes(tmp_path):
 
 def test_an_attestation_over_a_deleted_endpoint_is_unknown_and_one_over_an_absent_endpoint_is_not(tmp_path):
     from authority import FULL
+    from fixtures.world_build import sample_nodes, slug_for
+    from fixtures.world_receipts import corpora, hold_shipped, publish, world_over
     from nodes.core.write_plan import DefaultExecutor
-    from test_world_build import sample_nodes, slug_for
-    from test_world_receipts import corpora, hold_shipped, publish, world_over
 
     from beliefs.corpus import CorpusWriter
 
@@ -261,8 +261,8 @@ def test_an_attestation_over_a_deleted_endpoint_is_unknown_and_one_over_an_absen
 
 
 def test_a_healthy_attestation_naming_a_damaged_endpoint_reports_and_the_audit_completes(tmp_path):
-    from test_world_build import sample_nodes, slug_for
-    from test_world_receipts import corpora, hold_shipped, publish, world_over
+    from fixtures.world_build import sample_nodes, slug_for
+    from fixtures.world_receipts import corpora, hold_shipped, publish, world_over
 
     coverage = (ALPHA, BETA)
     alpha_nodes = sample_nodes(slug_for(ALPHA, coverage))
@@ -283,7 +283,7 @@ def test_a_healthy_attestation_naming_a_damaged_endpoint_reports_and_the_audit_c
 
 
 def test_two_sources_sharing_a_secondary_identifier_are_reported(tmp_path):
-    from test_world_receipts import corpora, hold_shipped, publish, world_over
+    from fixtures.world_receipts import corpora, hold_shipped, publish, world_over
 
     doi_first = stored.source_node(title="paper", identifiers={"doi": "10.1234/abc", "pmid": "42"})
     pmid_only = stored.source_node(title="paper again", identifiers={"pmid": "42"})
@@ -301,7 +301,7 @@ def test_two_sources_sharing_a_secondary_identifier_are_reported(tmp_path):
 
 
 def test_the_audited_epochs_receipts_are_reported_on_the_world(tmp_path):
-    from test_world_receipts import document, repackage
+    from fixtures.world_receipts import document, repackage
 
     world, _roots, published = two_corpus_world(tmp_path)
     receipt = document(published, "producer-receipt.yaml")
@@ -315,7 +315,7 @@ def test_the_audited_epochs_receipts_are_reported_on_the_world(tmp_path):
 
 
 def test_a_malformed_attestation_is_a_per_record_finding_and_the_audit_completes(tmp_path):
-    from test_world_receipts import hold_shipped, publish
+    from fixtures.world_receipts import hold_shipped, publish
     from test_world_view import address_in
 
     from beliefs.world.view import open_world_view
@@ -349,10 +349,10 @@ def test_a_pre_grammar_spec_and_assessment_audit_under_their_own_codes_and_the_a
     reaches them at all — a raw write after `publish` only ever surfaces as
     drift, never as a recomputation finding."""
     from authority import FULL
+    from fixtures.world_receipts import corpora, hold_shipped, publish, world_over
     from fixtures_cut4 import reopen
     from nodes.core.write_plan import DefaultExecutor
     from profiles import pins_for
-    from test_world_receipts import corpora, hold_shipped, publish, world_over
     from verification_fixtures import publish_corpus, self_consistent_forgery
 
     from beliefs.corpus import CorpusWriter
@@ -463,7 +463,7 @@ def _composite_across(tmp_path, *, member_slugs=("ab", "bc")):
 
 
 def _world_of(tmp_path, placement):
-    from test_world_receipts import corpora, hold_shipped, publish, world_over
+    from fixtures.world_receipts import corpora, hold_shipped, publish, world_over
 
     roots = corpora(tmp_path, placement)
     world = world_over(tmp_path, roots)
@@ -541,10 +541,10 @@ def test_a_dangling_composite_is_reported_through_the_world_audits_recompute(tmp
 
 
 def test_a_mismatching_spec_target_is_reported_through_the_world_audits_recompute(tmp_path):
+    from fixtures.world_receipts import hold_shipped, publish, world_over
     from fixtures_cut3 import TESTING_PROFILE, spec_draft, spec_rules
     from profiles import pins_for
     from test_audit import OTHER_CLAIM
-    from test_world_receipts import hold_shipped, publish, world_over
 
     from beliefs.projection import project_claim
     from beliefs.spec import freeze
@@ -571,9 +571,9 @@ def test_a_mismatching_spec_target_is_reported_through_the_world_audits_recomput
 
 def test_a_raw_written_snapshot_retraction_naming_nothing_retained_is_reported_from_captured_records(tmp_path):
     """The epoch predates the raw write, so the record is unmapped; iter_stored would miss it."""
+    from fixtures.world_receipts import published_world
     from fixtures_cut4 import raw_write
     from test_snapshot_retraction import S, snapshot_retraction
-    from test_world_receipts import published_world
 
     from beliefs.audit import NO_EVIDENCE, audit_world
     from beliefs.corpus import ReadView, corpus_check
@@ -587,9 +587,9 @@ def test_a_raw_written_snapshot_retraction_naming_nothing_retained_is_reported_f
 
 
 def test_an_unreadable_retained_inventory_is_a_finding_and_the_audit_returns(tmp_path):
+    from fixtures.world_receipts import published_world
     from fixtures_cut4 import raw_write
     from test_snapshot_retraction import S, snapshot_retraction
-    from test_world_receipts import published_world
 
     from beliefs.audit import NO_EVIDENCE, audit_world
 
@@ -611,9 +611,9 @@ def test_a_raw_written_snapshot_retraction_outside_the_targets_coverage_is_repor
     (ALPHA alone); raw-writing the retraction into BETA, then auditing an
     epoch covering both, reaches `_world_findings`' `elif corpus_id not in
     retained[target["subject_identity"]]` branch."""
+    from fixtures.world_receipts import publish, published_world
     from fixtures_cut4 import raw_write
     from test_snapshot_retraction import snapshot_retraction
-    from test_world_receipts import publish, published_world
 
     from beliefs.audit import NO_EVIDENCE, audit_world
 
@@ -637,9 +637,9 @@ def test_a_raw_written_snapshot_retraction_naming_an_unretained_successor_is_rep
     """The target itself resolves clean (retained, corpus within coverage);
     only the named `successor` is not among the retained identities, which is
     the audit's second, independent fault."""
+    from fixtures.world_receipts import published_world
     from fixtures_cut4 import raw_write
     from test_snapshot_retraction import snapshot_retraction
-    from test_world_receipts import published_world
 
     from beliefs.audit import NO_EVIDENCE, audit_world
 
@@ -1043,7 +1043,7 @@ def test_split_retrieval_report_is_unresolved_in_the_check_and_the_audit_alike(t
 
 
 def test_audit_files_per_holder(tmp_path):
-    from test_world_build import GAMMA, sample_nodes
+    from fixtures.world_build import GAMMA, sample_nodes
     from test_world_view import overlap_world
 
     from beliefs.audit import _CapturedCitations

@@ -80,11 +80,11 @@ from atoms.persistence_cut import (
 )
 from atoms.persistence_cut.projection import inspect
 from authority import FULL
+from fixtures.world_build import sample_nodes
 from fixtures_cut6 import PINS
 from nodes.core.corpus import Corpus
 from nodes.core.errors import ExecutionError
 from profiles import WITH_BIOLOGY
-from test_world_build import sample_nodes
 from test_world_epoch_acceptance import _extra_record, _target_identity, shipped_bindings
 
 from beliefs import root

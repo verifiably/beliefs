@@ -13,6 +13,7 @@ import yaml
 from authority import FULL
 from dataset_fixtures import dataset_ref
 from durable_fixture import pinned
+from fixtures.world_receipts import document, hold_shipped, producer_successor, publish, repackage
 from fixtures_cut3 import TESTING_PROFILE
 from fixtures_cut4 import raw_write
 from profiles import BASE
@@ -20,7 +21,6 @@ from test_relocation_rows import _belief_digest
 from test_world_audit import codes, stale
 from test_world_epoch_audit import inventory
 from test_world_import_epoch import exported
-from test_world_receipts import document, hold_shipped, producer_successor, publish, repackage
 from test_world_view import address_in, chain_nodes, damage
 from test_world_view_acceptance import chain, durable_world  # noqa: F401
 

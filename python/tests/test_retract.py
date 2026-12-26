@@ -40,7 +40,7 @@ def content_identity(node: Node) -> str:
 
 
 def mint_eligible_assessment(writer: CorpusWriter) -> Node:
-    from test_corpus_write import admissible
+    from fixtures.corpus_write import admissible
 
     return writer.add(admissible(writer))
 

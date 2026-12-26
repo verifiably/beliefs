@@ -8,11 +8,11 @@ import pytest
 from coordination_fixtures import raw_coordination_node
 from dataset_fixtures import dataset_ref, pinned
 from domain_facet_fixtures import CLAIM_FACET, GENE, PHENO
+from fixtures.world_build import ALPHA, BETA
+from fixtures.world_receipts import corpora, hold_shipped, publish, world_over
 from nodes.core.corpus import Corpus
 from nodes.core.frontmatter import node_to_markdown
 from nodes.core.relations import Relation
-from test_world_build import ALPHA, BETA
-from test_world_receipts import corpora, hold_shipped, publish, world_over
 from test_world_view import make_absent
 
 from beliefs import stored

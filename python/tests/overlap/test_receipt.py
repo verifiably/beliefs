@@ -179,11 +179,11 @@ def test_undeclared_late_read_is_detectable(tmp_path, monkeypatch):
 
 
 def test_only_third_dataset_heldness_changes_the_world_receipt(tmp_path):
+    from fixtures.world_build import ALPHA, BETA, GAMMA
+    from fixtures.world_receipts import corpora, hold_shipped, publish, world_over
     from profiles import pins_for
     from test_belief import ADDRESS_A, DATASET_C, PROFILE, _address
     from test_evaluation import PROPOSITION_REF, _fixture, _observations
-    from test_world_build import ALPHA, BETA, GAMMA
-    from test_world_receipts import corpora, hold_shipped, publish, world_over
 
     from beliefs.belief import Refused
     from beliefs.errors import ContractDisagreement

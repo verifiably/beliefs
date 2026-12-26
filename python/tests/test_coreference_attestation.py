@@ -8,14 +8,14 @@ from dataclasses import replace
 import pytest
 from authority import ACTOR, FULL, lacking
 from dataset_fixtures import dataset_ref, pinned
+from fixtures.corpus_write import Recorder
+from fixtures.world_build import ALPHA, build, corpus_at, install_bindings, make_world
+from fixtures.world_receipts import corpora, document, hold_shipped, outcomes, publish, repackage, world_over
 from nodes.core.relations import Relation
 from nodes.core.write_plan import DefaultExecutor
 from profiles import BASE, WITH_BIOLOGY
-from test_corpus_write import Recorder
 from test_session_writer import DIGEST, make_session
-from test_world_build import ALPHA, build, corpus_at, install_bindings, make_world
 from test_world_derive import reduce_with
-from test_world_receipts import corpora, document, hold_shipped, outcomes, publish, repackage, world_over
 
 from beliefs import stored
 from beliefs.corpus import APPEND_ONLY_KINDS, EXCLUDED_MUTATION_KINDS, CorpusWriter

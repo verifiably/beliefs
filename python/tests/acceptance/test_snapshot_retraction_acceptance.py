@@ -18,13 +18,13 @@ from typing import Any, cast
 import pytest
 from authority import FULL
 from domain_facet_fixtures import over_kwargs
+from fixtures.world_receipts import hold_shipped, publish
 from fixtures_cut3 import only_assessed_key
 from fixtures_cut4 import raw_write
 from test_local_standing import retracts
 from test_snapshot_retraction import S as UNRETAINED
 from test_snapshot_retraction import broken_counter, snapshot_retraction
 from test_world_import_epoch import epochs_of, exported
-from test_world_receipts import hold_shipped, publish
 from test_world_view_acceptance import durable_world as durable_world  # noqa: PLC0414 - register the shared fixture
 from test_world_view_acceptance import evaluation_world, world_kwargs
 

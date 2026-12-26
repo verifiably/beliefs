@@ -35,11 +35,11 @@ from atoms.chain.errors import PendingUnresolved
 from atoms.chain.model import GenesisEntry
 from atoms.core.errors import PreconditionRefused
 from authority import ACTOR, FULL
+from fixtures.world_build import ALPHA, BETA, ChainHeads, corpus_at
 from fixtures_cut6 import PINS
 from nodes.core.errors import ExecutionError
 from nodes.core.write_plan import CreateOp, DefaultExecutor
 from profiles import WITH_BIOLOGY
-from test_world_build import ALPHA, BETA, ChainHeads, corpus_at
 from test_world_log_audit import (
     ABSENT,
     Captures,

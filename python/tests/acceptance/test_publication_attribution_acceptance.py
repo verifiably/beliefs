@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 from coordination_fixtures import content_for, coordination_profile
 from durable_fixture import pinned
+from fixtures.world_receipts import hold_shipped
 from nodes.core.frontmatter import node_to_markdown
 from nodes.core.paths import path_for_node_id
 from profiles import BASE, pins_for
@@ -32,7 +33,6 @@ from test_publish_act_acceptance import (
     source as source,  # noqa: PLC0414 — explicit pytest fixture re-export
 )
 from test_publish_remote_acceptance import REMOTE, writable
-from test_world_receipts import hold_shipped
 from transport_fake import DirectoryTransport
 
 from beliefs import publish as act

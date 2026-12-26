@@ -2,10 +2,10 @@
 
 import pytest
 from dataset_fixtures import dataset
+from fixtures.world_build import ALPHA, BETA
+from fixtures.world_receipts import corpora, hold_shipped, publish, world_over
 from profiles import BASE, WITH_BIOLOGY
 from test_relation_audit import _seed_raw
-from test_world_build import ALPHA, BETA
-from test_world_receipts import corpora, hold_shipped, publish, world_over
 from test_world_view import make_absent
 
 from beliefs import audit, corpus, stored

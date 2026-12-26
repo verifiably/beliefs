@@ -37,10 +37,7 @@ import yaml
 from authority import FULL
 from coordination_fixtures import content_for, coordination_profile, mounted_root
 from dataset_fixtures import dataset_ref, pinned
-from fixtures_cut4 import raw_write
-from nodes.core.corpus import Corpus
-from nodes.core.write_plan import CreateOp, DefaultExecutor, ReplaceOp, WriteOp, WritePlan
-from test_world_build import (
+from fixtures.world_build import (
     ALPHA,
     BETA,
     GAMMA,
@@ -53,6 +50,9 @@ from test_world_build import (
     slug_for,
     tip_of,
 )
+from fixtures_cut4 import raw_write
+from nodes.core.corpus import Corpus
+from nodes.core.write_plan import CreateOp, DefaultExecutor, ReplaceOp, WriteOp, WritePlan
 
 from beliefs import stored
 from beliefs.corpus import CoordinationResolver, CorpusWriter

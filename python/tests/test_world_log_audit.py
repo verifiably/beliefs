@@ -37,12 +37,12 @@ from atoms.chain.inspect import STAGING_LEAF
 from atoms.chain.model import GenesisEntry, RegisteredEntry, encode_entry, entry_digest, state_to_json
 from atoms.core.scratch import CHAIN_LEAF
 from authority import FULL
+from fixtures.world_build import ALPHA, BETA, ChainHeads, corpus_at
 from fixtures_cut6 import PINS
 from nodes.core.errors import ValidationError
 from nodes.core.frontmatter import node_to_markdown
 from nodes.core.node import Node
 from nodes.core.write_plan import DefaultExecutor
-from test_world_build import ALPHA, BETA, ChainHeads, corpus_at
 from test_world_epoch import admitted_world, publish
 from test_world_log_codecs import (
     CUT8_OTHER_WORLD_ID,

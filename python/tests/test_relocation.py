@@ -10,6 +10,7 @@ from __future__ import annotations
 import pytest
 from authority import ACTOR, FULL, lacking
 from dataset_fixtures import pinned
+from fixtures.corpus_write import OperationRecorder
 from fixtures_cut3 import report as sample_report
 from fixtures_cut6 import OTHER_BIOLOGY_ID, OTHER_PINS, PINS
 from nodes.core.errors import RefError
@@ -17,7 +18,6 @@ from nodes.core.node import Node
 from nodes.core.relations import Relation
 from nodes.core.write_plan import DefaultExecutor
 from profiles import BASE, WITH_BIOLOGY, WITH_BIOLOGY_OTHER, pins_for
-from test_corpus_write import OperationRecorder
 from test_source_address import entry, raw_source
 
 from beliefs import coordination, relocation, stored

@@ -5,8 +5,8 @@ from dataclasses import replace
 
 import pytest
 from authority import FULL
+from fixtures.world_receipts import hold_shipped
 from test_source_address import A, B
-from test_world_receipts import hold_shipped
 
 from beliefs import root, stored
 from beliefs.corpus import _operation_lock_for

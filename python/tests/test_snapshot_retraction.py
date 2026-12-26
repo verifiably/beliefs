@@ -7,14 +7,14 @@ from types import MappingProxyType
 
 import pytest
 from authority import ACTOR, FULL
+from fixtures.corpus_write import OperationRecorder
+from fixtures.world_build import ALPHA, BETA
+from fixtures.world_receipts import document, publish, published_world, repackage
 from fixtures_cut4 import raw_write
 from nodes.core.relations import Relation
 from nodes.core.write_plan import DefaultExecutor
 from profiles import BASE, WITH_BIOLOGY, pins_for
-from test_corpus_write import OperationRecorder
 from test_local_standing import retracts
-from test_world_build import ALPHA, BETA
-from test_world_receipts import document, publish, published_world, repackage
 
 from beliefs import stored
 from beliefs.closure import RETRACTION_OVERTURNED, RETRACTION_UPHELD
@@ -240,7 +240,7 @@ class TestRetainedSnapshots:
         assert retained[narrow_id] == (ALPHA,)
 
     def test_a_world_with_no_epochs_answers_empty_and_an_unknown_kind_refuses(self, tmp_path):
-        from test_world_receipts import sample_corpora, world_over
+        from fixtures.world_receipts import sample_corpora, world_over
 
         world = world_over(tmp_path, sample_corpora(tmp_path, (ALPHA,)))
         assert dict(RetainedSnapshots(world).retained("producer")) == {}
@@ -470,8 +470,8 @@ def retracted_world(tmp_path, *, counter=False):
     """A two-corpus world with one published epoch S, and S retracted by a
     session-shaped writer in ALPHA (covered). With counter=True the
     retraction is counter-retracted."""
-    from test_world_build import sample_nodes, slug_for
-    from test_world_receipts import corpora, hold_shipped, publish, world_over
+    from fixtures.world_build import sample_nodes, slug_for
+    from fixtures.world_receipts import corpora, hold_shipped, publish, world_over
 
     coverage = (ALPHA, BETA)
     roots = corpora(tmp_path, {c: sample_nodes(slug_for(c, coverage)) for c in coverage})

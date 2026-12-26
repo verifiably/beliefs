@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 from coordination_fixtures import raw_add
+from fixtures.world_receipts import hold_shipped
 from nodes.core.paths import path_for_node_id
 from test_publish_act_acceptance import (  # noqa: F401 — `source` is a fixture
     SETUP,
@@ -34,7 +35,6 @@ from test_publish_act_acceptance import (  # noqa: F401 — `source` is a fixtur
     source,
     token_of_last_intent,
 )
-from test_world_receipts import hold_shipped
 from transport_fake import DirectoryTransport, TransportFault
 
 from beliefs import publish as act

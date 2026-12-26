@@ -3,9 +3,9 @@
 import pytest
 from authority import ACTOR, FULL
 from closure_fixtures import make_closure
+from fixtures.corpus_write import OperationRecorder
 from nodes.core.write_plan import DefaultExecutor
 from profiles import BASE, pins_for
-from test_corpus_write import OperationRecorder
 
 from beliefs import stored
 from beliefs.corpus import CorpusWriter

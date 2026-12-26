@@ -6,12 +6,12 @@ from pathlib import Path
 
 import pytest
 from dataset_fixtures import dataset_ref
+from fixtures.world_build import ALPHA, BETA, make_world
 from fixtures_cut4 import raw_write
 from nodes.core.corpus import Corpus
 from profiles import WITH_BIOLOGY
 from test_identifier_correction import ADDR_B, REPORT, B
 from test_relocation import CONSOLIDATE_FIELDS, MOVE_FIELDS, _recording_port, _writer
-from test_world_build import ALPHA, BETA, make_world
 from test_world_epoch import admitted_world, derivation_bindings, epochs_tree, publish
 
 GAMMA = "c" * 32

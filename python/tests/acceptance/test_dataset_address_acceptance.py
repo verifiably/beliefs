@@ -9,9 +9,9 @@ from tempfile import mkdtemp
 import pytest
 from authority import ACTOR, FULL
 from dataset_fixtures import dataset_ref, pinned
+from fixtures.world_receipts import hold_shipped
 from fixtures_cut4 import raw_write
 from profiles import BASE
-from test_world_receipts import hold_shipped
 from test_world_view_acceptance import durable_world  # noqa: F401
 
 # ruff: noqa: F811 - imported pytest fixtures are injected below.
