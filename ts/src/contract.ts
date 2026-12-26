@@ -1294,7 +1294,6 @@ export function parseBaseContract(text: string, source: string): BaseContract {
 
 /** The v1 grammar's top-level tables, refused by name under base v2. */
 const V1_FIELDS = ["operators", "edges"];
-const ARITIES = ["one", "many"];
 /** The form a sign-inapt template may not declare: a null claim asserts an effect absent, which only a signed relation has. */
 const NULL_FORM = "null";
 const BRIDGE_REFUSED_MAPPINGS = ["exact", "broader"];

@@ -4,16 +4,15 @@
 directory on the certified volume: a source world over one BASE corpus of topic
 records and a written root under coordination v2 that holds the view, so an
 attended session can open with the written root as its write root and every
-configured root mounted. `publish_locally` runs the local publish act as the
+configured root mounted. `publish_locally` runs the local publish act as
 the publish-act `run` does, and the remaining helpers turn its export into what a
-recipient holds: a metadata-less copy, the head-artifact sibling's bytes, the
-evidence a sharing door binds, and a recipient session over its own world.
+recipient holds: the evidence a sharing door binds, and a recipient session over
+its own world.
 """
 
 from __future__ import annotations
 
 import hashlib
-import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -40,7 +39,6 @@ __all__ = [
     "SOURCE_WORLD",
     "V2",
     "evidence_for",
-    "metadata_less_copy",
     "publish_locally",
     "published_source",
     "recipient_session",
@@ -134,19 +132,6 @@ def publish_locally(s: SimpleNamespace, *, destination: Destination | None = Non
     )
     assert type(outcome) is Published, outcome
     return outcome
-
-
-def _export_dir(s: SimpleNamespace, destination: Destination | None) -> Path:
-    return s.dest if destination is None else Path(destination.locator)
-
-
-def metadata_less_copy(
-    s: SimpleNamespace, published: Published, into: Path, *, destination: Destination | None = None
-) -> tuple[Path, bytes]:
-    """The export copied without its metadata sibling, and the head-artifact sibling's bytes."""
-    export = _export_dir(s, destination)
-    shutil.copytree(export / published.corpus_id, into, symlinks=True)
-    return Path(into).resolve(), (export / f"{published.corpus_id}.head-artifact.v1").read_bytes()
 
 
 def evidence_for(published: Published, sibling: bytes, s: SimpleNamespace) -> SharingEvidence:

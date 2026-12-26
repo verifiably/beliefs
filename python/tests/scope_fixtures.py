@@ -21,7 +21,6 @@ from beliefs.profile import ProfileSpec, compile_profile
 VECTOR: dict[str, Any] = json.loads((REPO_ROOT / "fixtures/scope-relations.json").read_text(encoding="utf-8"))
 TESTING_PATH = REPO_ROOT / "fixtures/contracts/testing.yaml"
 RULE_A = "classification-rule:" + "a" * 64
-RULE_B = "classification-rule:" + "b" * 64
 
 
 def endpoint_document() -> dict[str, Any]:
